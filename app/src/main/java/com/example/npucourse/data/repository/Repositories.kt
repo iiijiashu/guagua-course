@@ -1,0 +1,81 @@
+package com.example.npucourse.data.repository
+
+import com.example.npucourse.data.local.dao.CourseDao
+import com.example.npucourse.data.local.dao.SemesterDao
+import com.example.npucourse.data.local.entity.CourseEntity
+import com.example.npucourse.data.local.entity.SemesterEntity
+import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.Semester
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class CourseRepository(private val courseDao: CourseDao) {
+
+    fun getCoursesBySemester(semesterId: Long): Flow<List<Course>> {
+        return courseDao.getCoursesBySemester(semesterId).map { entities ->
+            entities.map { it.toDomain() }
+        }
+    }
+
+    suspend fun getCoursesBySemesterSync(semesterId: Long): List<Course> {
+        return courseDao.getCoursesBySemesterSync(semesterId).map { it.toDomain() }
+    }
+
+    suspend fun getCourseById(id: Long): Course? {
+        return courseDao.getCourseById(id)?.toDomain()
+    }
+
+    suspend fun insertCourse(course: Course): Long {
+        return courseDao.insertCourse(CourseEntity.fromDomain(course))
+    }
+
+    suspend fun insertCourses(courses: List<Course>) {
+        courseDao.insertCourses(courses.map { CourseEntity.fromDomain(it) })
+    }
+
+    suspend fun updateCourse(course: Course) {
+        courseDao.updateCourse(CourseEntity.fromDomain(course))
+    }
+
+    suspend fun deleteCourse(course: Course) {
+        courseDao.deleteCourse(CourseEntity.fromDomain(course))
+    }
+
+    suspend fun replaceSemesterCourses(semesterId: Long, newCourses: List<Course>) {
+        courseDao.deleteCoursesBySemester(semesterId)
+        courseDao.insertCourses(newCourses.map { CourseEntity.fromDomain(it.copy(semesterId = semesterId)) })
+    }
+}
+
+class SemesterRepository(private val semesterDao: SemesterDao) {
+
+    val allSemesters: Flow<List<Semester>> = semesterDao.getAllSemesters().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val currentSemester: Flow<Semester?> = semesterDao.getCurrentSemester().map { it?.toDomain() }
+
+    suspend fun getCurrentSemesterSync(): Semester? {
+        return semesterDao.getCurrentSemesterSync()?.toDomain()
+    }
+
+    suspend fun getSemesterById(id: Long): Semester? {
+        return semesterDao.getSemesterById(id)?.toDomain()
+    }
+
+    suspend fun insertSemester(semester: Semester): Long {
+        return semesterDao.insertSemester(SemesterEntity.fromDomain(semester))
+    }
+
+    suspend fun updateSemester(semester: Semester) {
+        semesterDao.updateSemester(SemesterEntity.fromDomain(semester))
+    }
+
+    suspend fun setActiveSemester(id: Long) {
+        semesterDao.setActiveSemester(id)
+    }
+
+    suspend fun deleteSemester(semester: Semester) {
+        semesterDao.deleteSemester(SemesterEntity.fromDomain(semester))
+    }
+}
