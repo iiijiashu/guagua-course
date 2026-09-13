@@ -6,10 +6,16 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.example.npucourse.data.local.dao.CourseDao
 import com.example.npucourse.data.local.dao.CourseOverrideDao
+import com.example.npucourse.data.local.dao.ClassroomDao
 import com.example.npucourse.data.local.dao.ExamDao
 import com.example.npucourse.data.local.dao.SemesterDao
 import com.example.npucourse.data.local.entity.CourseEntity
 import com.example.npucourse.data.local.entity.CourseOverrideEntity
+import com.example.npucourse.data.local.entity.ClassroomInventoryEntity
+import com.example.npucourse.data.local.entity.ClassroomOccupancyEntity
+import com.example.npucourse.data.local.entity.ClassroomOccupancySnapshotEntity
+import com.example.npucourse.data.local.entity.ClassroomSyncMetadataEntity
+import com.example.npucourse.data.local.entity.ClassroomSnapshotRoomEntity
 import com.example.npucourse.data.local.entity.ExamEntity
 import com.example.npucourse.data.local.entity.SemesterEntity
 
@@ -18,10 +24,15 @@ import com.example.npucourse.data.local.entity.SemesterEntity
         SemesterEntity::class,
         CourseEntity::class,
         ExamEntity::class,
-        CourseOverrideEntity::class
+        CourseOverrideEntity::class,
+        ClassroomInventoryEntity::class,
+        ClassroomOccupancySnapshotEntity::class,
+        ClassroomSnapshotRoomEntity::class,
+        ClassroomOccupancyEntity::class,
+        ClassroomSyncMetadataEntity::class
     ],
-    version = 4,
-    exportSchema = false
+    version = 6,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -29,6 +40,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun courseDao(): CourseDao
     abstract fun examDao(): ExamDao
     abstract fun courseOverrideDao(): CourseOverrideDao
+    abstract fun classroomDao(): ClassroomDao
 
     companion object {
         @Volatile
@@ -41,7 +53,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "npucourse_pro.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                 INSTANCE = instance
                 instance

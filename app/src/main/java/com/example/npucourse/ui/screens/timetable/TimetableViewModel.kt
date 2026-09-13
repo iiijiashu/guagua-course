@@ -5,13 +5,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.data.preferences.SettingsRepository
+import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseOverride
 import com.example.npucourse.domain.model.Semester
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.util.Calendar
 
 @Immutable
 data class TimetableUiState(
@@ -19,6 +21,7 @@ data class TimetableUiState(
     val selectedWeek: Int = 1,
     val currentRealWeek: Int = 1,
     val courses: List<Course> = emptyList(),
+    val overrides: List<CourseOverride> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val selectedCourseForDetail: Course? = null,
     val isLoading: Boolean = true
@@ -26,6 +29,7 @@ data class TimetableUiState(
 
 class TimetableViewModel(
     private val courseRepository: CourseRepository,
+    private val courseOverrideRepository: CourseOverrideRepository,
     private val semesterRepository: SemesterRepository,
     private val settingsRepository: SettingsRepository
 ) : ViewModel() {
@@ -37,45 +41,68 @@ class TimetableViewModel(
         loadData()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun loadData() {
         viewModelScope.launch {
-            // 监听当前学期
             combine(
                 semesterRepository.currentSemester,
                 settingsRepository.settingsFlow
             ) { semester, settings ->
-                Pair(semester, settings)
-            }.collect { (semester, settings) ->
-                if (semester != null) {
-                    val now = System.currentTimeMillis()
-                    val realWeek = if (now >= semester.startMillis) {
-                        ((now - semester.startMillis) / (7L * 24 * 3600 * 1000)).toInt() + 1
-                    } else 1
-
-                    _uiState.update {
-                        it.copy(
-                            currentSemester = semester,
+                semester to settings
+            }.flatMapLatest { (semester, settings) ->
+                if (semester == null) {
+                    flowOf(TimetableData(semester = null, settings = settings))
+                } else {
+                    combine(
+                        courseRepository.getCoursesBySemester(semester.id),
+                        courseOverrideRepository.getOverridesBySemester(semester.id)
+                    ) { courses, overrides ->
+                        TimetableData(
+                            semester = semester,
                             settings = settings,
-                            selectedWeek = realWeek.coerceIn(1, semester.totalWeeks),
-                            currentRealWeek = realWeek.coerceIn(1, semester.totalWeeks)
+                            courses = courses,
+                            overrides = overrides
                         )
                     }
-
-                    // 监听当前学期的课程列表
-                    courseRepository.getCoursesBySemester(semester.id).collect { courseList ->
-                        _uiState.update {
-                            it.copy(courses = courseList, isLoading = false)
-                        }
+                }
+            }.collect { data ->
+                _uiState.update { previous ->
+                    val semester = data.semester
+                    if (semester == null) {
+                        TimetableUiState(
+                            settings = data.settings,
+                            isLoading = false
+                        )
+                    } else {
+                        val realWeek = calculateCurrentWeek(semester)
+                        val semesterChanged = previous.currentSemester?.id != semester.id
+                        previous.copy(
+                            currentSemester = semester,
+                            selectedWeek = if (semesterChanged) {
+                                realWeek
+                            } else {
+                                previous.selectedWeek.coerceIn(1, semester.totalWeeks)
+                            },
+                            currentRealWeek = realWeek,
+                            courses = data.courses,
+                            overrides = data.overrides,
+                            settings = data.settings,
+                            selectedCourseForDetail = previous.selectedCourseForDetail?.let { selected ->
+                                selected.takeIf { data.courses.any { it.id == selected.id } }
+                            },
+                            isLoading = false
+                        )
                     }
-                } else {
-                    _uiState.update { it.copy(isLoading = false) }
                 }
             }
         }
     }
 
     fun selectWeek(week: Int) {
-        _uiState.update { it.copy(selectedWeek = week) }
+        _uiState.update { state ->
+            val maxWeek = state.currentSemester?.totalWeeks ?: 20
+            state.copy(selectedWeek = week.coerceIn(1, maxWeek))
+        }
     }
 
     fun showCourseDetail(course: Course?) {
@@ -88,3 +115,24 @@ class TimetableViewModel(
         }
     }
 }
+
+private data class TimetableData(
+    val semester: Semester?,
+    val settings: AppSettings,
+    val courses: List<Course> = emptyList(),
+    val overrides: List<CourseOverride> = emptyList()
+)
+
+private fun calculateCurrentWeek(
+    semester: Semester,
+    nowMillis: Long = System.currentTimeMillis()
+): Int {
+    val rawWeek = if (nowMillis >= semester.startMillis) {
+        ((nowMillis - semester.startMillis) / MILLIS_PER_WEEK).toInt() + 1
+    } else {
+        1
+    }
+    return rawWeek.coerceIn(1, semester.totalWeeks)
+}
+
+private const val MILLIS_PER_WEEK = 7L * 24 * 60 * 60 * 1000

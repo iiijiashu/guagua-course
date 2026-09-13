@@ -1,250 +1,134 @@
 package com.example.npucourse.ui.screens.classroom
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import com.example.npucourse.data.repository.CourseRepository
-import com.example.npucourse.data.repository.SemesterRepository
-import com.example.npucourse.domain.classroom.ClassroomStatus
-import com.example.npucourse.domain.classroom.EmptyClassroomResolver
-import com.example.npucourse.domain.model.CampusType
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
-import java.util.Calendar
-
-data class EmptyClassroomUiState(
-    val selectedBuilding: String? = null,
-    val selectedDay: Int = 1,
-    val selectedWeek: Int = 1,
-    val startSection: Int = 1,
-    val endSection: Int = 4,
-    val classroomList: List<ClassroomStatus> = emptyList(),
-    val campus: CampusType = CampusType.CHANG_AN
-)
-
-class EmptyClassroomViewModel(
-    private val courseRepository: CourseRepository,
-    private val semesterRepository: SemesterRepository
-) : ViewModel() {
-
-    private val _uiState = MutableStateFlow(EmptyClassroomUiState())
-    val uiState: StateFlow<EmptyClassroomUiState> = _uiState.asStateFlow()
-
-    init {
-        val cal = Calendar.getInstance()
-        val day = when (cal.get(Calendar.DAY_OF_WEEK)) {
-            Calendar.MONDAY -> 1
-            Calendar.TUESDAY -> 2
-            Calendar.WEDNESDAY -> 3
-            Calendar.THURSDAY -> 4
-            Calendar.FRIDAY -> 5
-            Calendar.SATURDAY -> 6
-            Calendar.SUNDAY -> 7
-            else -> 1
-        }
-        _uiState.update { it.copy(selectedDay = day) }
-        refreshQuery()
-    }
-
-    fun selectBuilding(building: String?) {
-        _uiState.update { it.copy(selectedBuilding = building) }
-        refreshQuery()
-    }
-
-    fun selectSectionSpan(start: Int, end: Int) {
-        _uiState.update { it.copy(startSection = start, endSection = end) }
-        refreshQuery()
-    }
-
-    fun refreshQuery() {
-        viewModelScope.launch {
-            val semester = semesterRepository.getCurrentSemesterSync() ?: return@launch
-            val courses = courseRepository.getCoursesBySemesterSync(semester.id)
-            val s = _uiState.value
-
-            val list = EmptyClassroomResolver.queryFreeClassrooms(
-                campus = semester.campus,
-                selectedBuilding = s.selectedBuilding,
-                week = s.selectedWeek,
-                dayOfWeek = s.selectedDay,
-                startSection = s.startSection,
-                endSection = s.endSection,
-                allCourses = courses
-            )
-            _uiState.update { it.copy(classroomList = list, campus = semester.campus) }
-        }
-    }
-}
+import com.example.npucourse.domain.classroom.OfficialClassroomOption
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EmptyClassroomScreen(
-    viewModel: EmptyClassroomViewModel,
-    onBack: () -> Unit
-) {
+fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit, onOpenAcademicSystem: () -> Unit) {
     val state by viewModel.uiState.collectAsState()
-    val buildings = if (state.campus == CampusType.YOU_YI) {
-        listOf("全部", "公字楼", "毅字楼", "诚字楼", "阶梯教室")
-    } else {
-        listOf("全部", "教学东楼A座", "教学东楼B座", "教学东楼C座", "教学西楼A座", "教学西楼B座", "玛丽女王学院楼 (QM)", "学院楼区")
-    }
-
-    val freeCount = state.classroomList.count { it.isFree }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("西工大空闲自习教室", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+    var choosing by remember { mutableStateOf<String?>(null) }
+    var showDate by remember { mutableStateOf(false) }
+    var confirmBatch by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.snapshot?.fetchedAt) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
+    val campus = state.campuses.firstOrNull { it.id == state.campusId }
+    val building = state.buildings.firstOrNull { it.id == state.buildingId }
+    val ready = campus != null && building != null && state.sections.isNotEmpty()
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("空闲教室", fontWeight = FontWeight.Bold) }, navigationIcon = {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+        })
+    }) { padding ->
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = onOpenAcademicSystem, enabled = !state.busy) { Text("登录教务") }
+                    TextButton(onClick = viewModel::reloadCatalog, enabled = !state.busy) { Text("刷新校区与教学楼") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { choosing = "campus" }, enabled = !state.busy && state.campuses.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Text(campus?.name ?: "选择校区")
+                    }
+                    OutlinedButton(onClick = { choosing = "building" }, enabled = !state.busy && state.buildings.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                        Text(building?.name ?: "选择教学楼")
                     }
                 }
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            // 教学楼选择 Horizontal Chips
-            LazyRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(buildings) { b ->
-                    val isSelected = (b == "全部" && state.selectedBuilding == null) || (b == state.selectedBuilding)
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { viewModel.selectBuilding(if (b == "全部") null else b) },
-                        label = { Text(b, fontSize = 12.sp) }
-                    )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { viewModel.selectDate(LocalDate.parse(state.date).minusDays(1).toString()) }, enabled = !state.busy) { Text("前一天") }
+                    TextButton(onClick = { showDate = true }, enabled = !state.busy) { Text(state.date) }
+                    TextButton(onClick = { viewModel.selectDate(LocalDate.parse(state.date).plusDays(1).toString()) }, enabled = !state.busy) { Text("后一天") }
                 }
+                Text("选择节次（结果须满足全部所选节次）", style = MaterialTheme.typography.bodySmall)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(state.units, key = { it.id }) { unit ->
+                        FilterChip(selected = unit.id in state.sections, onClick = { viewModel.toggleUnit(unit.id) }, enabled = !state.busy,
+                            label = { Column { Text(unit.name); Text(unit.time, style = MaterialTheme.typography.labelSmall) } })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = viewModel::refresh, enabled = ready && !state.busy, modifier = Modifier.weight(1f)) { Text("查询空闲教室") }
+                    OutlinedButton(onClick = { confirmBatch = true }, enabled = ready && !state.busy) { Text("缓存所选周") }
+                }
+                if (state.busy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (state.batch) "缓存进度 ${state.completed}/${state.total}" else "正在读取教务数据", style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = viewModel::cancel) { Text("取消") }
+                    }
+                }
+                state.message?.let { Text(it, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall) }
             }
-
-            // 时段快捷选择 (上午 / 下午 / 晚上)
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { viewModel.selectSectionSpan(1, 4) },
-                    modifier = Modifier.weight(1f),
-                    colors = if (state.startSection == 1 && state.endSection == 4) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else ButtonDefaults.outlinedButtonColors()
-                ) {
-                    Text("上午 (1-4节)", fontSize = 11.sp)
-                }
-                OutlinedButton(
-                    onClick = { viewModel.selectSectionSpan(5, 8) },
-                    modifier = Modifier.weight(1f),
-                    colors = if (state.startSection == 5 && state.endSection == 8) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else ButtonDefaults.outlinedButtonColors()
-                ) {
-                    Text("下午 (5-8节)", fontSize = 11.sp)
-                }
-                OutlinedButton(
-                    onClick = { viewModel.selectSectionSpan(9, 12) },
-                    modifier = Modifier.weight(1f),
-                    colors = if (state.startSection == 9 && state.endSection == 12) ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.primaryContainer) else ButtonDefaults.outlinedButtonColors()
-                ) {
-                    Text("晚上 (9-12节)", fontSize = 11.sp)
-                }
+            val snapshot = state.snapshot?.takeIf {
+                it.query.campusId == state.campusId && it.query.buildingId == state.buildingId && it.query.date == state.date && it.query.sections.toSet() == state.sections
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 统计条
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "查询结果 (空闲 $freeCount / 总计 ${state.classroomList.size})",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            // 教室网格列表
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                items(state.classroomList) { room ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (room.isFree) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = room.roomNumber,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = room.building,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            if (room.isFree) {
-                                Surface(
-                                    color = Color(0xFF2EB872),
-                                    shape = RoundedCornerShape(8.dp)
-                                ) {
-                                    Text(
-                                        text = "🟢 空闲可自习",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            } else {
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "🔴 占用: ${room.occupiedBy}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                    Text(
-                                        text = room.occupiedSections ?: "",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+            if (snapshot != null) {
+                val cached = state.fromCache || !snapshot.isFresh(now)
+                item {
+                    Text(if (cached) "缓存结果 · 不能确认当前空闲" else "官方查询结果 · ${snapshot.freeRooms.size} 间空闲", fontWeight = FontWeight.Bold)
+                    Text("${snapshot.query.date} · 第 ${snapshot.query.sections.joinToString("、")} 节", style = MaterialTheme.typography.bodySmall)
+                    Text("查询于 ${Instant.ofEpochMilli(snapshot.fetchedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}", style = MaterialTheme.typography.bodySmall)
+                    if (snapshot.freeRooms.isEmpty()) Text(if (cached) "该次缓存没有符合条件的教室，请联网重查" else "本次未返回符合所选时间的空闲教室")
+                    val remaining = (snapshot.catalogCount - snapshot.freeRooms.size).coerceAtLeast(0)
+                    Text("另有 $remaining 间未出现在本次空闲结果中，状态未判定。", style = MaterialTheme.typography.bodySmall)
+                }
+                items(snapshot.freeRooms, key = { it.id }) { room ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(room.name, fontWeight = FontWeight.Bold)
+                            Text(room.capacity?.let { "$it 座" } ?: "容量未提供")
                         }
                     }
                 }
+            } else if (!state.busy) {
+                item { Text("选择校区、教学楼、日期和节次后查询。未查询的范围保持未知。", style = MaterialTheme.typography.bodySmall) }
             }
+            item { Spacer(Modifier.height(12.dp)) }
         }
     }
+    choosing?.let { kind ->
+        val choices = if (kind == "campus") state.campuses else state.buildings
+        OfficialOptionDialog(if (kind == "campus") "选择校区" else "选择教学楼", choices, { option ->
+            choosing = null
+            if (kind == "campus") viewModel.selectCampus(option.id) else viewModel.selectBuilding(option.id)
+        }, { choosing = null })
+    }
+    if (showDate) {
+        val picker = rememberDatePickerState(initialSelectedDateMillis = LocalDate.parse(state.date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(onDismissRequest = { showDate = false }, confirmButton = {
+            TextButton(onClick = { picker.selectedDateMillis?.let { viewModel.selectDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }; showDate = false }) { Text("确定") }
+        }, dismissButton = { TextButton(onClick = { showDate = false }) { Text("取消") } }) { DatePicker(picker) }
+    }
+    if (confirmBatch) {
+        val day = LocalDate.parse(state.date)
+        val monday = day.minusDays(day.dayOfWeek.value - 1L)
+        AlertDialog(onDismissRequest = { confirmBatch = false }, title = { Text("缓存所选周") }, text = {
+            Text("${campus?.name}，$monday 至 ${monday.plusDays(6)}，${state.buildings.size} 栋楼，仅第 ${state.sections.sortedBy(String::toInt).joinToString("、")} 节。逐楼逐日查询，可随时取消；不会缓存其他节次。超过 15 分钟的结果只作历史参考。")
+        }, confirmButton = { TextButton(onClick = { confirmBatch = false; viewModel.cacheSelectedWeek() }) { Text("开始缓存") } },
+            dismissButton = { TextButton(onClick = { confirmBatch = false }) { Text("取消") } })
+    }
+}
+
+@Composable private fun OfficialOptionDialog(title: String, options: List<OfficialClassroomOption>, onChoose: (OfficialClassroomOption) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+        LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
+            items(options, key = { it.id }) { option -> TextButton(onClick = { onChoose(option) }, modifier = Modifier.fillMaxWidth()) { Text(option.name) } }
+        }
+    }, confirmButton = {}, dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
 }

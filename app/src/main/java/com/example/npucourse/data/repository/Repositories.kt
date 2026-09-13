@@ -1,10 +1,16 @@
 package com.example.npucourse.data.repository
 
 import com.example.npucourse.data.local.dao.CourseDao
+import com.example.npucourse.data.local.dao.CourseOverrideDao
 import com.example.npucourse.data.local.dao.SemesterDao
 import com.example.npucourse.data.local.entity.CourseEntity
 import com.example.npucourse.data.local.entity.SemesterEntity
+import com.example.npucourse.domain.importer.CourseImportDiff
+import com.example.npucourse.domain.importer.CourseImportPlanner
+import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseOverride
+import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.Semester
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -42,9 +48,31 @@ class CourseRepository(private val courseDao: CourseDao) {
     }
 
     suspend fun replaceSemesterCourses(semesterId: Long, newCourses: List<Course>) {
-        courseDao.deleteCoursesBySemester(semesterId)
-        courseDao.insertCourses(newCourses.map { CourseEntity.fromDomain(it.copy(semesterId = semesterId)) })
+        val replacement = newCourses.map {
+            CourseEntity.fromDomain(it.copy(id = 0, semesterId = semesterId))
+        }
+        courseDao.replaceCoursesBySemester(semesterId, replacement)
     }
+
+    suspend fun previewSemesterImport(
+        semesterId: Long,
+        newCourses: List<Course>
+    ): CourseImportDiff = CourseImportPlanner.plan(
+        existingCourses = getCoursesBySemesterSync(semesterId),
+        incomingCourses = newCourses,
+        semesterId = semesterId
+    ).diff
+}
+
+class CourseOverrideRepository(private val courseOverrideDao: CourseOverrideDao) {
+
+    fun getOverridesBySemester(semesterId: Long): Flow<List<CourseOverride>> =
+        courseOverrideDao.getOverridesForSemester(semesterId).map { entities ->
+            entities.map { it.toDomain() }
+        }
+
+    suspend fun getOverridesBySemesterSync(semesterId: Long): List<CourseOverride> =
+        courseOverrideDao.getOverridesForSemesterSync(semesterId).map { it.toDomain() }
 }
 
 class SemesterRepository(private val semesterDao: SemesterDao) {
@@ -70,6 +98,18 @@ class SemesterRepository(private val semesterDao: SemesterDao) {
     suspend fun updateSemester(semester: Semester) {
         semesterDao.updateSemester(SemesterEntity.fromDomain(semester))
     }
+
+    suspend fun updateScheduleProfileIfCompatible(
+        semesterId: Long,
+        campus: CampusType,
+        scheduleProfile: ScheduleProfile,
+        maxSection: Int
+    ): Int = semesterDao.updateScheduleProfileIfCompatible(
+        semesterId = semesterId,
+        campus = campus.name,
+        scheduleProfile = scheduleProfile.name,
+        maxSection = maxSection
+    )
 
     suspend fun setActiveSemester(id: Long) {
         semesterDao.setActiveSemester(id)

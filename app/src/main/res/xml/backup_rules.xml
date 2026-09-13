@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API 23-30 auto backup: keep the jwxt WebView session (cookies) out of cloud backups. -->
+<full-backup-content>
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="root" path="app_webdata" />
+    <exclude domain="root" path="app_web_local" />
+</full-backup-content>

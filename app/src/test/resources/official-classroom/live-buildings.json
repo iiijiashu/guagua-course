@@ -1,0 +1,520 @@
+[
+  {
+    "id": 820,
+    "nameZh": "TB05",
+    "nameEn": null,
+    "code": "TB05",
+    "enabled": true
+  },
+  {
+    "id": 160,
+    "nameZh": "云天苑体育场",
+    "nameEn": null,
+    "code": "0330",
+    "enabled": true
+  },
+  {
+    "id": 146,
+    "nameZh": "人文与经法学院楼",
+    "nameEn": null,
+    "code": "02人文学院",
+    "enabled": true
+  },
+  {
+    "id": 142,
+    "nameZh": "体育场地",
+    "nameEn": "02102",
+    "code": "02102",
+    "enabled": true
+  },
+  {
+    "id": 260,
+    "nameZh": "体育部健身房",
+    "nameEn": null,
+    "code": "0339",
+    "enabled": true
+  },
+  {
+    "id": 980,
+    "nameZh": "公共政策与管理学院楼",
+    "nameEn": null,
+    "code": "公共政策与管理学院楼",
+    "enabled": true
+  },
+  {
+    "id": 1501,
+    "nameZh": "军工素质教育中心",
+    "nameEn": "军工素质教育中心",
+    "code": "军工素质教育中心",
+    "enabled": true
+  },
+  {
+    "id": 226,
+    "nameZh": "力学与交通运载工程学院",
+    "nameEn": "力学与交通运载工程学院",
+    "code": "力学与交通运载工程学院",
+    "enabled": true
+  },
+  {
+    "id": 222,
+    "nameZh": "动力与能源学院实验室",
+    "nameEn": null,
+    "code": "07动力与能源学院实验室",
+    "enabled": true
+  },
+  {
+    "id": 981,
+    "nameZh": "动力与能源学院楼",
+    "nameEn": null,
+    "code": "动力与能源学院楼",
+    "enabled": true
+  },
+  {
+    "id": 700,
+    "nameZh": "后勤服务中心楼",
+    "nameEn": null,
+    "code": "后勤服务中心楼",
+    "enabled": true
+  },
+  {
+    "id": 542,
+    "nameZh": "启真楼",
+    "nameEn": null,
+    "code": "CA-QZL",
+    "enabled": true
+  },
+  {
+    "id": 603,
+    "nameZh": "启翔楼",
+    "nameEn": null,
+    "code": "00234",
+    "enabled": true
+  },
+  {
+    "id": 900,
+    "nameZh": "国家飞行动力学技术重点实验室",
+    "nameEn": null,
+    "code": "国家飞行动力学技术重点实验室",
+    "enabled": true
+  },
+  {
+    "id": 121,
+    "nameZh": "外国语学院",
+    "nameEn": null,
+    "code": "02外国语学院",
+    "enabled": true
+  },
+  {
+    "id": 151,
+    "nameZh": "学生活动中心",
+    "nameEn": null,
+    "code": "02xshd",
+    "enabled": true
+  },
+  {
+    "id": 129,
+    "nameZh": "实验大楼",
+    "nameEn": null,
+    "code": "0271",
+    "enabled": true
+  },
+  {
+    "id": 1381,
+    "nameZh": "家属区综合服务楼",
+    "nameEn": "家属区综合服务楼",
+    "code": "家属区综合服务楼",
+    "enabled": true
+  },
+  {
+    "id": 1481,
+    "nameZh": "工程实践训练中心A楼",
+    "nameEn": "工程实践训练中心A楼",
+    "code": "工程实践训练中心A楼",
+    "enabled": true
+  },
+  {
+    "id": 1482,
+    "nameZh": "工程实践训练中心B楼",
+    "nameEn": "工程实践训练中心B楼",
+    "code": "工程实践训练中心B楼",
+    "enabled": true
+  },
+  {
+    "id": 1483,
+    "nameZh": "工程实践训练中心C楼",
+    "nameEn": "工程实践训练中心C楼",
+    "code": "工程实践训练中心C楼",
+    "enabled": true
+  },
+  {
+    "id": 1484,
+    "nameZh": "工程实践训练中心D楼",
+    "nameEn": "工程实践训练中心D楼",
+    "code": "工程实践训练中心D楼",
+    "enabled": true
+  },
+  {
+    "id": 1441,
+    "nameZh": "工程实践训练中心创新社区",
+    "nameEn": "工程实践训练中心创新社区",
+    "code": "工程实践训练中心创新社区",
+    "enabled": true
+  },
+  {
+    "id": 150,
+    "nameZh": "工程训练中心",
+    "nameEn": null,
+    "code": "02GCXL",
+    "enabled": true
+  },
+  {
+    "id": 1285,
+    "nameZh": "工训中心B段",
+    "nameEn": "工训中心B段",
+    "code": "工训中心B段",
+    "enabled": true
+  },
+  {
+    "id": 1282,
+    "nameZh": "工训中心C段",
+    "nameEn": "工训中心C段",
+    "code": "工训中心C段",
+    "enabled": true
+  },
+  {
+    "id": 1281,
+    "nameZh": "工训中心北平房双创中心",
+    "nameEn": "工训中心北平房双创中心",
+    "code": "工训中心北平房双创中心",
+    "enabled": true
+  },
+  {
+    "id": 1284,
+    "nameZh": "工训中心综合楼",
+    "nameEn": "工训中心综合楼",
+    "code": "工训中心综合楼",
+    "enabled": true
+  },
+  {
+    "id": 1286,
+    "nameZh": "工训中心综合楼 辅楼",
+    "nameEn": "工训中心综合楼 辅楼",
+    "code": "工训中心综合楼 辅楼",
+    "enabled": true
+  },
+  {
+    "id": 1283,
+    "nameZh": "工训中心综合楼辅楼",
+    "nameEn": "工训中心综合楼辅楼",
+    "code": "工训中心综合楼辅楼",
+    "enabled": true
+  },
+  {
+    "id": 560,
+    "nameZh": "教学东楼A座",
+    "nameEn": null,
+    "code": "0238",
+    "enabled": true
+  },
+  {
+    "id": 147,
+    "nameZh": "教学东楼B座",
+    "nameEn": null,
+    "code": "0239",
+    "enabled": true
+  },
+  {
+    "id": 148,
+    "nameZh": "教学东楼C座",
+    "nameEn": null,
+    "code": "0240",
+    "enabled": true
+  },
+  {
+    "id": 149,
+    "nameZh": "教学东楼D座",
+    "nameEn": null,
+    "code": "0241",
+    "enabled": true
+  },
+  {
+    "id": 130,
+    "nameZh": "教学西楼A座",
+    "nameEn": null,
+    "code": "0231",
+    "enabled": true
+  },
+  {
+    "id": 131,
+    "nameZh": "教学西楼B座",
+    "nameEn": null,
+    "code": "0232",
+    "enabled": true
+  },
+  {
+    "id": 132,
+    "nameZh": "教学西楼C座",
+    "nameEn": null,
+    "code": "0233",
+    "enabled": true
+  },
+  {
+    "id": 133,
+    "nameZh": "教学西楼D座",
+    "nameEn": null,
+    "code": "0234",
+    "enabled": true
+  },
+  {
+    "id": 1241,
+    "nameZh": "教育实验学院楼",
+    "nameEn": "教育实验学院楼",
+    "code": "教育实验学院楼",
+    "enabled": true
+  },
+  {
+    "id": 500,
+    "nameZh": "数字化大楼",
+    "nameEn": null,
+    "code": "数字化大楼",
+    "enabled": true
+  },
+  {
+    "id": 840,
+    "nameZh": "无人水下运载技术重点实验室",
+    "nameEn": null,
+    "code": "无人水下运载技术重点实验室",
+    "enabled": true
+  },
+  {
+    "id": 163,
+    "nameZh": "星天苑体育场",
+    "nameEn": null,
+    "code": "0337",
+    "enabled": true
+  },
+  {
+    "id": 1181,
+    "nameZh": "星天苑北餐厅",
+    "nameEn": "星天苑北餐厅",
+    "code": "星天苑北餐厅",
+    "enabled": true
+  },
+  {
+    "id": 165,
+    "nameZh": "星天苑小足球场",
+    "nameEn": null,
+    "code": "0440",
+    "enabled": true
+  },
+  {
+    "id": 166,
+    "nameZh": "星天苑楼间羽毛球场",
+    "nameEn": null,
+    "code": "0441",
+    "enabled": true
+  },
+  {
+    "id": 1461,
+    "nameZh": "星天苑综合服务楼",
+    "nameEn": "星天苑综合服务楼",
+    "code": "星天苑综合服务楼",
+    "enabled": true
+  },
+  {
+    "id": 120,
+    "nameZh": "机电学院教室",
+    "nameEn": null,
+    "code": "0205",
+    "enabled": true
+  },
+  {
+    "id": 680,
+    "nameZh": "校医院",
+    "nameEn": null,
+    "code": "校医院",
+    "enabled": true
+  },
+  {
+    "id": 860,
+    "nameZh": "海天苑",
+    "nameEn": null,
+    "code": "海天苑",
+    "enabled": true
+  },
+  {
+    "id": 164,
+    "nameZh": "游泳馆",
+    "nameEn": null,
+    "code": "0338",
+    "enabled": true
+  },
+  {
+    "id": 224,
+    "nameZh": "理学院楼1",
+    "nameEn": "理学院楼1",
+    "code": "11理学院楼01",
+    "enabled": true
+  },
+  {
+    "id": 1321,
+    "nameZh": "生命科学与医学学部大楼D座",
+    "nameEn": "生命科学与医学学部大楼D座",
+    "code": "生命科学与医学学部大楼D座",
+    "enabled": true
+  },
+  {
+    "id": 360,
+    "nameZh": "电子信息学院",
+    "nameEn": null,
+    "code": "电子信息学院",
+    "enabled": true
+  },
+  {
+    "id": 223,
+    "nameZh": "电子信息学院楼",
+    "nameEn": null,
+    "code": "08电子信息学院学院楼",
+    "enabled": true
+  },
+  {
+    "id": 1160,
+    "nameZh": "科技楼",
+    "nameEn": null,
+    "code": "科技楼",
+    "enabled": true
+  },
+  {
+    "id": 640,
+    "nameZh": "空天动力大楼",
+    "nameEn": null,
+    "code": "空天动力大楼",
+    "enabled": true
+  },
+  {
+    "id": 240,
+    "nameZh": "管理学院实验室",
+    "nameEn": null,
+    "code": "12管理学院实验室",
+    "enabled": true
+  },
+  {
+    "id": 167,
+    "nameZh": "综合体育馆",
+    "nameEn": null,
+    "code": "0442",
+    "enabled": true
+  },
+  {
+    "id": 161,
+    "nameZh": "翱翔体育馆（主馆）",
+    "nameEn": null,
+    "code": "0334",
+    "enabled": true
+  },
+  {
+    "id": 162,
+    "nameZh": "翱翔体育馆（副馆）",
+    "nameEn": null,
+    "code": "0335",
+    "enabled": true
+  },
+  {
+    "id": 227,
+    "nameZh": "自动化学院楼",
+    "nameEn": null,
+    "code": "09自动化学院楼",
+    "enabled": true
+  },
+  {
+    "id": 1421,
+    "nameZh": "航天动力学重点实验室大楼",
+    "nameEn": "航天动力学重点实验室大楼",
+    "code": "航天动力学重点实验室大楼",
+    "enabled": true
+  },
+  {
+    "id": 780,
+    "nameZh": "航天学院实验楼",
+    "nameEn": null,
+    "code": "航天学院实验楼",
+    "enabled": true
+  },
+  {
+    "id": 1361,
+    "nameZh": "航宇支撑大楼",
+    "nameEn": "航宇支撑大楼",
+    "code": "航宇支撑大楼",
+    "enabled": true
+  },
+  {
+    "id": 802,
+    "nameZh": "航海学院综合多功能实验楼",
+    "nameEn": null,
+    "code": "航海学院综合多功能实验楼",
+    "enabled": true
+  },
+  {
+    "id": 400,
+    "nameZh": "艺教中心楼",
+    "nameEn": null,
+    "code": "艺教中心",
+    "enabled": true
+  },
+  {
+    "id": 141,
+    "nameZh": "英语教室",
+    "nameEn": null,
+    "code": "02101",
+    "enabled": true
+  },
+  {
+    "id": 225,
+    "nameZh": "计算机学院楼",
+    "nameEn": null,
+    "code": "10计算机学院楼",
+    "enabled": true
+  },
+  {
+    "id": 1120,
+    "nameZh": "长安校区停机坪",
+    "nameEn": null,
+    "code": "长安校区停机坪",
+    "enabled": true
+  },
+  {
+    "id": 1100,
+    "nameZh": "长安校区内场实验室",
+    "nameEn": null,
+    "code": "长安校区内场实验室",
+    "enabled": true
+  },
+  {
+    "id": 522,
+    "nameZh": "长安校区虚拟教学场所",
+    "nameEn": "长安校区虚拟教学场所",
+    "code": "CAXN",
+    "enabled": true
+  },
+  {
+    "id": 1261,
+    "nameZh": "飞行器体系贡献度与综合设计工业和信息化部重点实验室",
+    "nameEn": "飞行器体系贡献度与综合设计工业和信息化部重点实验室",
+    "code": "飞行器体系贡献度与综合设计工业和信息化部重点实验室",
+    "enabled": true
+  },
+  {
+    "id": 1301,
+    "nameZh": "马克思主义学院楼",
+    "nameEn": "马克思主义学院楼",
+    "code": "马克思主义学院楼",
+    "enabled": true
+  },
+  {
+    "id": 800,
+    "nameZh": "高技术园区",
+    "nameEn": null,
+    "code": "高技术园区",
+    "enabled": true
+  }
+]

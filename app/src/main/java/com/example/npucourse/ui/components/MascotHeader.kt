@@ -1,27 +1,21 @@
 package com.example.npucourse.ui.components
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FlightTakeoff
-import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.npucourse.R
 import java.util.Calendar
 
-/**
- * 西工大二次元专属看板娘（瓜瓜酱 / 翱翔姬）状态条
- */
+/** A quiet daily briefing with the approved Guagua character art. */
 @Composable
 fun MascotHeader(
     coursesTodayCount: Int,
@@ -30,20 +24,20 @@ fun MascotHeader(
 ) {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val greeting = when (hour) {
-        in 6..8 -> "早安！早八工大人，今日奋斗开始 ✈️"
-        in 9..11 -> "上午的课程要全神贯注哦 🍉"
-        in 12..13 -> "午餐时间！启真湖畔散散步吧 🍲"
-        in 14..17 -> "下午好！工科实验与推导继续加油 🚀"
-        in 18..22 -> "晚自习时间，今天学的知识巩固了吗 💡"
-        else -> "夜深了，早点休息，明天又是充实一天 🌙"
+        in 6..8 -> "早上好，今天也慢慢来"
+        in 9..11 -> "上午好，专心上课吧"
+        in 12..13 -> "中午好，先好好吃饭"
+        in 14..17 -> "下午好，继续保持节奏"
+        in 18..22 -> "晚上好，记得留点时间休息"
+        else -> "夜深啦，明天再继续"
     }
 
     val subMessage = if (coursesTodayCount == 0) {
-        "今天没有安排课程，尽情自习或休息吧~"
+        "今天没有课，时间可以留给自己。"
     } else if (nextCourseRoom != null) {
-        "下一节课在 $nextCourseRoom，提前带好教材哦！"
+        "下一节在 $nextCourseRoom，别忘了提前出发。"
     } else {
-        "今日共有 $coursesTodayCount 节课，保持专注！"
+        "今天有 $coursesTodayCount 门课，按自己的节奏来。"
     }
 
     Card(
@@ -52,54 +46,48 @@ fun MascotHeader(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        )
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .heightIn(min = 104.dp)
+                .padding(start = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // 西工大三航/瓜瓜二次元徽章
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.tertiary
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .padding(start = 0.dp, top = 16.dp, end = 8.dp, bottom = 16.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.FlightTakeoff,
-                    contentDescription = "瓜瓜酱",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = greeting,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = subMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
                 )
             }
+
+            Image(
+                painter = painterResource(R.drawable.guagua_mascot_bust),
+                contentDescription = "瓜瓜酱",
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier
+                    .align(Alignment.Bottom)
+                    .size(width = 112.dp, height = 108.dp)
+                    .clip(RoundedCornerShape(topStart = 18.dp, bottomEnd = 20.dp))
+            )
         }
     }
 }

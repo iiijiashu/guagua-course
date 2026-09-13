@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">瓜瓜课程表 Pro</string>
+    <string name="widget_today_description">今日课程与节次</string>
+    <string name="widget_next_description">下一节课与倒计时</string>
+    <string name="widget_preview_next_status">NEXT COURSE  ·  25 分钟后</string>
+    <string name="widget_preview_next_course">Flight Dynamics</string>
+    <string name="widget_preview_next_meta">QM204  ·  10:30–11:15</string>
+    <string name="widget_preview_today_title">TODAY / 周一</string>
+    <string name="widget_preview_today_summary">第 1 周  ·  2 门课程</string>
+    <string name="widget_preview_today_first">08:30   工程数学  ·  教东 A101</string>
+    <string name="widget_preview_today_second">10:30   Flight Dynamics  ·  QM204</string>
 </resources>

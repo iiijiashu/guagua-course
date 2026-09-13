@@ -1,11 +1,28 @@
 package com.example.npucourse.domain.model
 
-import java.util.Calendar
+import java.time.LocalDate
 
 object ScheduleConfig {
 
-    // 长安校区作息时间表（12节）
-    val changAnSchedule = listOf(
+    /** Current NPU Chang'an timetable published by the Academic Affairs Office. */
+    val changAnOfficial13Schedule = listOf(
+        SectionTime(1, "08:30", "09:15"),
+        SectionTime(2, "09:25", "10:10"),
+        SectionTime(3, "10:30", "11:15"),
+        SectionTime(4, "11:25", "12:10"),
+        SectionTime(5, "12:20", "13:05"),
+        SectionTime(6, "13:05", "13:50"),
+        SectionTime(7, "14:00", "14:45"),
+        SectionTime(8, "14:55", "15:40"),
+        SectionTime(9, "16:00", "16:45"),
+        SectionTime(10, "16:55", "17:40"),
+        SectionTime(11, "19:00", "19:45"),
+        SectionTime(12, "19:55", "20:40"),
+        SectionTime(13, "20:40", "21:25")
+    )
+
+    /** Initial v4 scaffold mapping, retained so its existing section numbers do not drift. */
+    val changAnLegacy12Schedule = listOf(
         SectionTime(1, "08:30", "09:15"),
         SectionTime(2, "09:25", "10:10"),
         SectionTime(3, "10:30", "11:15"),
@@ -20,7 +37,6 @@ object ScheduleConfig {
         SectionTime(12, "21:45", "22:30")
     )
 
-    // 友谊校区夏令时（5月1日 ~ 9月30日，下午 14:30 开始）
     val youYiSummerSchedule = listOf(
         SectionTime(1, "08:00", "08:50"),
         SectionTime(2, "09:00", "09:50"),
@@ -36,7 +52,6 @@ object ScheduleConfig {
         SectionTime(12, "20:30", "21:20")
     )
 
-    // 友谊校区冬令时（10月1日 ~ 次年4月30日，下午 14:00 开始）
     val youYiWinterSchedule = listOf(
         SectionTime(1, "08:00", "08:50"),
         SectionTime(2, "09:00", "09:50"),
@@ -52,7 +67,6 @@ object ScheduleConfig {
         SectionTime(12, "20:00", "20:50")
     )
 
-    // 太仓校区作息
     val taiCangSchedule = listOf(
         SectionTime(1, "08:30", "09:15"),
         SectionTime(2, "09:25", "10:10"),
@@ -68,37 +82,80 @@ object ScheduleConfig {
         SectionTime(12, "21:15", "22:00")
     )
 
-    /**
-     * 判断当前是否处于友谊校区夏令时区间（5月 ~ 9月）
-     */
-    fun isYouYiSummer(): Boolean {
-        val month = Calendar.getInstance().get(Calendar.MONTH) + 1 // 1..12
-        return month in 5..9
-    }
+    /** Custom profile starts from the official template until its editor is implemented. */
+    val customScheduleTemplate: List<SectionTime> = changAnOfficial13Schedule
 
-    /**
-     * 根据校区获取生效的作息表
-     */
-    fun getSchedule(campus: CampusType): List<SectionTime> {
-        return when (campus) {
-            CampusType.CHANG_AN -> changAnSchedule
-            CampusType.YOU_YI -> if (isYouYiSummer()) youYiSummerSchedule else youYiWinterSchedule
-            CampusType.TAI_CANG -> taiCangSchedule
-            CampusType.CUSTOM -> changAnSchedule
+    fun isYouYiSummer(date: LocalDate = LocalDate.now()): Boolean =
+        date.monthValue in 5..9
+
+    fun getSchedule(
+        profile: ScheduleProfile,
+        date: LocalDate = LocalDate.now()
+    ): List<SectionTime> = when (profile) {
+        ScheduleProfile.CHANG_AN_OFFICIAL_13 -> changAnOfficial13Schedule
+        ScheduleProfile.CHANG_AN_LEGACY_12 -> changAnLegacy12Schedule
+        ScheduleProfile.YOU_YI_12 -> if (isYouYiSummer(date)) {
+            youYiSummerSchedule
+        } else {
+            youYiWinterSchedule
         }
+        ScheduleProfile.TAI_CANG_12 -> taiCangSchedule
+        ScheduleProfile.CUSTOM -> customScheduleTemplate
     }
 
-    fun getSectionStartTime(campus: CampusType, section: Int): String {
-        return getSchedule(campus).firstOrNull { it.section == section }?.startTime ?: "--:--"
+    fun getSchedule(
+        campus: CampusType,
+        date: LocalDate = LocalDate.now()
+    ): List<SectionTime> = getSchedule(ScheduleProfile.defaultFor(campus), date)
+
+    fun getPeriods(profile: ScheduleProfile): List<SchedulePeriod> = when (profile) {
+        ScheduleProfile.CHANG_AN_OFFICIAL_13,
+        ScheduleProfile.CUSTOM -> listOf(
+            SchedulePeriod("上午", 1, 4),
+            SchedulePeriod("中午", 5, 6),
+            SchedulePeriod("下午", 7, 10),
+            SchedulePeriod("晚上", 11, 13)
+        )
+        ScheduleProfile.YOU_YI_12 -> listOf(
+            SchedulePeriod("上午", 1, 4),
+            SchedulePeriod("中午", 5, 6),
+            SchedulePeriod("下午", 7, 10),
+            SchedulePeriod("晚上", 11, 12)
+        )
+        ScheduleProfile.CHANG_AN_LEGACY_12,
+        ScheduleProfile.TAI_CANG_12 -> listOf(
+            SchedulePeriod("上午", 1, 4),
+            SchedulePeriod("下午", 5, 8),
+            SchedulePeriod("晚上", 9, 12)
+        )
     }
 
-    fun getSectionEndTime(campus: CampusType, section: Int): String {
-        return getSchedule(campus).firstOrNull { it.section == section }?.endTime ?: "--:--"
-    }
+    fun getSectionStartTime(
+        profile: ScheduleProfile,
+        section: Int,
+        date: LocalDate = LocalDate.now()
+    ): String = getSchedule(profile, date)
+        .firstOrNull { it.section == section }
+        ?.startTime
+        ?: "--:--"
 
-    fun getCourseTimeSpanText(campus: CampusType, startSection: Int, endSection: Int): String {
-        val start = getSectionStartTime(campus, startSection)
-        val end = getSectionEndTime(campus, endSection)
+    fun getSectionEndTime(
+        profile: ScheduleProfile,
+        section: Int,
+        date: LocalDate = LocalDate.now()
+    ): String = getSchedule(profile, date)
+        .firstOrNull { it.section == section }
+        ?.endTime
+        ?: "--:--"
+
+    fun getCourseTimeSpanText(
+        profile: ScheduleProfile,
+        startSection: Int,
+        endSection: Int,
+        date: LocalDate = LocalDate.now()
+    ): String {
+        val start = getSectionStartTime(profile, startSection, date)
+        val end = getSectionEndTime(profile, endSection, date)
         return "$start - $end"
     }
 }

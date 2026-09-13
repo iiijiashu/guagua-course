@@ -1,0 +1,9 @@
+*
+!package.json
+!server.mjs
+!service.mjs
+!state.mjs
+!azure-table-storage.mjs
+!server-azure.mjs
+!Dockerfile.azure
+!Dockerfile

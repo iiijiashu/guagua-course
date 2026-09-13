@@ -6,23 +6,63 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Original 2.0.1 signing material is supplied only through the local process
+// environment. No keystore path or password is written into the repository.
+val releaseStorePath = providers.environmentVariable("NPUCOURSE_RELEASE_STORE_FILE").orNull
+val releaseStorePassword = providers.environmentVariable("NPUCOURSE_RELEASE_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("NPUCOURSE_RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("NPUCOURSE_RELEASE_KEY_PASSWORD").orNull
+val hasReleaseSigning = listOf(
+    releaseStorePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).all { !it.isNullOrBlank() }
+val hasPartialReleaseSigning = listOf(
+    releaseStorePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).any { !it.isNullOrBlank() } && !hasReleaseSigning
+check(!hasPartialReleaseSigning) {
+    "Release signing requires store file, store password, key alias, and key password"
+}
+
 android {
     namespace = "com.example.npucourse"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.example.npucourse"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 3
         versionName = "3.0.0"
+        val groupServiceUrl = providers.gradleProperty("groupServiceUrl")
+            .orElse("https://ca-npucourse-groups.icyfield-b7bbeb88.polandcentral.azurecontainerapps.io").get()
+        require(groupServiceUrl.isEmpty() || groupServiceUrl.matches(Regex("https://[a-zA-Z0-9.-]+"))) {
+            "groupServiceUrl must be an HTTPS origin"
+        }
+        buildConfigField("String", "GROUP_SERVICE_URL", "\"$groupServiceUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(requireNotNull(releaseStorePath))
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -41,7 +81,13 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -68,13 +114,16 @@ dependencies {
     // Glance Widget
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
+    implementation(libs.androidx.work.runtime)
 
     // Coroutines & Serialization
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.json)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    androidTestImplementation(libs.androidx.room.testing)
     debugImplementation(libs.androidx.ui.tooling)
 }

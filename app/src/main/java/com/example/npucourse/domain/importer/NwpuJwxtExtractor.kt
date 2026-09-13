@@ -1,184 +1,236 @@
 package com.example.npucourse.domain.importer
 
+import android.net.Uri
 import android.webkit.WebView
-import com.example.npucourse.domain.model.CampusType
-import com.example.npucourse.domain.model.Course
-import com.example.npucourse.domain.model.WeekMode
+import com.example.npucourse.domain.model.ScheduleProfile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
-import org.json.JSONArray
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.time.ZoneId
 import kotlin.coroutines.resume
 
+/** Read-only, same-origin adapter for the verified 翱翔教务 print-data request. */
 object NwpuJwxtExtractor {
+    private const val OFFICIAL_HOST = "jwxt.nwpu.edu.cn"
+    private const val EXTRACT_TIMEOUT_MILLIS = 15_000L
+    private const val POLL_INTERVAL_MILLIS = 150L
 
-    /**
-     * 针对西工大新老教务系统（微服务/翱翔门户/正方）的高鲁棒性 DOM 抓取脚本
-     */
-    const val INJECT_EXTRACTOR_JS = """
-    (function() {
-        try {
-            function clean(text) {
-                if (!text) return "";
-                return text.replace(/\s+/g, " ").trim();
-            }
-
-            var records = [];
-            var seen = {};
-
-            // 1. 尝试探测新版微服务/正方/翱翔微应用中的全局 JSON 数据对象
-            if (window.__INITIAL_STATE__ && window.__INITIAL_STATE__.courses) {
-                // 优先直接使用前端 State
-            }
-
-            // 2. 遍历标准课表网格单元格 (table/td/div)
-            var cells = document.querySelectorAll("td, div[class*='course'], div[class*='kbcx'], div[class*='cell']");
-
-            cells.forEach(function(cell) {
-                var text = clean(cell.innerText || cell.textContent || "");
-                if (text.length < 4 || text.indexOf("周") === -1) return;
-
-                // 匹配包含周次和节次的典型课程段落
-                // 如: 高等数学 (1~16周) 张老师 教北101 (1-2节)
-                // 或: 机械原理 (1-8周(单)) 李教授 玛院A102 (3-4节)
-                var lines = text.split("\n").map(clean).filter(function(l) { return l.length > 0; });
-                if (lines.length === 0) return;
-
-                // 探测星期 (根据所属 column 或父级 table cell 索引)
-                var weekday = 1;
-                var parentTd = cell.closest("td");
-                if (parentTd && parentTd.cellIndex) {
-                    weekday = parentTd.cellIndex;
+    private const val START_EXTRACTOR_JS = """
+        (function() {
+            window.__npucourseExtractResult = null;
+            function finish(value) {
+                if (window.__npucourseExtractResult === null) {
+                    window.__npucourseExtractResult = JSON.stringify(value);
                 }
-
-                // 正则捕获 (周次) 与 (节次)
-                var weekMatch = text.match(/\(([^()]*周[^()]*)\)|（([^（）]*周[^（）]*)）/);
-                var secMatch = text.match(/\((\d+)(?:\s*[-~～至]\s*(\d+))?\s*节\)|（(\d+)(?:\s*[-~～至]\s*(\d+))?\s*节）/);
-
-                if (weekMatch && secMatch) {
-                    var weekStr = weekMatch[1] || weekMatch[2] || "";
-                    var startSec = parseInt(secMatch[1] || secMatch[3], 10);
-                    var endSec = parseInt(secMatch[2] || secMatch[4] || secMatch[1] || secMatch[3], 10);
-
-                    // 课程名通常是第一行或周次前面的文字
-                    var courseName = lines[0];
-                    if (courseName.indexOf("周") !== -1 && lines.length > 1) {
-                        courseName = lines[1];
+            }
+            function cleanId(value) {
+                value = String(value || "").trim();
+                return /^\d{1,20}$/.test(value) ? value : null;
+            }
+            try {
+                if (window.location.origin !== "https://jwxt.nwpu.edu.cn") {
+                    finish({ok:false, code:"UNSUPPORTED_PAGE"});
+                    return "rejected";
+                }
+                var courseWindow = null;
+                if (window.location.pathname.indexOf("/student/for-std/course-table") === 0) {
+                    courseWindow = window;
+                } else {
+                    var iframe = document.querySelector('iframe[src="/student/for-std/course-table"], iframe[src^="/student/for-std/course-table?"]');
+                    if (iframe && iframe.contentWindow && iframe.contentDocument) {
+                        courseWindow = iframe.contentWindow;
                     }
-
-                    // 教室与教师探测
-                    var room = "未填写";
-                    var teacher = "未填写";
-                    lines.forEach(function(l) {
-                        if (l.match(/(?:教[东西南北]|玛院|公字楼|毅字楼|学院楼|楼|馆|室|机房|\d{3})/)) {
-                            room = l;
-                        } else if (l.match(/(?:教授|老师|讲师|副教授|博士)/) || (l.length >= 2 && l.length <= 4 && l !== courseName && l !== room)) {
-                            teacher = l;
-                        }
+                }
+                if (!courseWindow) {
+                    finish({ok:false, code:"MISSING_PAGE_CONTEXT"});
+                    return "missing-course-page";
+                }
+                // These are the official page's current identity and selected semester.
+                // cs-course-select-student-id is written by a browser extension, not JWXT;
+                // it is absent in a fresh WebView and can refer to a previous account.
+                var studentId = cleanId(courseWindow.dataId);
+                var semesterSelect = courseWindow.document.getElementById("allSemesters");
+                var semesterId = semesterSelect && semesterSelect.tagName === "SELECT" &&
+                    semesterSelect.selectedOptions.length === 1 ? cleanId(semesterSelect.value) : null;
+                if (!studentId || !semesterId) {
+                    finish({ok:false, code:"MISSING_PAGE_CONTEXT"});
+                    return "missing-identifiers";
+                }
+                var path = "/student/for-std/course-table/semester/" + semesterId + "/print-data/" + studentId;
+                fetch(path, {
+                    method: "GET",
+                    credentials: "same-origin",
+                    redirect: "follow",
+                    headers: {"Accept":"application/json, text/plain;q=0.9"}
+                }).then(function(response) {
+                    var finalUrl = new URL(response.url, window.location.origin);
+                    if (finalUrl.origin !== "https://jwxt.nwpu.edu.cn") {
+                        throw {code:"AUTH_REQUIRED"};
+                    }
+                    if (response.status === 401 || response.status === 403) {
+                        throw {code:"AUTH_REQUIRED"};
+                    }
+                    if (!response.ok) {
+                        throw {code:"REMOTE_ERROR", status:response.status};
+                    }
+                    var declaredLength = Number(response.headers.get("Content-Length") || "0");
+                    if (declaredLength > 3000000) {
+                        throw {code:"RESPONSE_TOO_LARGE"};
+                    }
+                    return response.text();
+                }).then(function(body) {
+                    if (body.length > 1000000) {
+                        throw {code:"RESPONSE_TOO_LARGE"};
+                    }
+                    var prefix = body.slice(0, 4096).toLowerCase();
+                    if (prefix.indexOf('type="password"') >= 0 ||
+                        prefix.indexOf("cas/login") >= 0 ||
+                        prefix.indexOf("统一身份认证") >= 0) {
+                        throw {code:"AUTH_REQUIRED"};
+                    }
+                    finish({ok:true, payload:body});
+                }).catch(function(error) {
+                    finish({
+                        ok:false,
+                        code:error && error.code ? error.code : "REMOTE_ERROR",
+                        status:error && error.status ? error.status : 0
                     });
-
-                    var key = [courseName, weekday, startSec, endSec, weekStr, room].join("|");
-                    if (!seen[key]) {
-                        seen[key] = true;
-                        records.push({
-                            name: courseName,
-                            weekday: Math.max(1, Math.min(7, weekday)),
-                            startSection: startSec,
-                            endSection: endSec,
-                            weekText: weekStr,
-                            room: room,
-                            teacher: teacher
-                        });
-                    }
-                }
-            });
-
-            return JSON.stringify({
-                ok: true,
-                count: records.length,
-                records: records
-            });
-        } catch(e) {
-            return JSON.stringify({ ok: false, error: e.message });
-        }
-    })();
+                });
+                return "started";
+            } catch (error) {
+                finish({ok:false, code:"MISSING_PAGE_CONTEXT"});
+                return "failed";
+            }
+        })();
     """
 
-    /**
-     * 在 WebView 中异步执行抽取
-     */
-    suspend fun extractFromWebView(webView: WebView, semesterId: Long): Result<List<Course>> =
-        suspendCancellableCoroutine { continuation ->
-            webView.evaluateJavascript(INJECT_EXTRACTOR_JS) { rawJson ->
-                try {
-                    if (rawJson.isNullOrBlank() || rawJson == "null") {
-                        continuation.resume(Result.failure(Exception("网页未返回课表数据，请确认已进入个人课表页面")))
-                        return@evaluateJavascript
+    private const val READ_EXTRACTOR_JS = """
+        (function() {
+            var value = window.__npucourseExtractResult;
+            if (value !== null && typeof value !== "undefined") {
+                window.__npucourseExtractResult = null;
+                return value;
+            }
+            return null;
+        })();
+    """
+
+    suspend fun extractFromWebView(
+        webView: WebView,
+        semesterId: Long,
+        semesterStartMillis: Long,
+        semesterTotalWeeks: Int,
+        scheduleProfile: ScheduleProfile,
+        localZone: ZoneId = ZoneId.systemDefault()
+    ): NwpuExtractionResult {
+        val envelope = withContext(Dispatchers.Main.immediate) {
+            validateCurrentPage(webView.url)
+            try {
+                withTimeout(EXTRACT_TIMEOUT_MILLIS) {
+                    evaluate(webView, START_EXTRACTOR_JS)
+                    while (true) {
+                        val raw = evaluate(webView, READ_EXTRACTOR_JS)
+                        withContext(Dispatchers.Default) {
+                            decodeJavascriptString(raw)
+                        }?.let { return@withTimeout it }
+                        delay(POLL_INTERVAL_MILLIS)
                     }
-
-                    val unescaped = if (rawJson.startsWith("\"") && rawJson.endsWith("\"")) {
-                        JSONTokener(rawJson).nextValue().toString()
-                    } else rawJson
-
-                    val jsonObj = JSONObject(unescaped)
-                    if (!jsonObj.optBoolean("ok", false)) {
-                        val errMsg = jsonObj.optString("error", "未能成功抓取课表")
-                        continuation.resume(Result.failure(Exception(errMsg)))
-                        return@evaluateJavascript
-                    }
-
-                    val jsonArray = jsonObj.getJSONArray("records")
-                    val courseList = mutableListOf<Course>()
-
-                    for (i in 0 until jsonArray.length()) {
-                        val item = jsonArray.getJSONObject(i)
-                        val name = item.getString("name").trim()
-                        val weekday = item.getInt("weekday")
-                        val startSec = item.getInt("startSection")
-                        val endSec = item.getInt("endSection")
-                        val weekText = item.getString("weekText")
-                        val room = item.optString("room", "未填写")
-                        val teacher = item.optString("teacher", "未填写")
-
-                        val parsedWeek = WeekRuleParser.parse(weekText)
-                        if (parsedWeek != null) {
-                            courseList.add(
-                                Course(
-                                    semesterId = semesterId,
-                                    name = name,
-                                    room = room,
-                                    teacher = teacher,
-                                    weekday = weekday,
-                                    startSection = startSec,
-                                    endSection = endSec,
-                                    startWeek = parsedWeek.startWeek,
-                                    endWeek = parsedWeek.endWeek,
-                                    weekMode = parsedWeek.weekMode,
-                                    customWeeks = parsedWeek.customWeeks,
-                                    colorHex = generateColor(name)
-                                )
-                            )
-                        }
-                    }
-
-                    if (courseList.isEmpty()) {
-                        continuation.resume(Result.failure(Exception("课表页面已定位，但未识别到具体课程，请检查是否处于非教学周")))
-                    } else {
-                        continuation.resume(Result.success(courseList))
-                    }
-                } catch (e: Exception) {
-                    continuation.resume(Result.failure(e))
+                    error("unreachable")
                 }
+            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                throw NwpuExtractException(
+                    NwpuExtractFailureReason.TIMEOUT,
+                    "读取教务课表超时，请检查网络后重试；本地课表未修改"
+                )
+            }
+        }
+        return withContext(Dispatchers.Default) {
+            val payload = parseEnvelope(envelope)
+            NwpuPrintDataParser.parse(
+                payload = payload,
+                semesterId = semesterId,
+                semesterStartMillis = semesterStartMillis,
+                semesterTotalWeeks = semesterTotalWeeks,
+                scheduleProfile = scheduleProfile,
+                localZone = localZone
+            )
+        }
+    }
+
+    private fun validateCurrentPage(rawUrl: String?) {
+        val uri = rawUrl?.let(Uri::parse)
+            ?: throw NwpuExtractException(
+                NwpuExtractFailureReason.MISSING_PAGE_CONTEXT,
+                "教务页面尚未加载完成，请稍后重试"
+            )
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            !uri.host.equals(OFFICIAL_HOST, ignoreCase = true)
+        ) {
+            throw NwpuExtractException(
+                if (uri.host?.endsWith(".nwpu.edu.cn", ignoreCase = true) == true) {
+                    NwpuExtractFailureReason.AUTH_REQUIRED
+                } else {
+                    NwpuExtractFailureReason.UNSUPPORTED_PAGE
+                },
+                "请先在当前窗口登录并进入翱翔教务的【我的课表】"
+            )
+        }
+    }
+
+    private suspend fun evaluate(webView: WebView, script: String): String? =
+        suspendCancellableCoroutine { continuation ->
+            webView.evaluateJavascript(script) { value ->
+                if (continuation.isActive) continuation.resume(value)
             }
         }
 
-    private fun generateColor(name: String): Long {
-        val colors = listOf(
-            0xFF2962FFL, 0xFF00C853L, 0xFFFF6D00L, 0xFFAA00FFL,
-            0xFF00B8D4L, 0xFFFFD600L, 0xFF304FFEL, 0xFFFF1744L,
-            0xFF00BFA5L, 0xFF6200EAL, 0xFFFFAB00L, 0xFF0091EAL
-        )
-        val hash = Math.abs(name.hashCode())
-        return colors[hash % colors.size]
+    private fun decodeJavascriptString(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return try {
+            when (val value = JSONTokener(raw).nextValue()) {
+                is String -> value
+                else -> value?.toString()
+            }
+        } catch (_: JSONException) {
+            null
+        }
+    }
+
+    private fun parseEnvelope(raw: String): String {
+        val envelope = try {
+            JSONObject(raw)
+        } catch (_: JSONException) {
+            throw NwpuExtractException(
+                NwpuExtractFailureReason.PARSE_FAILED,
+                "教务返回结果无法解析，本地课表未修改"
+            )
+        }
+        if (envelope.optBoolean("ok", false)) {
+            return envelope.optString("payload").takeIf(String::isNotEmpty)
+                ?: throw NwpuExtractException(
+                    NwpuExtractFailureReason.PARSE_FAILED,
+                    "教务未返回课表内容，本地课表未修改"
+                )
+        }
+        val reason = when (envelope.optString("code")) {
+            "AUTH_REQUIRED" -> NwpuExtractFailureReason.AUTH_REQUIRED
+            "UNSUPPORTED_PAGE" -> NwpuExtractFailureReason.UNSUPPORTED_PAGE
+            "MISSING_PAGE_CONTEXT" -> NwpuExtractFailureReason.MISSING_PAGE_CONTEXT
+            "RESPONSE_TOO_LARGE" -> NwpuExtractFailureReason.RESPONSE_TOO_LARGE
+            else -> NwpuExtractFailureReason.REMOTE_ERROR
+        }
+        val message = when (reason) {
+            NwpuExtractFailureReason.AUTH_REQUIRED -> "登录状态已失效，请重新登录翱翔教务"
+            NwpuExtractFailureReason.UNSUPPORTED_PAGE -> "仅支持从 jwxt.nwpu.edu.cn 官方教务页面抓取"
+            NwpuExtractFailureReason.MISSING_PAGE_CONTEXT -> "请先在翱翔教务中打开【我的课表】并选择学期"
+            NwpuExtractFailureReason.RESPONSE_TOO_LARGE -> "教务返回数据超过安全上限，本地课表未修改"
+            else -> "教务课表请求失败，请检查网络或稍后重试；本地课表未修改"
+        }
+        throw NwpuExtractException(reason, message)
     }
 }

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Codebase City · a living map of a git repository</title>
+<link rel="stylesheet" href="style.css" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏙️</text></svg>" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="scene"></canvas>
+
+    <!-- Loading overlay -->
+    <div id="loading">
+      <div class="loading-card">
+        <div class="loading-title">C I T Y &nbsp; B L O C K S</div>
+        <div class="loading-sub">analyzing the real git repository…</div>
+        <div class="loading-bar"><div id="loading-fill"></div></div>
+        <div id="loading-msg">connecting…</div>
+        <div id="loading-error" class="hidden"></div>
+      </div>
+    </div>
+
+    <!-- Top-left HUD -->
+    <header id="hud" class="panel">
+      <div class="hud-title">🏙️ CODEBASE CITY</div>
+      <div id="hud-repo" class="hud-repo">—</div>
+      <div id="hud-stats" class="hud-stats"></div>
+    </header>
+
+    <!-- Top-right controls -->
+    <div id="controls" class="panel">
+      <label><input type="checkbox" id="chk-traffic" checked /> traffic</label>
+      <label><input type="checkbox" id="chk-veg" checked /> vegetation</label>
+      <label><input type="checkbox" id="chk-labels" checked /> labels</label>
+      <label><input type="checkbox" id="chk-orbit" checked /> auto-orbit</label>
+      <button id="btn-reset" title="reset camera">⌖ reset view</button>
+    </div>
+
+    <!-- Legend -->
+    <div id="legend" class="panel collapsed">
+      <div id="legend-toggle">Legend ▸</div>
+      <div class="legend-body">
+        <div class="legend-row"><span class="sw building"></span> building = source file</div>
+        <div class="legend-row"><span class="sw height"></span> height = lines of code</div>
+        <div class="legend-row"><span class="sw density"></span> window density = complexity</div>
+        <div class="legend-row"><span class="sw windows"></span> lit windows = recent edits</div>
+        <div class="legend-row"><span class="sw veg"></span> vegetation = related tests</div>
+        <div class="legend-row"><span class="sw car"></span> moving traffic = commit activity</div>
+        <div class="legend-row"><span class="sw road"></span> sky-roads = imports / dependencies</div>
+        <div class="legend-row"><span class="sw tangle"></span> red tangled roads = circular dependencies</div>
+        <div class="legend-row"><span class="sw crane"></span> orange beacons = TODO / FIXME / BUG</div>
+        <div class="legend-row"><span class="sw ant"></span> antenna + red beacon = god file</div>
+        <div class="legend-row"><span class="sw dead"></span> grey &amp; dark = dead code (no incoming refs)</div>
+        <div class="legend-row"><span class="sw lang"></span> building color = language</div>
+      </div>
+    </div>
+
+    <!-- Timeline -->
+    <div id="timeline" class="panel">
+      <div class="timeline-head">
+        <button id="btn-play" title="replay history">▶</button>
+        <div class="timeline-info">
+          <div id="tl-date">—</div>
+          <div id="tl-msg">—</div>
+        </div>
+        <div class="timeline-right">
+          <select id="tl-speed">
+            <option value="1400">0.5×</option>
+            <option value="700" selected>1×</option>
+            <option value="350">2×</option>
+          </select>
+          <div id="tl-count">0/0</div>
+        </div>
+      </div>
+      <canvas id="sparkline" height="34"></canvas>
+      <input type="range" id="tl-slider" min="0" max="0" value="0" step="1" />
+      <div id="tl-hint">drag to travel through git history · click a building to inspect it</div>
+    </div>
+
+    <!-- Inspector -->
+    <aside id="inspector" class="panel hidden">
+      <button id="insp-close">✕</button>
+      <div id="insp-body"></div>
+    </aside>
+
+    <!-- Hover tooltip -->
+    <div id="tooltip" class="hidden"></div>
+  </div>
+  <script type="module" src="city.js"></script>
+</body>
+</html>

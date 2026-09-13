@@ -8,17 +8,41 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.ScheduleConfig
+import com.example.npucourse.domain.model.ScheduleProfile
+import java.time.LocalDate
+
+internal fun courseGridTitleStyle(fontSize: Float) = TextStyle(
+    fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
+    fontSize = fontSize.sp, lineHeight = (fontSize * 1.35f).sp
+)
+internal fun courseGridRoomStyle(fontSize: Float) = TextStyle(
+    fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
+    fontSize = (fontSize - 1f).sp, lineHeight = ((fontSize - 1f) * 1.35f).sp
+)
+internal fun courseGridSectionStyle(fontSize: Float) = TextStyle(
+    fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
+    fontSize = (fontSize - 2f).sp, lineHeight = ((fontSize - 2f) * 1.35f).sp
+)
+internal fun courseGridSectionLabel(course: Course) =
+    if (course.startSection == course.endSection) "第${course.startSection}节"
+    else "第${course.startSection}–${course.endSection}节"
 
 /**
  * 课表网格单元格卡片（智能双语紧凑渲染）
@@ -28,56 +52,67 @@ fun CourseGridCell(
     course: Course,
     isCurrentWeek: Boolean,
     modifier: Modifier = Modifier,
+    fontSize: Float = 13f,
+    cardAlpha: Float = 0.94f,
+    showSectionRange: Boolean = false,
     onClick: () -> Unit
 ) {
     val cardColor = Color(course.colorHex)
     val containerColor = if (isCurrentWeek) {
-        cardColor.copy(alpha = 0.88f)
+        lerp(MaterialTheme.colorScheme.surface, cardColor, 0.23f)
     } else {
-        cardColor.copy(alpha = 0.28f) // 非本周课程半透明折叠显示
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
     }
-    val contentColor = if (isCurrentWeek) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+    val contentColor = MaterialTheme.colorScheme.onSurface.copy(
+        alpha = if (isCurrentWeek) 1f else 0.48f
+    )
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(1.5.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(containerColor)
+            .padding(horizontal = 1.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(containerColor.copy(alpha = cardAlpha))
             .clickable(onClick = onClick)
-            .padding(4.dp)
+            .padding(horizontal = 2.dp, vertical = 5.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .height(2.dp)
+                .fillMaxWidth()
+                .background(cardColor.copy(alpha = if (isCurrentWeek) 0.82f else 0.3f))
+        )
         Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // 课程标题
             Text(
-                text = course.displayShortTitle,
+                text = course.name,
                 color = contentColor,
-                fontSize = 11.5.sp,
-                lineHeight = 14.sp,
-                fontWeight = if (isCurrentWeek) FontWeight.Bold else FontWeight.Normal,
-                maxLines = if (course.sectionCount > 2) 4 else 2,
-                overflow = TextOverflow.Ellipsis
+                style = courseGridTitleStyle(fontSize),
+                fontWeight = if (isCurrentWeek) FontWeight.SemiBold else FontWeight.Normal,
+                softWrap = true
             )
+
+            if (showSectionRange) {
+                Text(courseGridSectionLabel(course), color = contentColor,
+                    style = courseGridSectionStyle(fontSize), softWrap = true)
+            }
 
             // 教室位置与非本周标记
             Column {
                 if (!isCurrentWeek) {
-                    Text(
-                        text = "[非本周]",
-                        color = contentColor,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Text("其他周", color = contentColor, fontSize = 9.5.sp)
                 }
                 Text(
-                    text = "@${course.room}",
+                    text = course.room.ifBlank { "地点待定" },
                     color = contentColor,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    style = courseGridRoomStyle(fontSize),
+                    softWrap = true
                 )
             }
         }
@@ -91,7 +126,8 @@ fun CourseGridCell(
 @Composable
 fun CourseDetailBottomSheet(
     course: Course?,
-    campus: CampusType,
+    scheduleProfile: ScheduleProfile,
+    scheduleDate: LocalDate,
     onDismiss: () -> Unit,
     onEdit: (Course) -> Unit,
     onDelete: (Course) -> Unit
@@ -99,7 +135,13 @@ fun CourseDetailBottomSheet(
     if (course == null) return
 
     val sheetState = rememberModalBottomSheetState()
-    val timeSpan = ScheduleConfig.getCourseTimeSpanText(campus, course.startSection, course.endSection)
+    var showDeleteConfirmation by remember(course.id) { mutableStateOf(false) }
+    val timeSpan = ScheduleConfig.getCourseTimeSpanText(
+        scheduleProfile,
+        course.startSection,
+        course.endSection,
+        scheduleDate
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -112,6 +154,10 @@ fun CourseDetailBottomSheet(
                 .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
             // 标题与双语展示
+            if (course.isLabBlock) {
+                Text("实验课", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
+                Spacer(Modifier.height(6.dp))
+            }
             Text(
                 text = course.name,
                 style = MaterialTheme.typography.titleLarge,
@@ -158,13 +204,13 @@ fun CourseDetailBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedButton(
-                    onClick = { onDelete(course); onDismiss() },
+                    onClick = { showDeleteConfirmation = true },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                 ) {
                     Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("删除课程")
+                    Text("删除整学期")
                 }
                 Button(
                     onClick = { onEdit(course); onDismiss() },
@@ -178,6 +224,35 @@ fun CourseDetailBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    if (showDeleteConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmation = false },
+            title = { Text("删除整学期课程？") },
+            text = {
+                Text("这会删除“${course.name}”的全部周次。单周调课或停课请使用课程编辑功能。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmation = false
+                        onDelete(course)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("确认删除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmation = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 

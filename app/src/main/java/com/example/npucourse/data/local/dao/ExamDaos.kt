@@ -34,6 +34,22 @@ interface CourseOverrideDao {
     @Query("SELECT * FROM course_overrides WHERE courseId = :courseId AND week = :week LIMIT 1")
     suspend fun getOverride(courseId: Long, week: Int): CourseOverrideEntity?
 
+    @Query(
+        "SELECT courseOverride.* FROM course_overrides AS courseOverride " +
+            "INNER JOIN courses AS course ON course.id = courseOverride.courseId " +
+            "WHERE course.semesterId = :semesterId " +
+            "ORDER BY courseOverride.courseId, courseOverride.week, courseOverride.id"
+    )
+    fun getOverridesForSemester(semesterId: Long): Flow<List<CourseOverrideEntity>>
+
+    @Query(
+        "SELECT courseOverride.* FROM course_overrides AS courseOverride " +
+            "INNER JOIN courses AS course ON course.id = courseOverride.courseId " +
+            "WHERE course.semesterId = :semesterId " +
+            "ORDER BY courseOverride.courseId, courseOverride.week, courseOverride.id"
+    )
+    suspend fun getOverridesForSemesterSync(semesterId: Long): List<CourseOverrideEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun setOverride(override: CourseOverrideEntity): Long
 

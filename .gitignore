@@ -1,0 +1,23 @@
+# Gradle and Kotlin build state
+.gradle/
+.kotlin/
+**/build/
+
+# Local Android Studio state
+.idea/
+*.iml
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing material must never enter source control
+*.jks
+*.keystore
+keystore.properties
+
+# Runtime diagnostics
+*.hprof
+.login-debug/
+.work/
+dist/

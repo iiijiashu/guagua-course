@@ -1,0 +1,1700 @@
+<!DOCTYPE html><html class="mobile" >
+<head>
+    <title>西北工业大学 | 统一身份认证 | Login</title>
+    <meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/><meta name="renderer" content="webkit" /><meta http-equiv="X-UA-Compatible" content="IE=edge"/><link rel="icon" href="/cas/themes/nwpu/favicon.ico" type="image/x-icon"/><script type="text/javascript" >
+    // var hmSiteId = "d605d8df6bf5ca8a54fe078683196518";
+    var hmSiteId = "59fe109529398d18adf6affbe7a530f6";
+    if (hmSiteId) {
+      var _hmt = _hmt || [];
+      (function() {
+        var hm = document.createElement("script");
+        hm.src = "https://hm.baidu.com/hm.js?"+hmSiteId;
+        var s = document.getElementsByTagName("script")[0]; 
+        s.parentNode.insertBefore(hm, s);
+      })();
+    }
+    </script>
+
+    <script type="text/javascript" src="/cas/webjars/jquery/3.6.0/jquery.min.js"></script>
+    
+
+  <script src="/cas/deps/js/babel.min.js"></script>
+  <script src="/cas/deps/js/babel.polyfill.js"></script>
+  <script src="/cas/deps/js/vue/dist/vue.min.js"></script>
+
+  <script src="/cas/deps/js/vant/vant.min.js"></script>
+  <script src="/cas/deps/js/sw-ui/lib/index.js"></script>
+
+    <link rel="stylesheet" type="text/css" href="/cas/deps/js/vant/index.css"><link rel="stylesheet" type="text/css" href="/cas/deps/js/sw-ui/lib/theme-chalk/index.css"><meta http-equiv="X-UA-Compatible" content="IE=edge"/><meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no"/><!-- <link href="../../static/css/cas.css" rel="stylesheet" th:remove="tag" /> --><script src='/cas/deps/js/jsencrypt/3.0.0-rc.1/jsencrypt.min.js' type="text/javascript"></script>
+
+<script type="text/javascript">
+  var encryptEnabled = true;
+
+  var encrypt = new JSEncrypt();
+  
+  var url = "\/cas\/jwt\/publicKey";
+  $.get(url, function(publicKey){
+    // console.log(publicKey);
+    encrypt.setPublicKey(publicKey);
+  });
+  </script>
+
+<link rel="stylesheet" type="text/css" href="/cas/themes/nwpu/css/mobile.css"><link rel="stylesheet" type="text/css" href="/cas/themes/nwpu/css/mfa-mobile.css"></head>
+
+<body>
+
+
+<main role="main">
+    <div id="content">
+
+<div id="vue_main" style="display: none;">
+
+  <div style="display:none;">
+    <el-button id="showErrorMessageUsername" :plain="true" @click="showErrorMessageUsername">打开消息提示</el-button>
+    <el-button id="showErrorMessagePassword" :plain="true" @click="showErrorMessagePassword">打开消息提示</el-button>
+    <el-button id="showErrorMessageMobile" :plain="true" @click="showErrorMessageMobile">打开消息提示</el-button>
+    <el-button id="showErrorMessageDynamicCode" :plain="true" @click="showErrorMessageDynamicCode">打开消息提示</el-button>
+
+    <el-button id="showSuccessMessageSendCode" :plain="true" @click="showSuccessMessageSendCode">打开消息提示</el-button>
+    <el-button id="showFailureMessageSendCode" :plain="true" @click="showFailureMessageSendCode">打开消息提示</el-button>
+
+    <el-button id="showGuardDialog" :plain="true" @click="showGuardDialog">打开消息提示</el-button>
+  </div>
+  
+  <div class="mobile-login">
+    <div class="logo-img">
+      <img src="/cas/themes/nwpu/images/nwpu/m.png" alt=""></div>
+    <div>
+      <el-form class="login-form" method="post" id="fm1" action="login">
+
+                <div class="el-form-item el-form-item--small" style="margin-bottom: 15px">
+                  <div class="el-form-item__content">
+                    <div class="sw-input el-input el-input--default el-input--prefix">
+                      
+                            <div>
+
+                            <div>
+                                <input class="el-input__inner"
+                                       placeholder="请输入用户名/手机/邮箱/证件号" title="请输入用户名/手机/邮箱/证件号" id="username"
+                                       size="25"
+                                       tabindex="1"
+                                       type="text"
+                                       accesskey="u"
+                                       autocomplete="off" name="username" value=""/></div>
+
+                            </div>
+                      
+                      <span class="el-input__prefix"><i class="el-input__icon su-icon-people"></i></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="el-form-item el-form-item--small" style="margin-bottom: 15px">
+                  <div class="el-form-item__content">
+                    <div class="sw-input el-input el-input--small el-input--prefix">
+
+                            <div>
+                                <input class="el-input__inner"
+                                       placeholder="Enter your Password" title="Enter your Password" type="password"
+                                       id="password"
+                                       size="25"
+                                       tabindex="2"
+                                       accesskey="p"
+                                       autocomplete="off" name="password" value=""/></div>
+
+                      <span class="el-input__prefix"><i class="el-input__icon su-icon-lock"></i></span>
+                      <!-- /* <span class="el-input__suffix"><span class="el-input__suffix-inner" style="display: inline-block;"><i class="el-input__icon su-icon-hide el-input__clear" style="line-height: 32px;" onclick="javascript: togglePassword(this);"></i></span></span> */ --></div>
+                  </div>
+                </div>
+
+                <el-form-item style="margin-bottom: 10px">
+                  <el-checkbox name="rememberMe" id="rememberMe" label="true">Remember Me</el-checkbox>
+                </el-form-item>
+
+                        <input type="hidden" name="currentMenu" value="1"/><input type="hidden" name="mfaState" value=""/><input type="hidden" name="execution" value="474114d1-12b5-4ba6-8d69-6f1658612a32_ZXlKaGJHY2lPaUpJVXpVeE1pSjkuMWZkSnVJKzhIdll6TXFBeTBOOE9JOXJldGMyZkNXU0R3LzJVS1lXTitiVUFoZ0dTMkNhNFhNM3JncnJ6OUZtdmVZVGxUV1I4QTZwaFhUSXo5V3NUbmdEL2xhTDRJcWQ5UmRZdGxqSXA3RWw0LzlwRXByTTl3c0JaSm1ROURLYVZRdkVmNks1U2dZRngvMFdDVVRQelZaaVJ0eVNZdmMzMlV6QTZBR05tYXkwMHAyWUN4cHB3SmJCK0ZteDdLSDNNM2tMM2xQZnlYK1ErVnh5L0s4SHZGYjZKSFRMQXJiSHdCMUpCY2lRSDk4SUhtSGJtSWNRVUNyREVSeUNXb1VWUVZ6eGZDaEpmWElySzF2WjUxQ1F1ZVNiMzBoejFLK0Qyb3hqT2RlNEYyYm9qNXNKRGZHckJQeC9Ldm9yb0JxVUwyQzFDUHdMS0NmVlBOdDFCNjZsYXh6eWhneUZadkZYaFNZTXo5UVlCYTJ5dU1Nay8zMGhjTUtWVWlHcHJPQ2N1OENjUUMxb2UzejlOWWtCdGdPMGtYZTl2TDZuSm5BdkFCRm9mdENwL2JTblM5STRpUEh2aWhjdU9zR2VwYTlnamtpLytxMVk2WUE5aGJBTi9aTFdONDRrVDZpSjRQcHZFS2lTcmRVakxrYlNHSzZGQitBd0lQNHVacDZMa2lJditJRWI2c3JwTVlDQXFodGRHc09PTlRMN0liME5LS2Mycm5YMDExeXZYV0J5cHdtemlQd1hOSnFIU1FyZTZZeUNvajk2Y0NCWnZiVUZQUjVwUzhSbXhObW8yUDZxVjJjUWNyNG9vNytKZGN4ZVFldVZkQkZURUp3eGlJMW9pN3F0S21VVlUyMkRLRG1KbXVrUjZkYkFucHhsaWUrWm1YeTlXSW55SnMvZ0tob1VoZHhJUmF5S1RTeG9Cc2RhVjMwTmo4QUJxRG5SL3l6K0tKRDFzMzEvUERkRnRreHoyYW5lS1lmeDdGSXhjWkFHV1UvTmdzNVBYaStWSUlPMFMrZml0QXFWQXppNHVHQXFzTG9WQlpDa1U5SnhON2xOSEVubXBUTjRqN01uZzFRSVpyS0JMR1VEVEZBbVNRWElMcFgxOFU5MllMRDc1ZGU2M1BUM3lJT1orbHYrRW9sNjhIV3c3eldkUEZOUk1iUlJwaVdFZ2g3dVU2MkpoTGFYZU9MVElYU3VSZHlKcGIySWRobUF6TXg3alRvbUFHcWtIV1hRMy9UUjYrRWZhNVVhUUp3Ni9IbzMwd2JaL244N2JPempXR3JtQ2hIWHhVMFoxdlVlenpyVDBYMm5oOFQ0S0xLa0hrWVhrV1hVczNSMFo3M3ZyVDlKZ2JtcWJESGI0cTM5NlhYdjVjejFJV2tHaFU2WmFlWlF0a29vNTlNL0JiTU5OYytUdUxXdTBYam9jbFZwV0g4akVVQjdpM0VSVCtpQzB0WFFSZHcrWjF2Z0o5SENDalVwOVE5M24wTXZCL054cWNSUWR0RGN5aGozYmtkclBEWjJaVVhURFlWNis4eFJXNk9iUmg3MWZjSVNEcWloamxhNVUvZ2tOTEdaelh4bzMzMDhKVjZ4MjIxZ3BRNkR2K3p3ZUZ4WDZ5YmZwbGY3R1ZaRHc0KzYzTldackVub2hZdk5BaEZWTFZhWWtPZUVVUzRpOXV0dFcrZVhDZkljSlZWL3JEK3FzbFZLU3JuYjZiOVJtdVpNVmhKSWNFNC8xaE16ejJYbGV4Yy9Pc2Z0d0l4VFBxRjBUSnFNdkQwZFFMdG9USEIyN3lQcDN0bng3eFI4MHJUVXB5MDF3SThsVU5mTWNUTHgvNjJ5K3luQktMQlV1eDYzMmlseGZuM28xVDFSQ2V0Z2dldlBkZldnRkYzSTVYdWVwayt2dmc1V09uZzR6bk9nOHExK0NZR3ZhYWtBaDdtclFXcDg1OHRDYjhoUGlkZi84Ry96UGVJQVpaWWNJWC9BRyt2YzhHQ0doeWFaNDBUd2lXVWhrU2VzM3BBdGVxczR0ZS9PS1cyd2p3Y0d3bVN3bGQ5UURzeEFCL29WNjZNYThuRnZCek9jL3dMRnpVaHBSMzkyQXRrLzY2SjlzNGY2MFU0VGR4WjdnMHRGUVpTV1JsalBxSWMwYm1VdjVFWlAxWFVrYVdBU09vNGlWOWhHSFlCQUxxWnBINDMxa0NBd3I4dGduSjZZZEk3M1BzOTBRL0k2OUVhZ29kTWRRMXFhYXlrdjJRMVdadWphR010cE44VkRtVWJJMU1lK21rV3ZBSHFvYU1WWDV1MzQ3RjlQamNsNnd1SzRIZ05DN3QvbnpJWXVEOVcySzBld2lkWitLVTh4Nkc0SGE2UUtOSVBrMkdPR2F3RTJRRXZId1dnQ0JueHNJM3lXWFpWdnN3c2kySXZ2bzdEVFVPMEVlQzVHZys2YlBBcXY4UkdndzNmZG5EUFk0RW5VSi9FWjRBRjhPVTZJRzRwL2h2NTgwU2ZXVDBLdmFxcVloMXZZcEthWnZ2WURBUTlER29rU1hKVkFsMnVnakQyQ1pjZFZsWUJsN1VsNEozN3JrUldpc1ZuNjU0WUc1UlEwYUMrUGh2Y1lQY3hEWjA2VXp6UmJVV1cxcE5ZZ0RxR2c4YlJBckpUczI0cEMzZ1AxR0NEUlpuamRuYy9PRzE3QzlBOVNncDB5YTJoZnNwZmVucjVuKzVVUEMxUzg0NnZ1ZVAvS3V0OFlsWXN4dHpTcENwUlpzWVQrQTEvbnp2alp1Zkk4Vkc0SWg1cTJvdVpsNmJHczJzMjI5MVhHNVBaQWdxNkZHbDNPR1dpSmVlRU5xYTZwNktIR2tvSkZLYlJIczhmYkRwVDUrYktVWE9xTEpOQWNCNGpvc3FxcTArVHM2Uk5NVXVsUmE5ZC9VbjUybStHWUphMjdVdHJEQWx2eTJLM1RDdXBLenBYLzFLMUljeDR1WXBWMDd2TjlVUkEwMHB6eHRZTzVaVHQrdVhPYllvRWRJU3NwQmxUZGRzRFgwTXNzaTliejRUWnE2RXV1b3BFczRZZjVQODM5akFQVDlObG55T3RpQWhGZ2pkZEp6ekN5eWFrSTc2eTNQZm9tQTlMQUpGUDZKZnpnMWZqSjZZOHRNSzFTMzRWZTJHWHp4S3pKbmtBUmJJc0FtQ3Bzb0g1YlNDTmhJTHJ3bkowc1BXLzJUQ09lZXcyT2c3VTIzanRLc2VxMGpmbTlOMnFUZXBhcFFTblpjcGphMVlDckpuajlrZlE4a2gxVW1tWEJGZkNLRE1OTkh2bGMvbENnYy8zN214dENERldhK2VYdlFVdzBYeFQyaWh5cm9uRDBxRDRUZC9EOXFBV2F0dXdPYXhVN1BMRUU2L3BtR2NoazNyN2VEalF2QWdlMi9HeVFUbUo4NENaSTM0eEZwS0FCaDBjWkxHaWp6V2VROHNHZnZxVFYyYklucXpic0pqOXhBN0NnRTlzRlVldVBKakNZT1ZkN2tVSy9sc01iMGpmcWNmaDA4Z2swVnhiMUppKzFTOHh2anBVTGJvZ2UxZlBjMTA3aXVGYmZyWFQzS2hCSTVNTzBsd1hjYThHbWlzUUVZUXNoYTVMbEpjMVVLVE4zWDZaclpMSzNWOHBaRGdoWUI3aGZ4NFVtTEhoT2R4RlAyVG94amhFbGs3WWRQcWpVd3oxSUJXMHJHTGVVTGl0azFNLzhiWm5XQ0NMWlRtVVNQUW9CNXJIQWV2U2daOElyVERUcmFVRGFuNnY1TytqNzY4TFRuWnNsTTdwbWFJZ3IyU3dIc2pkeVEvQ25MSUtPNHN4bUU5di9NaERIandsZHJxT3Z0MW1nSUxVREtTVCtaVklkREkvSFdCNm1oalkrUGxQbFo1KytCVHJqVVZ6MG5oTGpkbmkrUElGR2ZMUit6QmRGdWNrdE4zVUZCUHFLZU1MNm5VeVNMdzd6WEI2cUpuR1NMZ1ZBQmgxQWQvT0E5OE8rRkZ2OHp5cUpkRkQ5QThtS3lWQ2ZUN0NIbEFSdU8rT2loNHovSzlFeE0rZXNENzlPanZYcTdXaGdNOHgxMDAzdkM1Nk1xUlFONnpsNTlXSkVPMEV4MnlrWExzRldudFFNYURjQUE0UE5LTkx2aUtadUxHMDBlQTVZUTNtNlBFZ3lxcU43aXdVR3NuQXBIQldhbnpBblZKRDkrUkJZajNSck1mTU8zdGppdjIrZ1V1aytmYnpPTFFjMmpFWXNUbU1WS1o3MDZlNjNDa3lnL1E0dVg3Qm40ODArZFh5Q3V2TzlaVmtKOGk1Sy9tS0Y1YmJEQ0xCZlkwS0xtcitBcHpBV2xOR21ySmd4bkxBa1VVYkZNa1RkNmZLRXdmOTFad1lKLzBvQytqZzQ2UVpkcHl6VS8wMHNPNExPYklzVWthQ2FjVEJhUW01UjYrVldLa3g2OHRRa2NnNmV1Y0ExMDBMamRwdVM3NkFpeGIyVy9WdmswUlFCeisrM2lBeGs0TUhpczhTODB1czFnRjRwWUpDOXM4QzBYNTloZ0NUYXJHTDdIVUZJZG5GYlBXaTB4LzRTRUlITUJIQVRqakprMG9tTFNqQWtQZW5Wem5Xa3ZGUzZlaWp3OVZiTjhtZnAwd3lRMWFPeHQydlJKWFJQbkFRR3FjbGRJRXpvMStWaVp6aEZJZEZITHdacU1yUDlYVHpFS3hveTEwc0h3eUhjT3F6VGZWc3ZaYlBucW5qSGNFSVlVd3BSK3ErcUplWTFsZGhzMlNUZThIT2JrUXVtOFAxaDVtUmxHWnVCYmRqcTNhYmptSUtRd1ZaTldoUXhpZzVVeENjU3JnWFowR3NYcFZidE5qQ1l5VTNSMTI2L3BCNkJPOEdVOXloOWxaQUY4TWZ2QW5ha2NpZ2cxd2NyeXo3dU8xSFBoT2RmS3pWNDlZS3FZQllvUU9qS21mQ3U1eHVuS1NnbjJtY3JpZytDUXk3Z1NRdWRDdHVNY0pjNmtrWEwwL2NyWW9XTU92TVcvV3IySEZzL1ZYb2NyQUZkMERpSmJlTW90VmViWFByTzYyMUJidW91WmFBTmtwOXJRc1ZKOHBBSm04ZW5LS0RmSnBWMkFpd1ZqYlg5MjdrOElHVUNweC9wN0Z5QktpUG5EQXFja2xDS2xXUTU0VVNTQnFqUWI0S2J5eGtCZVNHOUcrUk05eXQweENWa093Mi9TOFB5QlluNmY4aTI1VmNmVmdKL2JHQ1pML0FuRDJXYjVZNExGSVdNUzlYaGo4V3VGbERDMm9zRzRIL0lQKzlrZ3hwVkNPL2w1VWt1eXc5MFdubVcrZW9OQVpCMDNyVjVJM2dBekJpUUE1dHVrOWtRM1lNaXJJNEd1RW9PLzd3RTJ5WDdxS1ZKS3V3QSs1UE1MUUttNWd2WjBkRWpMMk1ldExCODVVRmhZUGpZeEFXbzdTSGp2SlpVVUw1RHlzM1lWS3JMMjJqK0IzSFJtWXVlN04zanJ4UUpNd2VUZnNidXVPT0syZVI0Um04YnVEQXExcG5CV1NtblRrRU1wcHhmWmFSd2VuM1BuQTZoUS95RkJ4T2NPenk2Z21hQytoY2M1bEM0TlA3blVCdnN3akFKeis5enArQ05lVEpacVlBcTBrL3JGWHRGaGN4SkYwQ01zOEhuUE1kQyt2SDF2U2U0OXc2aUkxWGx0QUE4QVA1Q2RHMndkU0ZUcVNOSmFhK1oyNUw4MUR6M1F1RnlPaDFmaVc3Nkk2VC9wS0s3eGJvUGI4NkpKYm8xTG95dlBEcXhyMXRWc0NkOU5Icjd1Z2VFMlZGR1hCdGc1LzFIU1Y0MlNIaVNIUit1M0xVczZzV2t3allvRkdTa2ZqUjB4emp0RkxyZDN2eklBWS9pRlJRK2RZdlQzYW1ab3BQN1FVZzFOZ01hY3dMdG9ENFcxUGNlZVVUWXhCZGJFa25NNStoRWdCbmNaN0JzdkQvdEFUczYvenluc1BtbVRZR1ZiMHViQW94VFVNOFZ4c3BBSkw2WllsejRlSGp3L3RFL2NuemFWS1VHcE45NklhVWQ3VVF0TzE0eWtKbUFsNjV3K2ZOWmhpSGZRajdvUnJVU2czQ296bWJETXZNWGxLbkQ1UTNQdG03cjduVElIRTZLdkF6R3QrVk9rZVpKaU9hWFJvSkxWZ3h6U0ZJUVZWVDlTaWtzL0NOYUFVazc5QlljV0FjY09GY0FueW5WY2F4aDEya1B5eE5JV0dEL0xlODY4Ri95azVsOE5ORENKcEhSL0FtNWJBWUt1SGdaZzFCZkJyOG1TNG9sWFVxTGJLb0RzaS92NVRvWU1jNUJzNC9uNVVjVmV0VjRBZkp6MktnMk9rZmVJQ0NDTGViYStEZW5pbm1ZSWUyNmY4RGw3OVRybXhBR3J3UjlYdW9NK201dysyUVU3RFFFOERUNWVoYlJ1OVFmd3dEUGFtd3VrSTdLTzVHTnR3SWFaUVlXaGpKZng3NkZKOENNaE1iUytzWGxIVWhjUkRaVkQrNUY4ZE5xelJqdzk2Z1p0OHgxVUE2NW1lalprTlJSbTIyck1xb3RVQ1JwVUoyL0lTaFlsWUl6djhXbm11NDFMelVKRXB4Yld3elVOMmt0NERkSUZnUm9MWVdiODk3ejZXcThsYVQvbWl4UHo3S0ROOU9nVDlRMDlNUnM5NERMMy9NSk9aZ0JTeHFBOGx3SENlVS9VWk9mVDBYbHZtaDJVbXFZWSsyd2x0ckRiSk9PUzlQNVBxTEp0dWVRVEJDY1B5aEJtUjlYLzQ1R3JvYlcyVEgyYXJrT1BMeUFsV2RwK0VJcDZLS2NyblQ4djI3MWM5NDllUkxrUzFWdnYubmJhbUFQNzdESUl0MWZjYk9XOTlzT21FMnZwUmRPUGZwbEVUdDZGNHp2OGpMTTBpampHNmhGTWlvOHFCU2hkM2c4SElfZTZZU1lkZEliRWlMdFRtTlE="/><input type="hidden" name="_eventId" value="submit"/><input type="hidden" name="geolocation"/><input type="hidden" name="fpVisitorId"/><input class="el-button login-btn el-button--primary el-button--defualt"
+                               style="width: 100%;height: 40px;font-size: 16px;"
+                               name="submit"
+                               accesskey="l"
+                               tabindex="6"
+                               type="submit"
+                               value="LOGIN"
+                        /><div class="login-state">
+          <div><a href="/cas/personal/activeYourAccount" target="_blank" style="text-decoration-line: none;">Active your account</a></div>
+          <div><a href="https://user-query.nwpu.edu.cn/user-query/newSearchNum" target="_blank" style="text-decoration-line: none;">本科新生学号查询</a></div>
+          <div><a href="/cas/personal/forgotYourPassword" target="_blank" style="text-decoration-line: none;">Forgot your password?</a></div>
+        </div>
+      </el-form>
+      
+      <div>
+      <div class="divider-wrap">
+        <el-divider>Or login with:</el-divider>
+      </div>
+
+      <div class="login-icon">
+                      <a title="QQ" href="/cas/federatedRedirect?federatedName=qq" >
+                        <i class="su-icon-tencent"></i>
+                        </a>
+                        <!-- <a th:case="openweixin" th:title="#{${entry.type}}" th:href="@{${entry.redirectUrl}}" >
+                        <i class="su-icon-wechat"></i>
+                        </a> --><!-- <a th:case="workweixin" th:title="#{${entry.type}}" th:href="@{${entry.redirectUrl}}" >
+                        <i class="su-icon-wechat-company"></i>
+                        </a> --><!-- <a th:case="alipay" th:title="#{${entry.type}}" th:href="@{${entry.redirectUrl}}" >
+                        <i class="su-icon-alipay"></i>
+                        </a> --><!-- <a th:case="openweixin" th:title="#{${entry.type}}" th:href="@{${entry.redirectUrl}}" >
+                        <i class="su-icon-wechat"></i>
+                        </a> --><!-- <a th:case="workweixin" th:title="#{${entry.type}}" th:href="@{${entry.redirectUrl}}" >
+                        <i class="su-icon-wechat-company"></i>
+                        </a> --><!-- <a th:case="alipay" th:title="#{${entry.type}}" th:href="@{${entry.redirectUrl}}" >
+                        <i class="su-icon-alipay"></i>
+                        </a> --></div>
+
+      </div>
+      
+      <div class="type-right" style="position: relative; bottom: auto;"><p>Copyright @ 2020 Northwestern Polytechnical University All Rights Reserved</p></div>
+    </div>
+
+    <div class="card">
+
+    <van-popup v-if="mfaEnabled" v-model="guardDialogVisible" position="bottom" :close-on-click-overlay="false" :closeable="true" @close="hideGuardDialog">
+    <div class="sw-cas-safe-pop" style="width: 100%;">
+      <div class="type-wrap">安全验证</div>
+      
+      <div class="check-tips"><img src="/cas/themes/nwpu/images/tip.svg"></img>当前登录环境异常，需通过安全验证确认是本人操作后才可继续登录。请选择安全验证方式！</div>
+      
+      <div class="type-wrap">
+        <el-row type="flex" align="center" justify="space-between">
+          <el-col :span="12" class="safe-flex">
+            <img class="safe-title-icon" :src="typeInfo[typeIndex].icon" :alt="typeInfo[typeIndex].title" :title="typeInfo[typeIndex].title"><span class="type-title">{{typeInfo[typeIndex].info}}</span>
+          </el-col>
+          <el-col :span="12" class="safe-flex safe-flex2">
+            <span class="other-title">其他方式</span>
+            <span v-for="(type,index) in typeInfo" :key="index">
+              <img class="safe-icon" v-if="index!=typeIndex && typeInfo[index].enabled" :src="type.icon2" :alt="type.title" :title="type.title" @click="changeGuard(index)" ></span>
+          </el-col>
+        </el-row>
+      </div>
+      
+      <div v-if="typeIndex==0" class="app-style safe-wrap-content" style="height: 8rem;">
+        <div>点击发送验证请求后，请在 <span>西北工业大学APP</span> 上进行确认，完成安全验证</div>
+        <div class="code-wrap">
+          <div v-show="appPushCallbackCode" style="position: relative; text-align: center; font-size: 3rem; margin-top: 2.5rem;">确认码：{{appPushCallbackCode}}</div>
+          <div class="error-text" v-show="appPushStatusShowAlert" style="position: relative; text-align: center; font-size: 2.4rem;">{{appPushStatusAlertMessage}}</div>
+        </div>
+      </div>
+      
+      <div v-if="typeIndex==1" class="phone-style-wrap safe-wrap-content" style="height: 10rem; padding-bottom: 0.2rem;">
+        <div class="phone-style" v-show="securePhone"><span>+86</span> {{securePhone}}</div>
+        <div class="code-wrap">
+          <el-input class="input-style" v-show="securePhone" v-model="securePhoneCode"></el-input>
+          <el-button type='text' class="code-text" v-show="securePhone" @click="securePhoneSend" :disabled="securePhoneSendDisabled">{{securePhoneSendText}}</el-button>
+          <div class="error-text" v-show="securePhoneValidShowAlert" style="position: relative; text-align: center; font-size: 2.4rem;">{{securePhoneValidAlertMessage}}</div>
+          <div class="error-text" v-show="!securePhone" style="position: relative; text-align: center; font-size: 2.4rem;">安全手机未绑定，无法使用安全手机验证</div>
+        </div>
+      </div>
+      
+      <div v-if="typeIndex==2" class="phone-style-wrap safe-wrap-content" style="height: 10rem; padding-bottom: 0.2rem;">
+        <div class="phone-style" v-show="secureEmail">{{secureEmail}}</div>
+        <div class="code-wrap">
+          <el-input class="input-style" v-show="secureEmail" v-model="secureEmailCode"></el-input>
+          <el-button type='text' class="code-text" v-show="secureEmail" @click="secureEmailSend" :disabled="secureEmailSendDisabled">{{secureEmailSendText}}</el-button>
+          <div class="error-text" v-show="secureEmailValidShowAlert" style="position: relative; text-align: center; font-size: 2.4rem;">{{secureEmailValidAlertMessage}}</div>
+          <div class="error-text" v-show="!secureEmail" style="position: relative; text-align: center; font-size: 2.4rem;">安全邮箱未绑定，无法使用安全邮箱验证</div>
+        </div>
+      </div>
+      
+      <div class="btn-wrap" style="height: 5.5rem;">
+        <el-button round type="primary" v-if="typeIndex==0" @click="appPushSend" :disabled="appPushSendDisabled">{{appPushSendText}}</el-button>
+
+        <el-button round type="primary" v-if="typeIndex==1" v-show="securePhone" @click='securePhoneValid' :disabled="!securePhoneCode">确 定</el-button>
+        <el-button round type="primary" v-if="typeIndex==2" v-show="secureEmail" @click='secureEmailValid' :disabled="!secureEmailCode">确 定</el-button>
+
+      </div>
+      
+    </div>
+    </van-popup>
+
+            </div>
+
+  </div>
+  
+</div>
+
+<script type="text/javascript">
+var vant_ = vant;
+Vue.use(vant_);
+</script>
+
+  <script type="text/javascript">
+  
+
+  var isMobile = navigator.userAgent.match(/(phone|pad|pod|iPhone|iPod|ios|iPad|Android|Mobile|BlackBerry|IEMobile|MQQBrowser|JUC|Fennec|wOSBrowser|BrowserNG|WebOS|Symbian|Windows Phone)/i) != null;
+
+  var superappName = "\u897F\u5317\u5DE5\u4E1A\u5927\u5B66APP";
+
+  var currentMenu = localStorage.currentMenu;
+  // var currentMenu = null;
+
+  var qrCodeEnabled = true;
+  var isQrcode = false;
+
+  if (currentMenu) {
+    
+  } else {
+    currentMenu = "3";
+  }
+
+  if (currentMenu == 3) {
+    if (qrCodeEnabled == true || qrCodeEnabled == 'true') {
+      //currentMenu = "1";
+      isQrcode = true;
+    } else {
+      //currentMenu = "1";
+      isQrcode = false;
+    }
+  }
+  
+  var ppts = [];
+  var backgrounds = [];
+
+  if (ppts != null) {
+    for (var i = 0; i < ppts.length; i++) {
+      backgrounds[i] = ppts[i].fileurl;
+    }
+  }
+
+  if (backgrounds == null || backgrounds.length == 0) {
+    backgrounds = [
+                   "\/cas\/themes\/nwpu\/images\/nwpu\/bg.png"
+                 ];
+  }
+
+
+  var mfaEnabled = "true" == "true";
+
+  var mfaTypeAppPush = "false" == "true";
+  var mfaTypeSecurePhone = "true" == "true";
+  var mfaTypeSecureEmail = "true" == "true";
+  var mfaTypeQrCode = "false" == "true";
+//  var mfaTypeFaceVerify = "false" == "true";
+
+  if (isMobile) {
+    mfaTypeQrCode = false;
+//    mfaTypeFaceVerify = false;
+  }
+
+  var defaultTypeIndex = 0;
+  if (mfaTypeAppPush) {
+    defaultTypeIndex = 0;
+  } else if (mfaTypeSecurePhone) {
+    defaultTypeIndex = 1;
+  } else if (mfaTypeSecureEmail) {
+    defaultTypeIndex = 2;
+  } else if (mfaTypeQrCode) {
+    defaultTypeIndex = 3;
+//  } else if (mfaTypeFaceVerify) {
+//    defaultTypeIndex = 4;
+  }
+
+
+  var dialogVisible = false;
+  var SwUI = SWUI;
+  new Promise(function (resolve) {
+    Vue.use(SwUI, {
+      size: 'small',
+      i18n: function (_i18n) {
+        function i18n(_x, _x2) {
+          return _i18n.apply(this, arguments);
+        }
+
+        i18n.toString = function () {
+          return _i18n.toString();
+        };
+
+        return i18n;
+      }(function (key, value) {
+        return i18n.t(key, value);
+      })
+    });
+  });
+  var vm = new Vue({
+    el: '#vue_main',
+    data: function data() {
+      return {
+        isMobile: isMobile,
+        background: 0,
+        backgrounds: backgrounds,
+        bg: "\/cas\/themes\/nwpu\/images\/nwpu\/top-bg.png",
+        logo: "\/cas\/themes\/nwpu\/images\/nwpu\/logo.png",
+        title: "\/cas\/themes\/nwpu\/images\/nwpu\/title.png",
+        currentMenu: currentMenu,
+        loading: false,
+        support:[
+                 {
+                   img: "\/cas\/themes\/nwpu\/images\/nwpu\/ie-icon.png",
+                   url: 'https://support.microsoft.com/zh-cn/help/17621/internet-explorer-downloads'
+                 },
+                 {
+                   img: "\/cas\/themes\/nwpu\/images\/nwpu\/chrome-icon.png",
+                   url: 'https://www.google.cn/chrome/index.html'
+                 },
+                 {
+                   img: "\/cas\/themes\/nwpu\/images\/nwpu\/firefox-icon.png",
+                   url: 'https://www.firefox.com.cn/'
+                 },
+                 {
+                   img: "\/cas\/themes\/nwpu\/images\/nwpu\/360-icon.png",
+                   url: 'https://browser.360.cn/ee/'
+                 },
+                 {
+                   img: "\/cas\/themes\/nwpu\/images\/nwpu\/sogou-icon.png",
+                   url: 'https://ie.sogou.com/'
+                 }
+               ],
+        offset: 0,
+        browserActive: -1,
+        jointActive: -1,
+        dialogVisible: dialogVisible,
+        clientHeight: 0,
+
+        isQrcode: isQrcode,
+        qrcodeShow: false,
+        qrcodeImgUrl: "",
+        qrcodeTimeout: 0,
+        isQrcodeAlert: false,
+        qrcodeAlertMessage: "",
+        stateKey: "",
+
+
+        mfaEnabled: mfaEnabled,
+        guardDialogVisible: false,
+
+        typeList:['使用App推送认证','使用安全手机认证','使用安全邮箱认证','使用客户端扫码','使用人脸识别认证'],
+        iconIndex:0,  //安全验证方式   0：app 推送；1：安全手机； 2：安全邮箱  3：客户端扫码  4：人脸识别
+        safeIcon2:[
+                   "\/cas\/themes\/nwpu\/images\/safe\/app2.png",
+                   "\/cas\/themes\/nwpu\/images\/safe\/phone2.png",
+                   "\/cas\/themes\/nwpu\/images\/safe\/email2.png",
+                   "\/cas\/themes\/nwpu\/images\/safe\/qrcode2.png",
+                   "\/cas\/themes\/nwpu\/images\/safe\/face2.png"
+                  ],
+        safeIcon:[
+                  "\/cas\/themes\/nwpu\/images\/safe\/app.png",
+                  "\/cas\/themes\/nwpu\/images\/safe\/phone.png",
+                  "\/cas\/themes\/nwpu\/images\/safe\/email.png",
+                  "\/cas\/themes\/nwpu\/images\/safe\/qrcode.png",
+                  "\/cas\/themes\/nwpu\/images\/safe\/face.png"
+                 ],
+
+        showError:false,  //是否显示验证码错误
+        typeInfo: [
+                   {'type':'apppush', 'enabled': mfaTypeAppPush, 'title':'APP推送', 'info':'使用APP推送验证', 'icon':"\/cas\/themes\/nwpu\/images\/safe\/app.png", 'icon2':"\/cas\/themes\/nwpu\/images\/safe\/app2.png"},
+                   {'type':'securephone', 'enabled': mfaTypeSecurePhone, 'title':'安全手机', 'info':'使用安全手机验证', 'icon':"\/cas\/themes\/nwpu\/images\/safe\/phone.png", 'icon2':"\/cas\/themes\/nwpu\/images\/safe\/phone2.png"},
+                   {'type':'secureemail', 'enabled': mfaTypeSecureEmail, 'title':'安全邮箱', 'info':'使用安全邮箱验证', 'icon':"\/cas\/themes\/nwpu\/images\/safe\/email.png", 'icon2':"\/cas\/themes\/nwpu\/images\/safe\/email2.png"},
+                   {'type':'qrcode', 'enabled': mfaTypeQrCode, 'title':'客户端扫码', 'info':'使用客户端扫码', 'icon':"\/cas\/themes\/nwpu\/images\/safe\/qrcode.png", 'icon2':"\/cas\/themes\/nwpu\/images\/safe\/qrcode2.png"},
+                   // {'type':'faceverify', 'enabled': mfaTypeFaceVerify, 'title':'人脸识别', 'info':'使用人脸识别验证', 'icon':"\/cas\/themes\/nwpu\/images\/safe\/face.png", 'icon2':"\/cas\/themes\/nwpu\/images\/safe\/face2.png"},
+                   ],
+        typeIndex: defaultTypeIndex,  //安全验证方式   0：app 推送；1：安全手机； 2：安全邮箱  3：客户端扫码  4：人脸识别
+        faceType:1,  // 人脸识别认证状态  1  扫描二维码  2 刷新二维码  3 扫描成功
+        
+        
+        attestServerUrl: null,
+        gid: null,
+        
+        appPushSendTimeout: 0,
+        appPushSendDisabled: false,
+        appPushSendText: "点击发送验证请求",
+        appPushSendSeconds: 30,
+        appPushStatusTimeout: 0,
+        appPushStatusShowAlert: false,
+        appPushStatusAlertMessage: null,
+        appPushCallbackCode: null,
+
+        securePhone:'',
+        securePhoneSendTimeout: 0,
+        securePhoneSendDisabled: false,
+        securePhoneSendText: "获取验证码",
+        securePhoneSendSeconds: 60,
+        securePhoneCode:'',
+        securePhoneValidShowAlert: false,
+        securePhoneValidAlertMessage: null,
+
+        secureEmail:'',
+        secureEmailSendTimeout: 0,
+        secureEmailSendDisabled: false,
+        secureEmailSendText: "获取验证码",
+        secureEmailSendSeconds: 60,
+        secureEmailCode:'',
+        secureEmailValidShowAlert: false,
+        secureEmailValidAlertMessage: null,
+        
+        qrCode:null,
+        qrCodeScanTypeNames: "",
+        qrCodeScanQrcode: null,
+        qrCodeScanSuccess: false,
+        qrCodeStatusTimeout: 0,
+        qrCodeStatusShowAlert: false,
+        qrCodeStatusAlertMessage: null,
+        qrCodeCallbackCode: null,
+
+      };
+    },
+    mounted: function mounted() {
+      var _this = this;
+
+      this.clientHeight = document.documentElement.clientHeight; //获取浏览器可视区域高度
+
+      var width = 1600;
+      var maxwidth = 4000;
+      this.offset = document.body.clientWidth - width > 0 ? document.body.clientWidth - width : 0;
+
+      window.onresize = function () {
+        _this.offset = document.body.clientWidth - width > 0 ? document.body.clientWidth - width : 0;
+
+        if (_this.offset > maxwidth - width) {
+          _this.offset = maxwidth - width;
+        }
+
+        _this.clientHeight = document.documentElement.clientHeight;
+      };
+
+      localStorage.currentMenu = this.currentMenu;
+      
+      if (this.isQrcode) {
+        // 显示二维码
+        var self = this;
+        self.isQrcodeAlert = false;
+        self.qrcodeAlertMessage = "";
+        self.stateKey = "";
+        
+        this.qrInit();
+        /* this.qrcodeImgUrl = "\/cas\/qr\/qrcode"+"?r=" +(new Date()).getTime()+ Math.floor(Math.random()*24);
+        this.qrcodeShow = true;
+        
+        window.setTimeout(self.startQrComet, 1000); */
+      }
+    },
+    methods: {
+      changeMenu: function changeMenu(index) {
+        this.currentMenu = index;
+        localStorage.currentMenu = this.currentMenu;
+        
+        if (this.currentMenu == "3") {
+          // 显示二维码
+          var self = this;
+          self.isQrcodeAlert = false;
+          self.qrcodeAlertMessage = "";
+          self.stateKey = "";
+          
+          this.qrInit();
+        } else {
+          var self = this;
+          self.isQrcodeAlert = false;
+          self.qrcodeAlertMessage = "";
+          self.stateKey = "";
+
+          this.qrcodeImgUrl = "";
+          this.qrcodeShow = false;
+
+          window.clearTimeout(self.qrcodeTimeout);
+        }
+      },
+      browserHandle: function browserHandle(route) {
+        window.open(route);
+      },
+      showErrorMessageUsername: function showErrorMessageUsername() {
+        var message = "Enter your Username" + "\u8BF7\u8F93\u5165\u7528\u6237\u540D\/\u624B\u673A\/\u90AE\u7BB1\/\u8BC1\u4EF6\u53F7";
+        this.$message.error(message);
+      },
+      showErrorMessagePassword: function showErrorMessagePassword() {
+        var message = "Enter your Password";
+        this.$message.error(message);
+      },
+      showErrorMessageMobile: function showErrorMessageMobile() {
+        var message = "Enter your Mobile";
+        this.$message.error(message);
+      },
+      showErrorMessageDynamicCode: function showErrorMessageDynamicCode() {
+        var message = "Enter the Dynamic Code";
+        this.$message.error(message);
+      },
+      showSuccessMessageSendCode: function showSuccessMessageSendCode() {
+        var message = "Send success!";
+        this.$message.info(message);
+      },
+      showFailureMessageSendCode: function showFailureMessageSendCode() {
+        var message = "Send fail!";
+        this.$message.error(message);
+      },
+      handleClose: function handleClose() {
+        this.dialogVisible = false;
+      },
+
+      openOrCloseQrCode: function openOrCloseQrCode() {
+        var self = this;
+        self.isQrcodeAlert = false;
+        self.qrcodeAlertMessage = "";
+        self.stateKey = "";
+        this.isQrcode = !this.isQrcode;
+
+        if (this.isQrcode) {
+          this.qrInit();
+          /* this.qrcodeImgUrl = "\/cas\/qr\/qrcode"+"?r=" +(new Date()).getTime()+ Math.floor(Math.random()*24);
+          this.qrcodeShow = true;
+          
+          window.setTimeout(self.startQrComet, 1000); */
+        } else {
+          this.qrcodeImgUrl = "";
+          this.qrcodeShow = false;
+
+          window.clearTimeout(self.qrcodeTimeout);
+        }
+      },
+      qrInit: function qrInit() {
+        var self = this;
+        
+        var url = "\/cas\/qr\/init";
+        $.ajax({
+          url: url,
+          type: "GET",
+          dataType: "json",
+          timeout: 1000,
+          success: function success(r) {
+            self.qrcodeImgUrl = "\/cas\/qr\/qrcode"+"?r=" +(new Date()).getTime()+ Math.floor(Math.random()*24);
+            self.qrcodeShow = true;
+            
+            window.setTimeout(self.startQrComet, 1000);
+          }
+        });
+      },
+      startQrComet: function startQrComet() {
+        var self = this;
+        window.clearTimeout(self.qrcodeTimeout); // 开启定时
+
+        function qrComet() {
+          var url = "\/cas\/qr\/comet";
+          $.ajax({
+            url: url,
+            type: "POST",
+            dataType: "json",
+            timeout: 1000,
+            success: function success(r) {
+              // console.log(r);
+              if (r && r.code == 0) {
+                self.isQrcodeExpired = false;
+                var stateKey = r.data.stateKey;
+                var qrCode = r.data.qrCode;
+
+                if (qrCode.status == "1") {
+                  // 1 创建、未扫码
+                  self.isQrcodeAlert = false;
+                  self.qrcodeAlertMessage = "";
+                  self.stateKey = "";
+                } else if (qrCode.status == "2") {
+                  // 2 已扫码
+                  self.isQrcodeAlert = true;
+                  self.qrcodeAlertMessage = "扫码成功";
+                  self.stateKey = "";
+                } else if (qrCode.status == "3") {
+                  // 3 已授权
+                  self.isQrcodeAlert = true;
+                  self.qrcodeAlertMessage = "确认登录";
+                  self.stateKey = stateKey;
+                  window.clearTimeout(self.qrcodeTimeout);
+                  window.setTimeout(function () {
+                    $("#fm3").submit();
+                  }, 500);
+                } else if (qrCode.status == "4") {
+                  // 4 已取消
+                  self.isQrcodeAlert = true;
+                  self.qrcodeAlertMessage = "取消登录";
+                  self.stateKey = "";
+                  window.clearTimeout(self.qrcodeTimeout);
+                }
+              } else if (r && r.code == 1) {
+                self.isQrcodeAlert = true;
+                self.qrcodeAlertMessage = "二维码已失效";
+                self.stateKey = "";
+                window.clearTimeout(self.qrcodeTimeout);
+              } else {
+                self.isQrcodeAlert = true;
+                self.qrcodeAlertMessage = "出现异常";
+                self.stateKey = "";
+                window.clearTimeout(self.qrcodeTimeout);
+              }
+            }
+          });
+          self.qrcodeTimeout = window.setTimeout(qrComet, 2000);
+        }
+
+        self.qrcodeTimeout = window.setTimeout(qrComet, 2000);
+      },
+      refreshQrCode: function refreshQrCode() {
+        var self = this;
+        self.isQrcodeAlert = false;
+        self.qrcodeAlertMessage = "";
+        self.stateKey = "";
+        
+        this.qrInit();
+        /* this.qrcodeImgUrl = "\/cas\/qr\/qrcode"+"?r=" +(new Date()).getTime()+ Math.floor(Math.random()*24);
+        this.qrcodeShow = true;
+        
+        window.setTimeout(self.startQrComet, 1000); */
+      },
+
+
+      showGuardDialog: function showGuardDialog() {
+        var self = this;
+        this.clearAppPushStatus();
+        this.clearSecurePhone();
+        this.clearSecureEmail();
+        this.clearQrCode();
+        
+        this.typeIndex = defaultTypeIndex;
+        this.guardDialogVisible = true;
+        
+        this.changeGuard(defaultTypeIndex);
+      },
+      hideGuardDialog: function hideGuardDialog() {
+        $("#fm1").find('[name="mfaState"]').val('');
+
+        var self = this;
+        this.clearAppPushStatus();
+        this.clearSecurePhone();
+        this.clearSecureEmail();
+        this.clearQrCode();
+
+        this.typeIndex = defaultTypeIndex;
+        this.guardDialogVisible = false;
+      },
+      
+      changeGuard: function changeGuard(index) {
+        var self = this;
+        this.clearAppPushStatus();
+        this.clearSecurePhone();
+        this.clearSecureEmail();
+        this.clearQrCode();
+
+        this.typeIndex = index;
+        
+        this.initGuard();
+      },
+      
+      initGuard: function initGuard() {
+        var self = this;
+        
+        var type = this.typeInfo[this.typeIndex].type;
+        var state = $("#fm1").find('[name="mfaState"]').val();
+        
+        var url = "\/cas\/mfa\/initByType"+"/"+type;
+        url += "?state=" + state;
+        $.ajax({
+          type: "GET",
+          url: url,
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+            if (r && r.code == 0) {
+              self.securePhone = r.data.securePhone;
+              self.secureEmail = r.data.secureEmail;
+              
+              self.qrCode = r.data.qrCode;
+              
+              self.attestServerUrl = r.data.attestServerUrl;
+              self.gid = r.data.gid;
+              
+              self.qrCodeInit();
+            } else {
+              self.securePhone = null;
+              self.secureEmail = null;
+              
+              self.qrCode = null;
+
+              self.attestServerUrl = null;
+              self.gid = null;
+            }
+          },
+          error: function error(err) {
+            self.securePhone = null;
+            self.secureEmail = null;
+            
+            self.qrCode = null
+
+            self.attestServerUrl = null;
+            self.gid = null;
+          }
+        });
+      },
+      
+      appPushSend: function appPushSend() {
+        var self = this;
+
+        function appPushSendCountDown() {
+          self.appPushSendSeconds --;
+          
+          self.appPushSendDisabled = true;
+          self.appPushSendText = "点击发送验证请求" + "("+self.appPushSendSeconds+")";
+          
+          self.appPushSendTimeout = window.setTimeout(appPushSendCountDown, 1000);
+          
+          if (self.appPushSendSeconds <= 0) {
+            window.clearTimeout(self.appPushSendTimeout);
+            
+            self.appPushSendDisabled = false;
+            self.appPushSendText = "点击发送验证请求";
+            self.appPushSendSeconds = 30;
+          }
+        }
+
+        self.appPushSendDisabled = true;
+
+        var url = self.attestServerUrl + '/api/guard/apppush/send';
+        var postdata = { "gid": self.gid };
+        
+        $.ajax({
+          type: "POST",
+          url: url,
+          contentType: 'application/json; charset=UTF-8',
+          data: JSON.stringify(postdata),
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+
+            self.appPushSendDisabled = false;
+
+            if (r && r.code == 0 && r.data.callbackCode) {
+              self.appPushStatusShowAlert = false;
+              self.appPushStatusAlertMessage = "";
+
+              self.appPushCallbackCode = r.data.callbackCode;
+
+              self.startAppPushStatus();
+              
+              appPushSendCountDown();
+            } else {
+              
+              self.startAppPushStatus();
+            }
+          },
+          error: function error(err) {
+            console.log(err);
+
+            self.appPushSendDisabled = false;
+          }
+        });
+      },
+      startAppPushStatus: function startAppPushStatus() {
+        var self = this;
+
+        window.clearTimeout(self.appPushStatusTimeout); // 定时
+        
+        /*
+         * status 
+         * 0 init 新建、初始化, 
+         * 1 sent 已发送、已扫码等, 
+         * 2 valid 验证通过, 
+         * 3 fail 验证失败, 
+         * 5 cancel 取消, 
+         * 9 expired 已过期、不存在
+         */
+        function appPushStatus() {
+          var url = self.attestServerUrl + '/api/guard/apppush/status';
+          var postdata = { "gid": self.gid };
+          
+          $.ajax({
+            type: "POST",
+            url: url,
+            contentType: 'application/json; charset=UTF-8',
+            data: JSON.stringify(postdata),
+            dataType: "json",
+            timeout: 1000,
+            success: function success(r) {
+              // console.log(url, r);
+              if (r && r.code == 0) {
+                var status = r.data.status;
+                
+                if (status == 0) {
+                  
+                  self.appPushStatusShowAlert = false;
+                  self.appPushStatusAlertMessage = "";
+                } else if (status == 1) {
+                  
+                  self.appPushStatusShowAlert = true;
+                  self.appPushStatusAlertMessage = "等待确认";
+                } else if (status == 2) {
+                  
+                  self.appPushStatusShowAlert = true;
+                  self.appPushStatusAlertMessage = "已确认";
+
+                  window.clearTimeout(self.appPushStatusTimeout);
+                  window.setTimeout(function () {
+                    submitFm1();
+                  }, 500);
+                } else if (status == 3) {
+                  
+                  self.appPushStatusShowAlert = true;
+                  self.appPushStatusAlertMessage = "确认失败";
+                  
+                  window.clearTimeout(self.appPushStatusTimeout);
+                } else if (status == 5) {
+                  
+                  self.appPushStatusShowAlert = true;
+                  self.appPushStatusAlertMessage = "已取消";
+                  
+                  window.clearTimeout(self.appPushStatusTimeout);
+                } else if (status == 9) {
+                  
+                  self.appPushStatusShowAlert = true;
+                  self.appPushStatusAlertMessage = "已失效，请重新发送";
+                  
+                  self.appPushCallbackCode = null;
+                  
+                  window.clearTimeout(self.appPushStatusTimeout);
+                  
+                  window.setTimeout(function () {
+                    self.initGuard();
+                  }, 500);
+                  
+                }
+                
+              } else {
+                window.clearTimeout(self.appPushStatusTimeout);
+              }
+            },
+            error: function error(err) {
+              console.log(err);
+              window.clearTimeout(self.appPushStatusTimeout);
+            }
+          });
+          
+          self.appPushStatusTimeout = window.setTimeout(appPushStatus, 2000);
+        }
+        
+        self.appPushStatusTimeout = window.setTimeout(appPushStatus, 100);
+      },
+      
+      clearAppPushStatus: function clearAppPushStatus() {
+        var self = this;
+
+        window.clearTimeout(self.appPushSendTimeout);
+        
+        self.appPushSendDisabled = false;
+        self.appPushSendText = "点击发送验证请求";
+        self.appPushSendSeconds = 30;
+
+        window.clearTimeout(self.appPushStatusTimeout);
+        self.appPushStatusShowAlert = false;
+        self.appPushStatusAlertMessage = "";
+        
+        self.appPushCallbackCode = null;
+      },
+      
+      
+      securePhoneSend: function securePhoneSend() {
+        var self = this;
+        
+        function securePhoneSendCountDown() {
+          self.securePhoneSendSeconds --;
+          
+          self.securePhoneSendDisabled = true;
+          self.securePhoneSendText = "获取验证码" + "("+self.securePhoneSendSeconds+")";
+          
+          self.securePhoneSendTimeout = window.setTimeout(securePhoneSendCountDown, 1000);
+          
+          if (self.securePhoneSendSeconds <= 0) {
+            window.clearTimeout(self.securePhoneSendTimeout);
+            
+            self.securePhoneSendDisabled = false;
+            self.securePhoneSendText = "获取验证码";
+            self.securePhoneSendSeconds = 60;
+          }
+        }
+
+        self.securePhoneSendDisabled = true;
+
+        var url = self.attestServerUrl + '/api/guard/securephone/send';
+        var postdata = { "gid": self.gid };
+        
+        $.ajax({
+          type: "POST",
+          url: url,
+          contentType: 'application/json; charset=UTF-8',
+          data: JSON.stringify(postdata),
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+
+            self.securePhoneSendDisabled = false;
+
+            if (r && r.code == 0) {
+              self.securePhoneValidShowAlert = true;
+              self.securePhoneValidAlertMessage = "已发送";
+              
+              securePhoneSendCountDown();
+            } else if (r && r.code != 0 && r.data.result == 'expired') {
+              self.securePhoneValidShowAlert = true;
+              self.securePhoneValidAlertMessage = "发送失败，已过期，请重新获取验证码";
+              
+              window.setTimeout(function () {
+                self.initGuard();
+              }, 500);
+            } else {
+              self.securePhoneValidShowAlert = true;
+              self.securePhoneValidAlertMessage = "发送失败";
+            }
+          },
+          error: function error(err) {
+            console.log(err);
+
+            self.securePhoneSendDisabled = false;
+
+            self.securePhoneValidShowAlert = true;
+            self.securePhoneValidAlertMessage = "发送失败";
+          }
+        });
+      },
+      securePhoneValid: function securePhoneValid() {
+        var self = this;
+        
+        var url = self.attestServerUrl + '/api/guard/securephone/valid';
+        var postdata = { "gid": self.gid, "code": self.securePhoneCode };
+        
+        $.ajax({
+          type: "POST",
+          url: url,
+          contentType: 'application/json; charset=UTF-8',
+          data: JSON.stringify(postdata),
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+            
+            if (r && r.code == 0) {
+              var status = r.data.status;
+            	
+              if (status == 2) {
+                // self.clearSecurePhone();
+
+                window.setTimeout(function () {
+                  submitFm1();
+                }, 500);
+              } else {
+                self.securePhoneValidShowAlert = true;
+                self.securePhoneValidAlertMessage = "验证失败";
+              }
+            }
+
+          },
+          error: function error(err) {
+            console.log(err);
+          }
+        });
+      },
+
+      clearSecurePhone: function clearSecurePhone() {
+        var self = this;
+        
+        window.clearTimeout(self.securePhoneSendTimeout);
+        
+        self.securePhoneSendDisabled = false;
+        self.securePhoneSendText = "获取验证码";
+        self.securePhoneSendSeconds = 60;
+
+        self.securePhoneCode = '';
+        self.securePhoneValidShowAlert = false;
+        self.securePhoneValidAlertMessage = "";
+      },
+
+
+      secureEmailSend: function secureEmailSend() {
+        var self = this;
+        
+        function secureEmailSendCountDown() {
+          self.secureEmailSendSeconds --;
+          
+          self.secureEmailSendDisabled = true;
+          self.secureEmailSendText = "获取验证码" + "("+self.secureEmailSendSeconds+")";
+          
+          self.secureEmailSendTimeout = window.setTimeout(secureEmailSendCountDown, 1000);
+          
+          if (self.secureEmailSendSeconds <= 0) {
+            window.clearTimeout(self.secureEmailSendTimeout);
+            
+            self.secureEmailSendDisabled = false;
+            self.secureEmailSendText = "获取验证码";
+            self.secureEmailSendSeconds = 60;
+          }
+        }
+        
+        self.secureEmailSendDisabled = true;
+
+        var url = self.attestServerUrl + '/api/guard/secureemail/send';
+        var postdata = { "gid": self.gid };
+        
+        $.ajax({
+          type: "POST",
+          url: url,
+          contentType: 'application/json; charset=UTF-8',
+          data: JSON.stringify(postdata),
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+
+            self.secureEmailSendDisabled = false;
+
+            if (r && r.code == 0) {
+              self.secureEmailValidShowAlert = true;
+              self.secureEmailValidAlertMessage = "已发送";
+              
+              secureEmailSendCountDown();
+            } else if (r && r.code != 0 && r.data.result == 'expired') {
+              self.securePhoneValidShowAlert = true;
+              self.securePhoneValidAlertMessage = "发送失败，已过期，请重新获取验证码";
+              
+              window.setTimeout(function () {
+                self.initGuard();
+              }, 500);
+            } else {
+              self.secureEmailValidShowAlert = true;
+              self.secureEmailValidAlertMessage = "发送失败";
+            }
+          },
+          error: function error(err) {
+            console.log(err);
+
+            self.secureEmailSendDisabled = false;
+            
+            self.secureEmailValidShowAlert = true;
+            self.secureEmailValidAlertMessage = "发送失败";
+          }
+        });
+      },
+      secureEmailValid: function secureEmailValid() {
+        var self = this;
+        
+        var url = self.attestServerUrl + '/api/guard/secureemail/valid';
+        var postdata = { "gid": self.gid, "code": self.secureEmailCode };
+        
+        $.ajax({
+          type: "POST",
+          url: url,
+          contentType: 'application/json; charset=UTF-8',
+          data: JSON.stringify(postdata),
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+
+            if (r && r.code == 0) {
+              var status = r.data.status;
+            	
+              if (status == 2) {
+                // self.clearSecureEmail();
+
+                window.setTimeout(function () {
+                  submitFm1();
+                }, 500);
+              } else {
+                self.secureEmailValidShowAlert = true;
+                self.secureEmailValidAlertMessage = "验证失败";
+              }
+            }
+          },
+          error: function error(err) {
+            console.log(err);
+          }
+        });
+      },
+
+      clearSecureEmail: function clearSecureEmail() {
+        var self = this;
+
+        window.clearTimeout(self.secureEmailSendTimeout);
+        
+        self.secureEmailSendDisabled = false;
+        self.secureEmailSendText = "获取验证码";
+        self.secureEmailSendSeconds = 60;
+
+        self.secureEmailCode = '';
+        self.secureEmailValidShowAlert = false;
+        self.secureEmailValidAlertMessage = "";
+      },
+      
+      qrCodeInit: function qrCodeInit() {
+        var self = this;
+        
+        if (self.qrCode == null || self.qrCode.scanTypes == null || self.qrCode.scanTypes.length == 0) {
+          return;
+        }
+        
+        var scanTypeNames = "";
+        for (var i=0; i<self.qrCode.scanTypes.length; i++) {
+          var scanType = self.qrCode.scanTypes[i];
+          if (scanType == "superapp") {
+            scanTypeNames += "、"+superappName;
+          } else if (scanType == "qq") {
+            scanTypeNames += "、QQ";
+          } else if (scanType == "weixinmp") {
+            scanTypeNames += "、微信";
+          } else if (scanType == "workweixinh5") {
+            scanTypeNames += "、企业微信";
+          } else if (scanType == "dingtalkh5") {
+            scanTypeNames += "、钉钉";
+          }
+        }
+        if (scanTypeNames!="") {
+          scanTypeNames = scanTypeNames.substring(1);
+        }
+        
+        self.qrCodeScanTypeNames = scanTypeNames;
+        
+        self.qrCodeSend();
+      },
+      
+      qrCodeSend: function qrCodeSend() {
+        var self = this;
+
+        var url = self.attestServerUrl + '/api/guard/qrcode/send';
+        var postdata = { "gid": self.gid };
+        
+        $.ajax({
+          type: "POST",
+          url: url,
+          contentType: 'application/json; charset=UTF-8',
+          data: JSON.stringify(postdata),
+          dataType: "json",
+          success: function success(r) {
+            console.log(url, r);
+
+            if (r && r.code == 0 && r.data.scanQrcode) {
+              self.qrCodeStatusShowAlert = false;
+              self.qrCodeStatusAlertMessage = "";
+
+              self.qrCodeScanQrcode = r.data.scanQrcode;
+              self.qrCodeCallbackCode = r.data.callbackCode;
+
+              self.startQrCodeStatus();
+            } else {
+              
+              self.startQrCodeStatus();
+            }
+          },
+          error: function error(err) {
+            console.log(err);
+
+            self.appPushSendDisabled = false;
+          }
+        });
+      },
+      
+      qrCodeRefresh: function qrCodeRefresh() {
+        var self = this;
+        
+        self.clearQrCode();
+        self.initGuard();
+      },
+
+      startQrCodeStatus: function startQrCodeStatus() {
+        var self = this;
+
+        window.clearTimeout(self.appPushStatusTimeout); // 定时
+        
+        /*
+         * status 
+         * 0 init 新建、初始化, 
+         * 1 sent 已发送、已扫码等, 
+         * 2 valid 验证通过, 
+         * 3 fail 验证失败, 
+         * 5 cancel 取消, 
+         * 8 scaned 已扫码
+         * 9 expired 已过期、不存在
+         */
+        function qrCodeStatus() {
+          var url = self.attestServerUrl + '/api/guard/qrcode/status';
+          var postdata = { "gid": self.gid };
+          
+          $.ajax({
+            type: "POST",
+            url: url,
+            contentType: 'application/json; charset=UTF-8',
+            data: JSON.stringify(postdata),
+            dataType: "json",
+            timeout: 1000,
+            success: function success(r) {
+              // console.log(url, r);
+              if (r && r.code == 0) {
+                var status = r.data.status;
+                
+                if (status == 0) {
+                  
+                  self.qrCodeScanSuccess = false;
+                  self.qrCodeStatusShowAlert = false;
+                  self.qrCodeStatusAlertMessage = "";
+                } else if (status == 1) {
+                  
+                  self.qrCodeScanSuccess = false;
+                  self.qrCodeStatusShowAlert = false;
+                  self.qrCodeStatusAlertMessage = "";
+                } else if (status == 2) {
+                  
+                  self.qrCodeScanSuccess = true;
+                  self.qrCodeStatusShowAlert = true;
+                  self.qrCodeStatusAlertMessage = "已确认";
+
+                  window.clearTimeout(self.qrCodeStatusTimeout);
+                  window.setTimeout(function () {
+                    submitFm1();
+                  }, 500);
+                } else if (status == 3) {
+                  
+                  self.qrCodeScanSuccess = false;
+                  self.qrCodeStatusShowAlert = true;
+                  self.qrCodeStatusAlertMessage = "确认失败";
+                  
+                  window.clearTimeout(self.qrCodeStatusTimeout);
+                } else if (status == 5) {
+                  
+                  self.qrCodeScanSuccess = false;
+                  self.qrCodeStatusShowAlert = true;
+                  self.qrCodeStatusAlertMessage = "已拒绝";
+                  
+                  window.clearTimeout(self.qrCodeStatusTimeout);
+                } else if (status == 8) {
+                  
+                  self.qrCodeScanSuccess = true;
+                  self.qrCodeStatusShowAlert = true;
+                  self.qrCodeStatusAlertMessage = "已扫码，等待确认";
+                } else if (status == 9) {
+                  
+                  self.qrCodeScanSuccess = false;
+                  self.qrCodeStatusShowAlert = true;
+                  self.qrCodeStatusAlertMessage = "已失效，请重新发送";
+                  
+                  self.qrCodeCallbackCode = null;
+                  
+                  window.clearTimeout(self.qrCodeStatusTimeout);
+                  
+                  /* window.setTimeout(function () {
+                    self.initGuard();
+                  }, 500); */
+                  
+                }
+                
+              } else {
+                window.clearTimeout(self.qrCodeStatusTimeout);
+              }
+            },
+            error: function error(err) {
+              console.log(err);
+              window.clearTimeout(self.qrCodeStatusTimeout);
+            }
+          });
+          
+          self.qrCodeStatusTimeout = window.setTimeout(qrCodeStatus, 2000);
+        }
+        
+        self.qrCodeStatusTimeout = window.setTimeout(qrCodeStatus, 100);
+      },
+      
+      clearQrCode: function clearQrCode() {
+        var self = this;
+        
+        window.clearTimeout(self.qrCodeStatusTimeout);
+        
+        self.qrCodeScanQrcode = null;
+        self.qrCodeScanSuccess = false;
+        self.qrCodeStatusShowAlert = false;
+        self.qrCodeStatusAlertMessage = "";
+
+        self.qrCodeCallbackCode = null;
+      }
+
+    }
+  });
+  </script>
+
+  <script type="text/javascript">
+
+  function submitFm($form) {
+    $form.find(":submit").click();
+  }
+
+  function submitFm1() {
+    // $("#fm1").submit();
+    $("#fm1").find(":submit").click();
+  }
+  function submitFm2() {
+    // $("#fm2").submit();
+    $("#fm2").find(":submit").click();
+  }
+  
+  </script>
+
+  <script type="text/javascript">
+  function mfaDetect($form) {
+    if (!mfaEnabled) {
+      submitFm($form);
+      return;
+    }
+    
+    var username = $form.find("#username").val();
+    var password = $form.find("#password").val();
+  
+    if (encryptEnabled && password.indexOf('__RSA__') < 0) {
+      var encodedPassword = "__RSA__"+encrypt.encrypt(password);
+      password = encodedPassword;
+    }
+  
+    var url = "\/cas\/mfa\/detect";
+  //  url += "?username=" + username;
+    $.ajax({
+      url: url,
+      type: "POST",
+      dataType: "json",
+      data: "username=" + encodeURIComponent(username)+"&password=" + encodeURIComponent(password),
+      success: function success(r) {
+        console.log(url, r);
+        if (r && r.code == 0) {
+          var state = r.data.state;
+          $form.find('[name="mfaState"]').val(state);
+  
+          var need = r.data.need;
+          if (need == true) {
+            $("#showGuardDialog").click();
+          } else {
+            submitFm($form);
+          }
+        } else {
+          console.log(r);
+        }
+      },
+      error: function error(err) {
+        console.log(err);
+      }
+    });
+  
+  }
+  </script>
+
+  <script type="text/javascript">
+  var i_login = "One moment please...";
+  $( document ).ready(function() {
+
+    var location = self.document.location;
+    var hash = decodeURIComponent(location.hash);
+    
+    if (hash != undefined && hash != '' && hash.indexOf('#') === -1) {
+        hash = '#' + hash;
+    }
+    
+    var action = location.href;
+
+    /* var action = $('#fm1').attr('action');
+    if (action == undefined) {
+        action = location.href;
+    } else {
+        var qidx = location.href.indexOf('?');
+        if (qidx != -1) {
+            var queryParams = location.href.substring(qidx);
+            action += queryParams;
+        }
+    } */
+    action += hash;
+    
+    $('#fm1').attr('action', action);
+    $('#fm2').attr('action', action);
+    $('#fm3').attr('action', action);
+
+      var usernamePlaceholder = "Enter your Username" + "\u8BF7\u8F93\u5165\u7528\u6237\u540D\/\u624B\u673A\/\u90AE\u7BB1\/\u8BC1\u4EF6\u53F7";
+      var passwordPlaceholder = "Enter your Password";
+      
+      function buttonClick($form) {
+        var username = $form.find("#username").val();
+        var password = $form.find("#password").val();
+        if (username == null || username == '' || username == usernamePlaceholder) {
+          $("#showErrorMessageUsername").click();
+          return false;
+        }
+  
+        if (password == null || password == '' || password == passwordPlaceholder) {
+          $("#showErrorMessagePassword").click();
+          return false;
+        }
+  
+        window.setTimeout(function () {
+          mfaDetect($form);
+        }, 500);
+        
+        return false;
+      }
+
+      $("#fm1").find('[name="button"]').click(function(){
+        console.log("submit button click");
+        var $form = $("#fm1");
+
+        var ret = buttonClick($form);
+        return ret;
+      });
+
+      $("#fm1").submit(function () {
+        
+        var $form = $("#fm1");
+        
+        var username = $form.find("#username").val();
+        var password = $form.find("#password").val();
+        if (username == null || username == '' || username == usernamePlaceholder) {
+          $("#showErrorMessageUsername").click();
+          return false;
+        }
+
+        if (password == null || password == '' || password == passwordPlaceholder) {
+          $("#showErrorMessagePassword").click();
+          return false;
+        }
+        
+        if (mfaEnabled) {
+          var mfaState = $form.find('[name="mfaState"]').val();
+          if (mfaState == null || mfaState == '') {
+            mfaDetect($form);
+            return false;
+          }
+        }
+        
+        if (encryptEnabled && password.indexOf('__RSA__') < 0) {
+          // var encodedPassword = "__RSA__"+rsa.encrypt(password);
+          var encodedPassword = "__RSA__"+encrypt.encrypt(password);
+          $form.find("#password").val(encodedPassword);
+        }
+        
+          //$form.find(":submit").attr("disabled", true);
+          $form.find(":submit").attr("value", i_login);
+          //console.log(i_login);
+          return true;
+      });
+
+
+      var mobilePlaceholder = "Enter your Mobile";
+      var dynamiccodePlaceholder = "Enter the Dynamic Code";
+
+      $("#fm2").submit(function () {
+
+        var $form = $("#fm2");
+
+        var username = $form.find("#username").val();
+        var password = $form.find("#password").val();
+        if (username == null || username == '' || username == mobilePlaceholder) {
+          $("#showErrorMessageMobile").click();
+          return false;
+        }
+
+        if (password == null || password == '' || password == dynamiccodePlaceholder) {
+          $("#showErrorMessageDynamicCode").click();
+          return false;
+        }
+        
+          //$form.find(":submit").attr("disabled", true);
+          $form.find(":submit").attr("value", i_login);
+          //console.log(i_login);
+          return true;
+      });
+      
+  });
+  </script>
+
+  <script type="text/javascript">
+  function refreshCaptcha() {
+    $("#captcha_img").attr("src", "\/cas\/captcha.jpg"+"?r=" + new Date() + Math.floor(Math.random()*24));
+    $("#captcha").val("");
+    $("#captcha").focus();
+  }
+  function togglePassword(obj) {
+    var $obj = $(obj);
+    
+    var $password = $(obj).parents('.sw-input').find("#password");
+    
+    if ($password.attr('type') == 'password') {
+      $password.attr('type', 'text');
+      $obj.removeClass('su-icon-hide').addClass('su-icon-display');
+    } else {
+      $password.attr('type', 'password');
+      $obj.removeClass('su-icon-display').addClass('su-icon-hide');
+    }
+  }
+  </script>
+
+  <script type="text/javascript">
+  var i_sendToken = "Send"
+  var i_sending = "Sending..."
+  var i_send = "Sended"
+  var disableSendToken = false;
+      function sendToken(obj) {
+        if (disableSendToken) {
+          return;
+        }
+        
+        var username = $("#fm2").find("#username").val();
+        if (username == "") {
+          $("#showErrorMessageMobile").click();
+          return;
+        }
+        
+        var sendButton = $(obj);
+        
+        disableSendToken = true;
+        sendButton.attr("disabled", true);
+        sendButton.find('span').text(i_sending);
+        
+        var time = 60;
+        var setSended = function() {
+          sendButton.find('span').text(i_send + '('+time+')');
+          
+          time --;
+          if (time > 0) {
+            setTimeout(setSended, 1000);
+          } else {
+            disableSendToken = false;
+            sendButton.attr("disabled", false);
+            sendButton.find('span').text(i_sendToken);
+          }
+          
+        }
+        
+        $.ajax({
+          url: "\/cas\/passwordlessTokenSend",
+          type: "POST",
+          data: {"username": username},
+          dataType: "json",
+          success: function(r) {
+            console.log(r);
+            
+            if (r.data.success) {
+              // 提示信息
+              // alert(r.data.success);
+              $("#showSuccessMessageSendCode").click();
+              // 倒计时 60s
+              time = 60;
+              setSended();
+            }
+            
+            if (r.data.error) {
+              //alert(r.data.error);
+              $("#showFailureMessageSendCode").click();
+              time = 0;
+              setSended();
+            }
+          }
+        });
+        
+      }
+  </script>
+
+  <script type="text/javascript">
+      function forgotYourPassword() {
+        window.location.href="\/cas\/personal\/forgotYourPassword";
+      }
+  </script>
+
+  <script type="text/javascript">
+      function activeYourAccount() {
+        window.location.href="\/cas\/personal\/activeYourAccount";
+      }
+  </script>
+  
+  <script type="text/javascript">
+  function showError(container, originalUsername, hasErrors, errors) {
+//    console.log(container);
+//    console.log(originalUsername);
+//    console.log(hasErrors);
+//    console.log(errors);
+    
+    if (originalUsername == null && !hasErrors) {
+      // localStorage.errorTimes = "";
+    }
+    
+    var errorTimes = (localStorage.errorTimes || "").split(',');
+    if (errorTimes == null) {
+      errorTimes = new Array();
+    }
+//    console.log(errorTimes);
+    
+    var nowTimestamp = new Date().getTime();
+    if (hasErrors) {
+      errorTimes.unshift(originalUsername+"::"+nowTimestamp);
+      
+      localStorage.errorTimes = errorTimes.join(',');
+    }
+
+    var errorCount = 0;
+
+    var maxErrorCount = 5;
+    for (var i=0; i<100; i++) {
+      if (i >= errorTimes.length) {
+        break;
+      }
+      
+      var errorTimesInfo = errorTimes[i];
+      if (errorTimesInfo != "") {
+        var errorUsername = errorTimesInfo.split("::")[0];
+        var errorTimestamp = errorTimesInfo.split("::")[1];
+        if (errorUsername == originalUsername && errorTimestamp > nowTimestamp - 300000) {
+          errorCount ++;
+        }
+      }
+      
+      if (errorCount >= maxErrorCount) {
+        break
+      }
+    }
+    console.log(errorCount);
+    
+    var errorsInfo = errors.join("");
+    container.find("span.el-alert__title").text(errorsInfo);
+    
+    if (errorCount == 1) {
+      
+    } else if (errorCount == 2) {
+      container.find("span.el-alert__title").append("剩余3次锁定。");
+    } else if (errorCount == 3) {
+      container.find("span.el-alert__title").append("剩余2次锁定。");
+    } else if (errorCount == 4) {
+      container.find("span.el-alert__title").append("剩余1次锁定。");
+    } else if (errorCount == 5) {
+      container.find("span.el-alert__title").text("账号已暂时锁定，请稍后再试。");
+    } else {
+      
+    }
+  }
+  </script>
+  
+  <script type="text/javascript">
+  $( document ).ready(function() {
+    $("#vue_main").show();
+  });
+  </script>
+
+<!--[if IE 9]><script type="text/javascript" charset="utf-8" src="/cas/deps/js/placeholder/placeholder.js"></script><![endif]--></div>
+</main>
+
+
+
+
+
+<script src="/cas/deps/js/fingerprintjs/v3/iife.min.js"></script>
+<script>
+$( document ).ready(function() {
+  var fpVisitorId = (localStorage.fpVisitorId || "");
+  if (fpVisitorId == "") {
+    var fpPromise = FingerprintJS.load();
+    fpPromise
+      .then(function (fp) { return fp.get() })
+      .then(function (result) {
+        // Handle the result
+        //console.log(result)
+        localStorage.fpVisitorId = result.visitorId;
+        $('[name="fpVisitorId"]').val(result.visitorId);
+      });
+  } else {
+    $('[name="fpVisitorId"]').val(fpVisitorId);
+  }
+});
+</script>
+
+</body>
+</html>

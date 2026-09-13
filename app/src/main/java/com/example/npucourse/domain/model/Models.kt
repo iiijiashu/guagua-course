@@ -1,6 +1,5 @@
 package com.example.npucourse.domain.model
 
-import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 /**
@@ -14,10 +13,36 @@ enum class CampusType(val displayName: String) {
     CUSTOM("自定义作息")
 }
 
+/** A persisted timetable clock profile. Campus and clock profile stay separate on purpose. */
+@Serializable
+enum class ScheduleProfile(
+    val displayName: String,
+    val campus: CampusType
+) {
+    CHANG_AN_OFFICIAL_13("长安校区官方 13 节", CampusType.CHANG_AN),
+    CHANG_AN_LEGACY_12("长安校区旧版 12 节", CampusType.CHANG_AN),
+    YOU_YI_12("友谊校区 12 节（冬夏令时）", CampusType.YOU_YI),
+    TAI_CANG_12("太仓校区 12 节", CampusType.TAI_CANG),
+    CUSTOM("自定义作息", CampusType.CUSTOM);
+
+    companion object {
+        fun defaultFor(campus: CampusType): ScheduleProfile = when (campus) {
+            CampusType.CHANG_AN -> CHANG_AN_OFFICIAL_13
+            CampusType.YOU_YI -> YOU_YI_12
+            CampusType.TAI_CANG -> TAI_CANG_12
+            CampusType.CUSTOM -> CUSTOM
+        }
+
+        fun legacyCompatibleFor(campus: CampusType): ScheduleProfile = when (campus) {
+            CampusType.CHANG_AN -> CHANG_AN_LEGACY_12
+            else -> defaultFor(campus)
+        }
+    }
+}
+
 /**
  * 每小节作息时刻
  */
-@Immutable
 @Serializable
 data class SectionTime(
     val section: Int,
@@ -40,6 +65,12 @@ data class SectionTime(
     }
 }
 
+data class SchedulePeriod(
+    val label: String,
+    val startSection: Int,
+    val endSection: Int
+)
+
 /**
  * 周次重复模式
  */
@@ -58,7 +89,6 @@ enum class WeekMode(val code: Int, val label: String) {
 /**
  * 核心课程模型（支持西工大通用与玛院 QMUL 双语/实验大课）
  */
-@Immutable
 @Serializable
 data class Course(
     val id: Long = 0,
@@ -68,8 +98,8 @@ data class Course(
     val room: String = "未填写",
     val teacher: String = "未填写",
     val weekday: Int,            // 1 (周一) .. 7 (周日)
-    val startSection: Int,       // 1 .. 12
-    val endSection: Int,         // 1 .. 12
+    val startSection: Int,       // 1 .. active schedule profile's section count
+    val endSection: Int,         // 1 .. active schedule profile's section count
     val startWeek: Int = 1,
     val endWeek: Int = 20,
     val weekMode: WeekMode = WeekMode.EVERY,
@@ -109,13 +139,13 @@ data class Course(
 /**
  * 学期信息模型
  */
-@Immutable
 @Serializable
 data class Semester(
     val id: Long = 0,
     val name: String,
     val startMillis: Long,
     val campus: CampusType = CampusType.CHANG_AN,
+    val scheduleProfile: ScheduleProfile = ScheduleProfile.CHANG_AN_OFFICIAL_13,
     val totalWeeks: Int = 20,
     val isCurrent: Boolean = true
 )

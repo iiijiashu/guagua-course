@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.Semester
+import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.WeekMode
 
 @Entity(
@@ -18,6 +19,7 @@ data class SemesterEntity(
     val name: String,
     val startMillis: Long,
     val campus: String = CampusType.CHANG_AN.name,
+    val scheduleProfile: String = ScheduleProfile.CHANG_AN_OFFICIAL_13.name,
     val totalWeeks: Int = 20,
     val isCurrent: Boolean = true
 ) {
@@ -25,10 +27,15 @@ data class SemesterEntity(
         id = id,
         name = name,
         startMillis = startMillis,
-        campus = try { CampusType.valueOf(campus) } catch (_: Exception) { CampusType.CHANG_AN },
+        campus = parsedCampus(),
+        scheduleProfile = runCatching { ScheduleProfile.valueOf(scheduleProfile) }
+            .getOrElse { ScheduleProfile.legacyCompatibleFor(parsedCampus()) },
         totalWeeks = totalWeeks,
         isCurrent = isCurrent
     )
+
+    private fun parsedCampus(): CampusType =
+        runCatching { CampusType.valueOf(campus) }.getOrDefault(CampusType.CHANG_AN)
 
     companion object {
         fun fromDomain(domain: Semester): SemesterEntity = SemesterEntity(
@@ -36,6 +43,7 @@ data class SemesterEntity(
             name = domain.name,
             startMillis = domain.startMillis,
             campus = domain.campus.name,
+            scheduleProfile = domain.scheduleProfile.name,
             totalWeeks = domain.totalWeeks,
             isCurrent = domain.isCurrent
         )

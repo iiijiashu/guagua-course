@@ -7,20 +7,24 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.example.npucourse.data.preferences.ThemeMode
+import com.example.npucourse.data.preferences.ThemeStyle
 
-// 西工大三航专属主题色 (Aviation Navy & Melon Green)
-val NpuNavyPrimary = Color(0xFF1565C0)
-val NpuNavySecondary = Color(0xFF00ACC1)
-val NpuNavyTertiary = Color(0xFF2EB872)
+// Restrained character palette: mist purple, mint and a small coral accent.
+val NpuNavyPrimary = Color(0xFF6565A8)
+val NpuNavySecondary = Color(0xFF4F8279)
+val NpuNavyTertiary = Color(0xFFCB746E)
 
-val DarkPrimary = Color(0xFF90CAF9)
-val DarkSecondary = Color(0xFF80DEEA)
-val DarkTertiary = Color(0xFFA5D6A7)
+val DarkPrimary = Color(0xFFC5C4FF)
+val DarkSecondary = Color(0xFF9FD8CD)
+val DarkTertiary = Color(0xFFFFB3AC)
 
 val AmoledBackground = Color(0xFF000000)
 val AmoledSurface = Color(0xFF121212)
@@ -28,56 +32,102 @@ val AmoledSurface = Color(0xFF121212)
 private val LightColorScheme = lightColorScheme(
     primary = NpuNavyPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD6E4FF),
-    onPrimaryContainer = Color(0xFF001B3F),
+    primaryContainer = Color(0xFFE8E7F8),
+    onPrimaryContainer = Color(0xFF252450),
     secondary = NpuNavySecondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFC7F0FF),
-    onSecondaryContainer = Color(0xFF001F29),
+    secondaryContainer = Color(0xFFDDEEE9),
+    onSecondaryContainer = Color(0xFF153A34),
     tertiary = NpuNavyTertiary,
-    background = Color(0xFFF8FAFD),
-    surface = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF191C1E),
-    onSurface = Color(0xFF191C1E),
-    surfaceVariant = Color(0xFFE1E2EC),
-    onSurfaceVariant = Color(0xFF44474F)
+    onTertiary = Color.White,
+    background = Color(0xFFF7F5F4),
+    surface = Color(0xFFFFFBFA),
+    onBackground = Color(0xFF242326),
+    onSurface = Color(0xFF242326),
+    surfaceVariant = Color(0xFFF0EDEF),
+    onSurfaceVariant = Color(0xFF625F68),
+    outline = Color(0xFF918E98),
+    outlineVariant = Color(0xFFDED9DF)
 )
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF00497D),
-    onPrimaryContainer = Color(0xFFD6E4FF),
+    onPrimary = Color(0xFF30305D),
+    primaryContainer = Color(0xFF45456F),
+    onPrimaryContainer = Color(0xFFE8E7F8),
     secondary = DarkSecondary,
-    onSecondary = Color(0xFF00363F),
-    secondaryContainer = Color(0xFF004E5A),
-    onSecondaryContainer = Color(0xFFC7F0FF),
+    onSecondary = Color(0xFF173A34),
+    secondaryContainer = Color(0xFF294B45),
+    onSecondaryContainer = Color(0xFFDDEEE9),
     tertiary = DarkTertiary,
-    background = Color(0xFF101418),
-    surface = Color(0xFF1A1C1E),
-    onBackground = Color(0xFFE2E2E6),
-    onSurface = Color(0xFFE2E2E6),
-    surfaceVariant = Color(0xFF44474F),
-    onSurfaceVariant = Color(0xFFC4C6D0)
+    background = Color(0xFF131215),
+    surface = Color(0xFF1B191D),
+    onBackground = Color(0xFFEAE6EA),
+    onSurface = Color(0xFFEAE6EA),
+    surfaceVariant = Color(0xFF2B282E),
+    onSurfaceVariant = Color(0xFFC9C3CC),
+    outline = Color(0xFF938D97),
+    outlineVariant = Color(0xFF3E3941)
 )
 
-private val AmoledColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF002244),
-    secondary = DarkSecondary,
+// Derived from the dark scheme so every M3 role stays filled (a partial scheme falls
+// back to Material purple for missing containers); only the canvas goes pure black.
+private val AmoledColorScheme = DarkColorScheme.copy(
     background = AmoledBackground,
     surface = AmoledSurface,
+    surfaceVariant = Color(0xFF1A1A1C),
     onBackground = Color(0xFFF0F0F0),
     onSurface = Color(0xFFF0F0F0),
-    surfaceVariant = Color(0xFF1E1E1E),
     onSurfaceVariant = Color(0xFFA0A0A0)
+)
+
+private val NpuTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 32.sp,
+        lineHeight = 36.sp,
+        letterSpacing = (-0.6).sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.2).sp
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.2.sp
+    )
 )
 
 @Composable
 fun NpuCourseTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    dynamicColor: Boolean = true,
+    themeStyle: ThemeStyle = ThemeStyle.PAPER,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -92,22 +142,40 @@ fun NpuCourseTheme(
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        isDark -> DarkColorScheme
-        else -> LightColorScheme
+        isDark -> DarkColorScheme.copy(
+            primary = Color(0xFF80BFCF), secondary = Color(0xFFB7C4EF),
+            background = Color(0xFF111B2C), surface = Color(0xFF182437),
+            onSurface = Color(0xFFE3EDF8), onBackground = Color(0xFFE3EDF8),
+            surfaceVariant = Color(0xFF26384D), outlineVariant = Color(0xFF34485F)
+        )
+        themeStyle == ThemeStyle.PASTEL -> LightColorScheme.copy(
+            primary = Color(0xFF674A82), primaryContainer = Color(0xFFE4D9FC),
+            background = Color(0xFFFFF9FD), surface = Color(0xFFFFFBFF),
+            secondaryContainer = Color(0xFFCDEEE9)
+        )
+        else -> LightColorScheme.copy(
+            primary = Color(0xFF4D6CFA), onPrimaryContainer = Color(0xFF1E3150),
+            primaryContainer = Color(0xFFDFE6FF), background = Color(0xFFF4F7FB),
+            surface = Color(0xFFFCFDFF), onBackground = Color(0xFF1E3150),
+            onSurface = Color(0xFF1E3150), outlineVariant = Color(0xFFDCE4EF)
+        )
     }
 
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
-            window.statusBarColor = colorScheme.background.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
+            // enableEdgeToEdge() owns the transparent bars; only icon contrast is themed here.
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !isDark
+                isAppearanceLightNavigationBars = !isDark
+            }
         }
     }
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography(),
+        typography = NpuTypography,
         content = content
     )
 }

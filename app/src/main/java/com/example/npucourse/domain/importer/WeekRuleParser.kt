@@ -1,6 +1,7 @@
 package com.example.npucourse.domain.importer
 
 import com.example.npucourse.domain.model.WeekMode
+import java.util.Locale
 
 data class ParsedWeekRule(
     val startWeek: Int,
@@ -10,144 +11,151 @@ data class ParsedWeekRule(
     val rawText: String
 )
 
+/**
+ * Parses week expressions without searching for loose "single" / "double" substrings.
+ *
+ * The input is first normalized into two token types only: week ranges and parity markers.
+ * Any remaining text makes the expression invalid, so a course name cannot accidentally
+ * change the recurrence mode.
+ */
 object WeekRuleParser {
 
-    /**
-     * 针对教务系统复杂周次进行高容错状态机解析
-     */
+    private const val MIN_WEEK = 1
+    private const val MAX_WEEK = 30
+    private const val BOTH_WEEKS_TOKEN = "__both__"
+
+    private val rangeToken = Regex("^(\\d{1,2})(?:-(\\d{1,2}))?$")
+    private val tokenSeparator = Regex("[,;\\s]+")
+    private val bothWeeksMarker = Regex("单\\s*双\\s*周|单双周")
+    private val englishWeekLabel = Regex("weeks?|w", RegexOption.IGNORE_CASE)
+    private val trailingParity = Regex("(\\d)(单|双)(?=$|[,;\\s])")
+
+    private enum class Parity {
+        ODD,
+        EVEN
+    }
+
     fun parse(input: String): ParsedWeekRule? {
-        val trimmed = input.trim()
-        if (trimmed.isEmpty()) return null
+        if (input.isBlank()) return null
 
-        // 1. 提取单双周标记（严格限制在周次上下文中，避免误伤课名）
-        val isExplicitOdd = trimmed.contains("单周") || trimmed.contains("(单)") || trimmed.contains("（单）") || trimmed.endsWith("单")
-        val isExplicitEven = trimmed.contains("双周") || trimmed.contains("(双)") || trimmed.contains("（双）") || trimmed.endsWith("双")
+        val tokens = normalize(input)
+            .split(tokenSeparator)
+            .filter(String::isNotBlank)
+        if (tokens.isEmpty()) return null
 
-        // 2. 清理中英文常见周次噪音词
-        var clean = trimmed
-            .replace("单周", "")
-            .replace("双周", "")
-            .replace("单双周", "")
-            .replace("（单）", "")
-            .replace("（双）", "")
-            .replace("(单)", "")
-            .replace("(双)", "")
-            .replace("第", "")
-            .replace("周次", "")
-            .replace("周", "")
-            .replace("Weeks", "")
-            .replace("Week", "")
-            .replace("W", "")
-            .replace("(", "")
-            .replace(")", "")
-            .replace("（", "")
-            .replace("）", "")
-            .replace("[", "")
-            .replace("]", "")
-            .replace("【", "")
-            .replace("】", "")
-            .trim()
+        val declaredWeeks = linkedSetOf<Int>()
+        val parityMarkers = linkedSetOf<Parity>()
+        var hasBothWeeksMarker = false
 
-        // 统一中英文标点为英文逗号
-        clean = clean.replace('，', ',').replace('、', ',').replace(';', ',')
+        for (token in tokens) {
+            when (token) {
+                "单" -> parityMarkers += Parity.ODD
+                "双" -> parityMarkers += Parity.EVEN
+                BOTH_WEEKS_TOKEN -> hasBothWeeksMarker = true
+                else -> {
+                    val match = rangeToken.matchEntire(token) ?: return null
+                    val first = match.groupValues[1].toIntOrNull() ?: return null
+                    val second = match.groupValues[2].takeIf(String::isNotEmpty)
+                        ?.toIntOrNull()
+                        ?: first
 
-        // 拆分各段周次 (e.g. "1-4, 7-10, 14")
-        val segments = clean.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        if (segments.isEmpty()) return null
-
-        val weekSet = mutableSetOf<Int>()
-
-        for (seg in segments) {
-            val rangeParts = seg.split(Regex("[-~～至到]")).map { it.trim() }
-            if (rangeParts.size == 2) {
-                val start = rangeParts[0].toIntOrNull()
-                val end = rangeParts[1].toIntOrNull()
-                if (start != null && end != null) {
-                    val min = minOf(start, end).coerceIn(1, 30)
-                    val max = maxOf(start, end).coerceIn(1, 30)
-                    for (w in min..max) {
-                        weekSet.add(w)
+                    if (first !in MIN_WEEK..MAX_WEEK || second !in MIN_WEEK..MAX_WEEK) {
+                        return null
                     }
-                }
-            } else if (rangeParts.size == 1) {
-                val single = rangeParts[0].toIntOrNull()
-                if (single != null && single in 1..30) {
-                    weekSet.add(single)
+
+                    val start = minOf(first, second)
+                    val end = maxOf(first, second)
+                    declaredWeeks += start..end
                 }
             }
         }
 
-        if (weekSet.isEmpty()) return null
+        if (declaredWeeks.isEmpty()) return null
+        if (parityMarkers.size > 1 || hasBothWeeksMarker && parityMarkers.isNotEmpty()) return null
 
-        val sortedWeeks = weekSet.sorted()
-        val minWeek = sortedWeeks.first()
-        val maxWeek = sortedWeeks.last()
+        val activeWeeks = when (parityMarkers.singleOrNull()) {
+            Parity.ODD -> declaredWeeks.filterTo(linkedSetOf()) { it % 2 != 0 }
+            Parity.EVEN -> declaredWeeks.filterTo(linkedSetOf()) { it % 2 == 0 }
+            null -> declaredWeeks
+        }
+        if (activeWeeks.isEmpty()) return null
 
-        // 3. 智能推断 WeekMode
-        val finalWeekMode: WeekMode
-        val finalCustomWeeks: Set<Int>
+        val startWeek = declaredWeeks.min()
+        val endWeek = declaredWeeks.max()
+        val fullRange = (startWeek..endWeek).toSet()
+        val oddRange = fullRange.filterTo(linkedSetOf()) { it % 2 != 0 }
+        val evenRange = fullRange.filterTo(linkedSetOf()) { it % 2 == 0 }
 
-        if (isExplicitOdd) {
-            finalWeekMode = WeekMode.ODD
-            finalCustomWeeks = emptySet()
-        } else if (isExplicitEven) {
-            finalWeekMode = WeekMode.EVEN
-            finalCustomWeeks = emptySet()
-        } else {
-            val fullRange = (minWeek..maxWeek).toSet()
-            val oddRange = (minWeek..maxWeek).filter { it % 2 != 0 }.toSet()
-            val evenRange = (minWeek..maxWeek).filter { it % 2 == 0 }.toSet()
-
-            when {
-                weekSet == fullRange -> {
-                    finalWeekMode = WeekMode.EVERY
-                    finalCustomWeeks = emptySet()
-                }
-                weekSet == oddRange -> {
-                    finalWeekMode = WeekMode.ODD
-                    finalCustomWeeks = emptySet()
-                }
-                weekSet == evenRange -> {
-                    finalWeekMode = WeekMode.EVEN
-                    finalCustomWeeks = emptySet()
-                }
-                else -> {
-                    finalWeekMode = WeekMode.CUSTOM
-                    finalCustomWeeks = weekSet
-                }
-            }
+        val (weekMode, customWeeks) = when (activeWeeks) {
+            fullRange -> WeekMode.EVERY to emptySet()
+            oddRange -> WeekMode.ODD to emptySet()
+            evenRange -> WeekMode.EVEN to emptySet()
+            else -> WeekMode.CUSTOM to activeWeeks.toSet()
         }
 
         return ParsedWeekRule(
-            startWeek = minWeek,
-            endWeek = maxWeek,
-            weekMode = finalWeekMode,
-            customWeeks = finalCustomWeeks,
+            startWeek = startWeek,
+            endWeek = endWeek,
+            weekMode = weekMode,
+            customWeeks = customWeeks,
             rawText = input
         )
     }
 
-    /**
-     * 将 Set<Int> 序列化为规范字符串 (如 "1-4, 7-10, 14")
-     */
+    /** Serializes valid custom weeks into a canonical value such as "1-4, 7-10, 14". */
     fun formatCustomWeeks(weeks: Set<Int>): String {
-        if (weeks.isEmpty()) return ""
-        val sorted = weeks.sorted()
-        val result = mutableListOf<String>()
-        var start = sorted[0]
-        var prev = sorted[0]
+        val sorted = weeks.filter { it in MIN_WEEK..MAX_WEEK }.sorted()
+        if (sorted.isEmpty()) return ""
 
-        for (i in 1 until sorted.size) {
-            val current = sorted[i]
-            if (current == prev + 1) {
-                prev = current
+        val result = mutableListOf<String>()
+        var start = sorted.first()
+        var previous = start
+
+        for (current in sorted.drop(1)) {
+            if (current == previous + 1) {
+                previous = current
             } else {
-                result.add(if (start == prev) "$start" else "$start-$prev")
+                result += formatRange(start, previous)
                 start = current
-                prev = current
+                previous = current
             }
         }
-        result.add(if (start == prev) "$start" else "$start-$prev")
+        result += formatRange(start, previous)
         return result.joinToString(", ")
     }
+
+    private fun normalize(input: String): String {
+        var normalized = input.trim().lowercase(Locale.ROOT)
+            .replace(bothWeeksMarker, ",$BOTH_WEEKS_TOKEN,")
+            .replace('～', '-')
+            .replace('~', '-')
+            .replace('—', '-')
+            .replace('–', '-')
+            .replace("至", "-")
+            .replace("到", "-")
+            .replace('，', ',')
+            .replace('、', ',')
+            .replace('；', ';')
+            .replace(englishWeekLabel, "")
+            .replace("教学周", "")
+            .replace("周次", "")
+            .replace("第", "")
+            .replace("周", "")
+
+        normalized = normalized
+            .replace(Regex("\\s*-\\s*"), "-")
+            .replace(trailingParity, "$1,$2")
+            // "单周1-16" / "1-16单周" become "单1-16" / "1-16单" after 周-stripping;
+            // separate glued parity markers so they tokenize on their own.
+            .replace(Regex("(单|双)(?=\\d)"), "$1,")
+            .replace(Regex("(?<=\\d)(单|双)"), ",$1")
+
+        for (bracket in "()（）[]【】{}") {
+            normalized = normalized.replace(bracket, ',')
+        }
+        return normalized
+    }
+
+    private fun formatRange(start: Int, end: Int): String =
+        if (start == end) "$start" else "$start-$end"
 }

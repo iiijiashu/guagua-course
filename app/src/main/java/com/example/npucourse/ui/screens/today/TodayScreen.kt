@@ -5,10 +5,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,34 +16,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.npucourse.data.preferences.SettingsRepository
+import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.SectionTime
 import com.example.npucourse.domain.model.Semester
+import com.example.npucourse.domain.schedule.CourseOccurrenceIssue
+import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
+import com.example.npucourse.domain.schedule.EffectiveCourseOccurrence
 import com.example.npucourse.ui.components.MascotHeader
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import java.util.Calendar
+import java.time.LocalDate
+import java.time.ZonedDateTime
 
 data class TodayUiState(
     val currentSemester: Semester? = null,
-    val todayCourses: List<Course> = emptyList(),
+    val todayCourses: List<EffectiveCourseOccurrence> = emptyList(),
     val currentWeek: Int = 1,
     val currentDayOfWeek: Int = 1,
-    val nowMinutes: Int = 0
+    val nowMinutes: Int = 0,
+    val occurrenceIssues: List<CourseOccurrenceIssue> = emptyList()
 )
 
 class TodayViewModel(
     private val courseRepository: CourseRepository,
-    private val semesterRepository: SemesterRepository,
-    private val settingsRepository: SettingsRepository
+    private val courseOverrideRepository: CourseOverrideRepository,
+    private val semesterRepository: SemesterRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TodayUiState())
@@ -54,48 +61,64 @@ class TodayViewModel(
         loadData()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun loadData() {
         viewModelScope.launch {
-            semesterRepository.currentSemester.collect { semester ->
-                if (semester != null) {
-                    val cal = Calendar.getInstance()
-                    val nowMillis = cal.timeInMillis
-                    val dayOfWeek = when (cal.get(Calendar.DAY_OF_WEEK)) {
-                        Calendar.MONDAY -> 1
-                        Calendar.TUESDAY -> 2
-                        Calendar.WEDNESDAY -> 3
-                        Calendar.THURSDAY -> 4
-                        Calendar.FRIDAY -> 5
-                        Calendar.SATURDAY -> 6
-                        Calendar.SUNDAY -> 7
-                        else -> 1
-                    }
-                    val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-
-                    val weekNumber = if (nowMillis >= semester.startMillis) {
-                        ((nowMillis - semester.startMillis) / (7L * 24 * 3600 * 1000)).toInt() + 1
-                    } else 1
-
-                    courseRepository.getCoursesBySemester(semester.id).collect { allCourses ->
-                        val activeToday = allCourses.filter {
-                            it.weekday == dayOfWeek && it.isActiveInWeek(weekNumber)
-                        }.sortedBy { it.startSection }
-
-                        _uiState.update {
-                            it.copy(
-                                currentSemester = semester,
-                                todayCourses = activeToday,
-                                currentWeek = weekNumber,
-                                currentDayOfWeek = dayOfWeek,
-                                nowMinutes = nowMin
-                            )
+            semesterRepository.currentSemester
+                .flatMapLatest { semester ->
+                    if (semester == null) {
+                        flowOf(TodayData())
+                    } else {
+                        combine(
+                            courseRepository.getCoursesBySemester(semester.id),
+                            courseOverrideRepository.getOverridesBySemester(semester.id)
+                        ) { courses, overrides ->
+                            TodayData(semester, courses, overrides)
                         }
                     }
                 }
-            }
+                .combine(minuteTicks()) { data, now -> data to now }
+                .collect { (data, now) ->
+                    val semester = data.semester
+                    if (semester == null) {
+                        _uiState.value = TodayUiState()
+                        return@collect
+                    }
+                    val date = now.toLocalDate()
+                    val resolution = CourseOccurrenceResolver.forDate(
+                        semester = semester,
+                        courses = data.courses,
+                        overrides = data.overrides,
+                        date = date,
+                        zone = now.zone
+                    )
+                    _uiState.value = TodayUiState(
+                        currentSemester = semester,
+                        todayCourses = resolution.occurrences,
+                        currentWeek = CourseOccurrenceResolver.weekFor(semester, date, now.zone) ?: 1,
+                        currentDayOfWeek = date.dayOfWeek.value,
+                        nowMinutes = now.hour * 60 + now.minute,
+                        occurrenceIssues = resolution.issues
+                    )
+                }
         }
     }
 }
+
+private fun minuteTicks(): Flow<ZonedDateTime> = flow {
+    while (true) {
+        val now = ZonedDateTime.now()
+        emit(now)
+        val elapsedInMinute = now.second * 1_000L + now.nano / 1_000_000L
+        delay((60_000L - elapsedInMinute).coerceAtLeast(1L))
+    }
+}
+
+private data class TodayData(
+    val semester: Semester? = null,
+    val courses: List<Course> = emptyList(),
+    val overrides: List<com.example.npucourse.domain.model.CourseOverride> = emptyList()
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,8 +128,9 @@ fun TodayScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val semester = state.currentSemester
-    val campus = semester?.campus ?: com.example.npucourse.domain.model.CampusType.CHANG_AN
-    val schedule = ScheduleConfig.getSchedule(campus)
+    val schedule = semester?.let {
+        ScheduleConfig.getSchedule(it.scheduleProfile, LocalDate.now())
+    } ?: ScheduleConfig.changAnOfficial13Schedule
 
     val dayNames = listOf("", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
     val todayText = "${dayNames.getOrElse(state.currentDayOfWeek) { "" }} · 第 ${state.currentWeek} 周"
@@ -119,10 +143,10 @@ fun TodayScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("今日日程 · Today", fontWeight = FontWeight.Bold) },
+                title = { Text("今天", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 }
             )
@@ -139,6 +163,20 @@ fun TodayScreen(
                     coursesTodayCount = state.todayCourses.size,
                     nextCourseRoom = nextCourse?.room
                 )
+            }
+
+            // 1.5 下一课倒计时（每分钟随 minuteTicks 刷新）
+            nextCourse?.let { next ->
+                item(key = "next-course-countdown") {
+                    val startSec = schedule.firstOrNull { it.section == next.startSection }
+                    val minutesUntil = ((startSec?.startMinutes ?: 0) - state.nowMinutes)
+                        .coerceAtLeast(0)
+                    NextCourseCountdownCard(
+                        occurrence = next,
+                        startText = startSec?.startTime ?: "--:--",
+                        minutesUntil = minutesUntil
+                    )
+                }
             }
 
             // 2. 今日概览头部
@@ -161,6 +199,12 @@ fun TodayScreen(
                 }
             }
 
+            if (state.occurrenceIssues.isNotEmpty()) {
+                item {
+                    TodayIssueBanner(state.occurrenceIssues.size)
+                }
+            }
+
             // 3. 今日课程时间线 (Timeline)
             if (state.todayCourses.isEmpty()) {
                 item {
@@ -171,27 +215,41 @@ fun TodayScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("🍉", fontSize = 48.sp)
-                            Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                "今日无课，尽情自习或享受生活吧！",
+                                "NO COURSE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                "今日没有课程安排",
                                 style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "留一段完整时间给自习、运动或休息。",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
             } else {
-                items(state.todayCourses) { course ->
-                    val startSec = schedule.firstOrNull { it.section == course.startSection }
-                    val endSec = schedule.firstOrNull { it.section == course.endSection }
+                items(
+                    items = state.todayCourses,
+                    key = { "${it.course.id}:${it.week}:${it.weekday}:${it.startSection}" }
+                ) { occurrence ->
+                    val startSec = schedule.firstOrNull { it.section == occurrence.startSection }
+                    val endSec = schedule.firstOrNull { it.section == occurrence.endSection }
 
                     val isOngoing = startSec != null && endSec != null &&
                             state.nowMinutes in startSec.startMinutes..endSec.endMinutes
                     val isPast = endSec != null && state.nowMinutes > endSec.endMinutes
 
                     TodayTimelineItem(
-                        course = course,
+                        occurrence = occurrence,
                         startSec = startSec,
                         endSec = endSec,
                         isOngoing = isOngoing,
@@ -203,14 +261,113 @@ fun TodayScreen(
     }
 }
 
+/**
+ * 下一课倒计时卡：课程名、教室与时刻一目了然，右侧大字倒计时随分钟刷新。
+ */
+@Composable
+private fun NextCourseCountdownCard(
+    occurrence: EffectiveCourseOccurrence,
+    startText: String,
+    minutesUntil: Int
+) {
+    val course = occurrence.course
+    val countdownText = when {
+        minutesUntil >= 60 -> {
+            val hours = minutesUntil / 60
+            val minutes = minutesUntil % 60
+            if (minutes == 0) "$hours 小时" else "$hours 小时 $minutes 分"
+        }
+        else -> "$minutesUntil 分钟"
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Outlined.Timer,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "下一节 · ${course.name}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${occurrence.room} · $startText 开始 · 第${occurrence.startSection}-${occurrence.endSection}节",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = countdownText,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "后开课",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayIssueBanner(issueCount: Int) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                "$issueCount 条课程或调课数据异常，今日视图已安全隐藏；请重新导入或检查课程设置。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
+    }
+}
+
 @Composable
 fun TodayTimelineItem(
-    course: Course,
+    occurrence: EffectiveCourseOccurrence,
     startSec: SectionTime?,
     endSec: SectionTime?,
     isOngoing: Boolean,
     isPast: Boolean
 ) {
+    val course = occurrence.course
     val cardColor = Color(course.colorHex)
 
     Row(
@@ -239,11 +396,12 @@ fun TodayTimelineItem(
 
         Spacer(modifier = Modifier.width(12.dp))
 
-        // 状态指示圆点
+        // Flight-path rail: course color carries meaning without filling the whole card.
         Box(
             modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
+                .width(3.dp)
+                .height(72.dp)
+                .clip(RoundedCornerShape(2.dp))
                 .background(
                     when {
                         isOngoing -> MaterialTheme.colorScheme.primary
@@ -256,14 +414,14 @@ fun TodayTimelineItem(
         Spacer(modifier = Modifier.width(12.dp))
 
         // 卡片内容
-        Card(
+        OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(10.dp),
             colors = CardDefaults.cardColors(
                 containerColor = if (isOngoing) {
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
                 } else if (isPast) {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.24f)
                 } else {
                     MaterialTheme.colorScheme.surface
                 }
@@ -281,14 +439,27 @@ fun TodayTimelineItem(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    if (isOngoing) {
+                    if (occurrence.isOverride) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                "调课 / 补课",
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (isOngoing) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.primary
                         ) {
                             Text(
                                 "正在上课",
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -317,7 +488,7 @@ fun TodayTimelineItem(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = course.room,
+                        text = occurrence.room,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

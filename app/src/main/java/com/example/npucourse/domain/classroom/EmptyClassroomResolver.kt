@@ -6,10 +6,13 @@ import com.example.npucourse.domain.model.Course
 data class ClassroomStatus(
     val building: String,
     val roomNumber: String,
-    val isFree: Boolean,
+    val availability: ClassroomAvailabilityState = ClassroomAvailabilityState.UNKNOWN,
     val occupiedBy: String? = null,
     val occupiedSections: String? = null
-)
+) {
+    /** Compatibility for the old screen; UNKNOWN is deliberately not reported as free. */
+    val isFree: Boolean get() = availability == ClassroomAvailabilityState.FREE
+}
 
 object EmptyClassroomResolver {
 
@@ -42,53 +45,21 @@ object EmptyClassroomResolver {
         dayOfWeek: Int,
         startSection: Int,
         endSection: Int,
-        allCourses: List<Course>
+        @Suppress("UNUSED_PARAMETER") allCourses: List<Course>
     ): List<ClassroomStatus> {
         val inventory = if (campus == CampusType.YOU_YI) youYiClassrooms else changAnClassrooms
         val targetBuildings = if (selectedBuilding != null) {
             inventory.filterKeys { it == selectedBuilding }
         } else inventory
 
-        // 筛选出在该周次、星期有课的课程
-        val activeCourses = allCourses.filter {
-            it.weekday == dayOfWeek && it.isActiveInWeek(week)
-        }
-
         val result = mutableListOf<ClassroomStatus>()
 
         for ((building, rooms) in targetBuildings) {
             for (room in rooms) {
-                // 检查该教室是否被占用
-                val occupier = activeCourses.firstOrNull { c ->
-                    // 模糊匹配教室号或包含
-                    val isRoomMatch = c.room.contains(room) || room.contains(c.room)
-                    val isTimeOverlap = maxOf(startSection, c.startSection) <= minOf(endSection, c.endSection)
-                    isRoomMatch && isTimeOverlap
-                }
-
-                if (occupier != null) {
-                    result.add(
-                        ClassroomStatus(
-                            building = building,
-                            roomNumber = room,
-                            isFree = false,
-                            occupiedBy = occupier.name,
-                            occupiedSections = "第${occupier.startSection}-${occupier.endSection}节"
-                        )
-                    )
-                } else {
-                    result.add(
-                        ClassroomStatus(
-                            building = building,
-                            roomNumber = room,
-                            isFree = true
-                        )
-                    )
-                }
+                result.add(ClassroomStatus(building = building, roomNumber = room))
             }
         }
 
-        // 优先展示空闲教室
-        return result.sortedWith(compareBy({ !it.isFree }, { it.building }, { it.roomNumber }))
+        return result.sortedWith(compareBy({ it.building }, { it.roomNumber }))
     }
 }

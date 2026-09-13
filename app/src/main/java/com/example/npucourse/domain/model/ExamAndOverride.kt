@@ -1,12 +1,10 @@
 package com.example.npucourse.domain.model
 
-import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 /**
  * 考试与考程安排模型
  */
-@Immutable
 @Serializable
 data class Exam(
     val id: Long = 0,
@@ -25,7 +23,6 @@ data class Exam(
 /**
  * 单次调课 / 补课覆盖实体（不破坏 16 周全局模板）
  */
-@Immutable
 @Serializable
 data class CourseOverride(
     val id: Long = 0,
