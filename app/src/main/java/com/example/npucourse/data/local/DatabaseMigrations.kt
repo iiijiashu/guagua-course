@@ -2,6 +2,7 @@ package com.example.npucourse.data.local
 
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.npucourse.data.migration.CourseColorRepair
 
 /** The initial Pro scaffold shipped as schema v4 without exported history. */
 val MIGRATION_4_5 = object : Migration(4, 5) {
@@ -138,5 +139,30 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
             "CREATE INDEX IF NOT EXISTS `index_classroom_sync_metadata_lastSuccessAtMillis` " +
                 "ON `classroom_sync_metadata` (`lastSuccessAtMillis`)"
         )
+    }
+}
+
+/**
+ * 数据修复：历史版本导入/迁移给课程写入过统一的遗留色（默认蓝、旧哈希调色板等），
+ * 一次性重排到共享调色板；用户在色板中主动挑选的颜色保持不变。仅改数据，不改表结构。
+ */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        val rows = mutableListOf<CourseColorRepair.CourseColorRow>()
+        database.query("SELECT id, name, colorHex FROM courses ORDER BY id").use { cursor ->
+            while (cursor.moveToNext()) {
+                rows += CourseColorRepair.CourseColorRow(
+                    id = cursor.getLong(0),
+                    name = cursor.getString(1) ?: "",
+                    colorHex = cursor.getLong(2)
+                )
+            }
+        }
+        CourseColorRepair.computeRecolors(rows).forEach { (id, colorHex) ->
+            database.execSQL(
+                "UPDATE courses SET colorHex = ? WHERE id = ?",
+                arrayOf<Any>(colorHex, id)
+            )
+        }
     }
 }

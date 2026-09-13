@@ -9,6 +9,13 @@ object CourseColorPalette {
     /** [Course.colorHex] 的出厂默认值；重新导入时仅该值被视为"未自定义"，可被导入色覆盖。 */
     const val DEFAULT_COLOR_HEX = 0xFF3D5AFEL
 
+    /**
+     * 用户是否在编辑页色板中主动挑选过颜色（调色板内且不是出厂默认蓝）。
+     * 旧版导入器哈希色、旧数据迁移遗留色等历史值都不在该集合内，可安全重排。
+     */
+    fun isUserChosenColor(colorHex: Long): Boolean =
+        colorHex != DEFAULT_COLOR_HEX && colors.contains(colorHex)
+
     val colors: List<Long> = listOf(
         0xFF3D5AFEL, // 蓝色
         0xFF00838FL, // 青色

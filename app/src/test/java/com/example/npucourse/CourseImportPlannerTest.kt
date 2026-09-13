@@ -59,6 +59,16 @@ class CourseImportPlannerTest {
     }
 
     @Test
+    fun `stale non-palette color is recolored on re-import`() {
+        val existing = course(id = 8, name = "材料力学").copy(colorHex = 0xFF1E5AA8L)
+        val incoming = existing.copy(id = 0, colorHex = CourseColorPalette.colors[5])
+
+        val plan = CourseImportPlanner.plan(listOf(existing), listOf(incoming), SEMESTER_ID)
+
+        assertEquals(CourseColorPalette.colors[5], plan.reconciledCourses.single().colorHex)
+    }
+
+    @Test
     fun `reports added and removed meetings`() {
         val removed = course(id = 3, name = "大学物理")
         val added = course(id = 777, name = "空气动力学", weekday = 3)

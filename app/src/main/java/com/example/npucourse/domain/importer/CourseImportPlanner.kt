@@ -72,11 +72,12 @@ object CourseImportPlanner {
                 unmatchedExisting.removeAt(match.index)
                 val courseWithStableId = incoming.copy(
                     id = match.value.id,
-                    // 用户已自定义的颜色（非出厂默认蓝）跨导入保留；仅默认色被导入分配的新色覆盖
-                    colorHex = if (match.value.colorHex == CourseColorPalette.DEFAULT_COLOR_HEX) {
-                        incoming.colorHex
-                    } else {
+                    // 仅保留用户在色板中主动挑选的颜色；默认蓝与旧导入器/旧迁移的遗留色
+                    // 都会被导入分配的新色覆盖，避免历史单色课表被原样保留
+                    colorHex = if (CourseColorPalette.isUserChosenColor(match.value.colorHex)) {
                         match.value.colorHex
+                    } else {
+                        incoming.colorHex
                     }
                 )
                 reconciled += courseWithStableId
