@@ -134,6 +134,9 @@ fun TimetableScreen(
 
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var weeksExpanded by remember { mutableStateOf(false) }
+    var semestersExpanded by remember { mutableStateOf(false) }
+    var showCreateSemester by remember { mutableStateOf(false) }
+    val semesters by viewModel.semesters.collectAsState()
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -150,11 +153,20 @@ fun TimetableScreen(
                         )
                         Icon(Icons.Default.ArrowDropDown, contentDescription = "选择周次", modifier = Modifier.size(20.dp))
                         }
-                        Text(
-                            text = semester?.name ?: "我的课表",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Box {
+                            SemesterSwitcherAnchor(
+                                semesterName = semester?.name ?: "我的课表",
+                                onClick = { semestersExpanded = !semestersExpanded }
+                            )
+                            SemesterDropdownMenu(
+                                expanded = semestersExpanded,
+                                semesters = semesters,
+                                activeSemesterId = semester?.id,
+                                onDismiss = { semestersExpanded = false },
+                                onSelect = { viewModel.switchSemester(it) },
+                                onCreate = { showCreateSemester = true }
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -350,6 +362,16 @@ fun TimetableScreen(
         onEdit = { c -> onEditCourse(c.id, c.semesterId) },
         onDelete = { c -> viewModel.deleteCourse(c) }
     )
+
+    if (showCreateSemester) {
+        CreateSemesterDialog(
+            onDismiss = { showCreateSemester = false },
+            onCreate = { name, startMillis, totalWeeks, campus, profile ->
+                showCreateSemester = false
+                viewModel.createSemester(name, startMillis, totalWeeks, campus, profile)
+            }
+        )
+    }
 }
 
 @Composable

@@ -8,8 +8,10 @@ import com.example.npucourse.data.preferences.SettingsRepository
 import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
+import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseOverride
+import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.Semester
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -36,6 +38,11 @@ class TimetableViewModel(
 
     private val _uiState = MutableStateFlow(TimetableUiState())
     val uiState: StateFlow<TimetableUiState> = _uiState.asStateFlow()
+
+    /** 全部学期（按开学时间倒序），供顶栏学期切换菜单使用。 */
+    val semesters: StateFlow<List<Semester>> = semesterRepository.allSemesters
+        .map { list -> list.sortedByDescending(Semester::startMillis) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         loadData()
@@ -102,6 +109,36 @@ class TimetableViewModel(
         _uiState.update { state ->
             val maxWeek = state.currentSemester?.totalWeeks ?: 20
             state.copy(selectedWeek = week.coerceIn(1, maxWeek))
+        }
+    }
+
+    /** 切换当前学期：课表、今日页、小组、挂件都跟随 isCurrent 响应式刷新。 */
+    fun switchSemester(id: Long) {
+        viewModelScope.launch {
+            semesterRepository.setActiveSemester(id)
+        }
+    }
+
+    /** 新建学期并立即切换为当前学期。 */
+    fun createSemester(
+        name: String,
+        startMillis: Long,
+        totalWeeks: Int,
+        campus: CampusType,
+        scheduleProfile: ScheduleProfile
+    ) {
+        viewModelScope.launch {
+            val id = semesterRepository.insertSemester(
+                Semester(
+                    name = name.trim().take(60).ifBlank { "新学期" },
+                    startMillis = startMillis,
+                    campus = campus,
+                    scheduleProfile = scheduleProfile,
+                    totalWeeks = totalWeeks.coerceIn(1, 30),
+                    isCurrent = false
+                )
+            )
+            semesterRepository.setActiveSemester(id)
         }
     }
 

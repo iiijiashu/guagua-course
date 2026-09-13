@@ -7,11 +7,15 @@ plugins {
 }
 
 // Original 2.0.1 signing material is supplied only through the local process
-// environment. No keystore path or password is written into the repository.
-val releaseStorePath = providers.environmentVariable("NPUCOURSE_RELEASE_STORE_FILE").orNull
-val releaseStorePassword = providers.environmentVariable("NPUCOURSE_RELEASE_STORE_PASSWORD").orNull
-val releaseKeyAlias = providers.environmentVariable("NPUCOURSE_RELEASE_KEY_ALIAS").orNull
-val releaseKeyPassword = providers.environmentVariable("NPUCOURSE_RELEASE_KEY_PASSWORD").orNull
+// environment or the user-level ~/.gradle/gradle.properties. No keystore path
+// or password is written into the repository.
+fun releaseSigningProperty(name: String) = providers.environmentVariable(name)
+    .orElse(providers.gradleProperty(name))
+    .orNull
+val releaseStorePath = releaseSigningProperty("NPUCOURSE_RELEASE_STORE_FILE")
+val releaseStorePassword = releaseSigningProperty("NPUCOURSE_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = releaseSigningProperty("NPUCOURSE_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = releaseSigningProperty("NPUCOURSE_RELEASE_KEY_PASSWORD")
 val hasReleaseSigning = listOf(
     releaseStorePath,
     releaseStorePassword,
@@ -36,8 +40,8 @@ android {
         applicationId = "com.example.npucourse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "3.0.1"
+        versionCode = 5
+        versionName = "3.1.0"
         val groupServiceUrl = providers.gradleProperty("groupServiceUrl")
             .orElse("https://ca-npucourse-groups.icyfield-b7bbeb88.polandcentral.azurecontainerapps.io").get()
         require(groupServiceUrl.isEmpty() || groupServiceUrl.matches(Regex("https://[a-zA-Z0-9.-]+"))) {
