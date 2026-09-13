@@ -1,6 +1,7 @@
 package com.example.npucourse.domain.importer
 
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseColorPalette
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -167,6 +168,7 @@ object SpreadsheetTimetableParser {
         )
         val courses = mutableListOf<Course>()
         val issues = mutableListOf<SpreadsheetParseIssue>()
+        val colorAssigner = CourseColorPalette.Assigner()
         var requiresWeeks = false
         for (index in headers.rowIndex + 1 until rows.size.coerceAtMost(MAX_ROWS)) {
             val row = rows[index]
@@ -221,6 +223,7 @@ object SpreadsheetTimetableParser {
                 endWeek = weekRule.endWeek,
                 weekMode = weekRule.weekMode,
                 customWeeks = weekRule.customWeeks,
+                colorHex = colorAssigner.colorFor(name),
                 note = "表格导入"
             )
         }

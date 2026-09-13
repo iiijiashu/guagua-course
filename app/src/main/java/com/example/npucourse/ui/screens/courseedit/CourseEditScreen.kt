@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.WeekMode
 import java.util.Locale
 
@@ -301,14 +302,11 @@ private fun EditorTextField(
 
 private val WEEKDAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+private val COURSE_PALETTE_LABELS = listOf("蓝色", "青色", "绿色", "紫色", "粉色", "橙色", "红色", "灰色")
+
 @Composable
 private fun CourseColorEditor(colorHex: Long, enabled: Boolean, onColor: (Long) -> Unit) {
-    val palette = listOf(
-        "蓝色" to 0xFF3D5AFEL, "青色" to 0xFF00838FL,
-        "绿色" to 0xFF2E7D32L, "紫色" to 0xFF7B1FA2L,
-        "粉色" to 0xFFC2185BL, "橙色" to 0xFFEF6C00L,
-        "红色" to 0xFFC62828L, "灰色" to 0xFF546E7AL
-    )
+    val palette = COURSE_PALETTE_LABELS.zip(CourseColorPalette.colors)
     var hexText by rememberSaveable(colorHex) {
         mutableStateOf(String.format(Locale.ROOT, "%06X", colorHex and 0xFFFFFFL))
     }

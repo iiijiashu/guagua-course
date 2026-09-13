@@ -1,5 +1,6 @@
 package com.example.npucourse.domain.importer
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.WeekMode
@@ -317,8 +318,10 @@ object NwpuPrintDataParser {
         return CourseDetails(name, nameEn?.takeUnless { it == name }, teacher, credit)
     }
 
-    private fun mergeMeetings(meetings: Set<Meeting>, semesterId: Long): List<Course> = meetings
-        .groupBy { meeting ->
+    private fun mergeMeetings(meetings: Set<Meeting>, semesterId: Long): List<Course> {
+        val colorAssigner = CourseColorPalette.Assigner()
+        return meetings
+            .groupBy { meeting ->
             listOf(
                 meeting.name,
                 meeting.nameEn.orEmpty(),
@@ -355,11 +358,12 @@ object NwpuPrintDataParser {
                 endWeek = endWeek,
                 weekMode = mode,
                 customWeeks = if (mode == WeekMode.CUSTOM) weeks else emptySet(),
-                colorHex = generateColor(first.name),
+                colorHex = colorAssigner.colorFor(first.name),
                 credit = first.credit
             )
         }
         .sortedWith(compareBy(Course::weekday, Course::startSection, Course::name))
+    }
 
     private fun JSONObject.hasScheduleSignal(): Boolean =
         ALL_SCHEDULE_KEYS.any(::has)
@@ -444,14 +448,6 @@ object NwpuPrintDataParser {
             WeekMode.EVEN -> week % 2 == 0
             WeekMode.CUSTOM -> week in customWeeks
         }
-
-    private fun generateColor(name: String): Long {
-        val colors = longArrayOf(
-            0xFF5B5BD6L, 0xFF327B70L, 0xFFC95C72L, 0xFF7B61A8L,
-            0xFF437A9FL, 0xFFA66A3FL, 0xFF526A98L, 0xFF8D5578L
-        )
-        return colors[(name.hashCode().toLong() and 0x7FFFFFFF).toInt() % colors.size]
-    }
 
     private data class CourseDetails(
         val name: String,

@@ -13,6 +13,7 @@ import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.domain.importer.ParsedWeekRule
 import com.example.npucourse.domain.importer.WeekRuleParser
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.WeekMode
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,7 @@ import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.ZoneId
 
-private const val DEFAULT_COURSE_COLOR = 0xFF3D5AFEL
+private const val DEFAULT_COURSE_COLOR = CourseColorPalette.DEFAULT_COLOR_HEX
 
 /** Editable fields persisted via SavedStateHandle so process death cannot lose a draft. */
 @Serializable

@@ -1,6 +1,7 @@
 package com.example.npucourse.domain.importer
 
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.WeekMode
@@ -63,6 +64,7 @@ object IcsTimetableParser {
         )
         issues += expansion.issues
 
+        val colorAssigner = CourseColorPalette.Assigner()
         val courses = expansion.occurrences.mapNotNull { occurrence ->
             occurrence.toCourse(
                 semesterId = semesterId,
@@ -70,7 +72,8 @@ object IcsTimetableParser {
                 semesterTotalWeeks = semesterTotalWeeks,
                 scheduleProfile = scheduleProfile,
                 localZone = localZone,
-                issues = issues
+                issues = issues,
+                colorAssigner = colorAssigner
             )
         }
         return IcsParseResult(mergeWeeklyCourses(courses), issues)
@@ -240,7 +243,8 @@ object IcsTimetableParser {
         semesterTotalWeeks: Int,
         scheduleProfile: ScheduleProfile,
         localZone: ZoneId,
-        issues: MutableList<IcsParseIssue>
+        issues: MutableList<IcsParseIssue>,
+        colorAssigner: CourseColorPalette.Assigner
     ): Course? {
         val localStart = start.withZoneSameInstant(localZone)
         val localEnd = end.withZoneSameInstant(localZone)
@@ -283,7 +287,7 @@ object IcsTimetableParser {
             startWeek = weekNumber,
             endWeek = weekNumber,
             weekMode = WeekMode.EVERY,
-            colorHex = generateCourseColor(safeSummary)
+            colorHex = colorAssigner.colorFor(nameCn)
         )
     }
 
@@ -437,14 +441,6 @@ object IcsTimetableParser {
     private fun extractTeacher(description: String): String =
         Regex("(?:教师|Teacher|Instructor)[：:]\\s*([^\\n,]+)")
             .find(description)?.groupValues?.get(1)?.trim() ?: "未填写"
-
-    private fun generateCourseColor(name: String): Long {
-        val palette = listOf(
-            0xFF1E5AA8L, 0xFF2A7B66L, 0xFF9A4A43L, 0xFF6750A4L,
-            0xFF267A8BL, 0xFFA16020L, 0xFF445E91L, 0xFF8A4560L
-        )
-        return palette[(name.hashCode().toLong() and 0x7FFFFFFF).toInt() % palette.size]
-    }
 
     private fun limitFailure(message: String) = IcsParseResult(
         courses = emptyList(),

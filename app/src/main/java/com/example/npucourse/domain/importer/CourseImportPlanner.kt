@@ -1,6 +1,7 @@
 package com.example.npucourse.domain.importer
 
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.WeekMode
 import java.util.Locale
 
@@ -69,7 +70,15 @@ object CourseImportPlanner {
                 addedCount += 1
             } else {
                 unmatchedExisting.removeAt(match.index)
-                val courseWithStableId = incoming.copy(id = match.value.id)
+                val courseWithStableId = incoming.copy(
+                    id = match.value.id,
+                    // 用户已自定义的颜色（非出厂默认蓝）跨导入保留；仅默认色被导入分配的新色覆盖
+                    colorHex = if (match.value.colorHex == CourseColorPalette.DEFAULT_COLOR_HEX) {
+                        incoming.colorHex
+                    } else {
+                        match.value.colorHex
+                    }
+                )
                 reconciled += courseWithStableId
                 if (courseWithStableId == match.value) {
                     unchangedCount += 1

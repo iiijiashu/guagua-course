@@ -1,6 +1,7 @@
 package com.example.npucourse
 
 import com.example.npucourse.domain.importer.SpreadsheetTimetableParser
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.WeekMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -49,6 +50,29 @@ class SpreadsheetTimetableParserTest {
         assertEquals(listOf("合法课"), result.courses.map { it.name })
         assertEquals(1, result.issues.size)
         assertEquals(3, result.issues.single().rowNumber)
+    }
+
+    @Test
+    fun distinctCoursesGetDistinctColorsAndSameNameSharesOne() {
+        val csv = """
+            课程名称,星期,节次,周数
+            高等数学,星期一,1-2,1-16
+            大学英语,星期二,1-2,1-16
+            大学物理,星期三,1-2,1-16
+            高等数学,星期四,1-2,1-16
+        """.trimIndent()
+
+        val result = SpreadsheetTimetableParser.parse(
+            ByteArrayInputStream(csv.toByteArray(Charsets.UTF_8)), 11, 20, 13
+        )
+
+        assertEquals(4, result.courses.size)
+        val colors = result.courses.map { it.colorHex }
+        assertEquals(colors[0], colors[3])
+        assertTrue(colors[0] != colors[1])
+        assertTrue(colors[0] != colors[2])
+        assertTrue(colors[1] != colors[2])
+        assertTrue(colors.all { it in CourseColorPalette.colors })
     }
 
     @Test

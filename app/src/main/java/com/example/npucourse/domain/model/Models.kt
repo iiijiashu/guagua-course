@@ -104,7 +104,7 @@ data class Course(
     val endWeek: Int = 20,
     val weekMode: WeekMode = WeekMode.EVERY,
     val customWeeks: Set<Int> = emptySet(),
-    val colorHex: Long = 0xFF3D5AFEL,
+    val colorHex: Long = CourseColorPalette.DEFAULT_COLOR_HEX,
     val isLabBlock: Boolean = false,
     val credit: Float = 0f,
     val note: String = ""

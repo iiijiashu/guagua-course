@@ -2,6 +2,7 @@ package com.example.npucourse
 
 import com.example.npucourse.domain.importer.CourseImportPlanner
 import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.WeekMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,6 +36,26 @@ class CourseImportPlannerTest {
         assertEquals("教西 A201", plan.reconciledCourses.single().room)
         assertEquals(1, plan.diff.updatedCount)
         assertEquals(0, plan.diff.removedCount)
+    }
+
+    @Test
+    fun `user customized color survives re-import`() {
+        val existing = course(id = 8, name = "材料力学").copy(colorHex = 0xFFC2185BL)
+        val incoming = existing.copy(id = 0, colorHex = CourseColorPalette.DEFAULT_COLOR_HEX)
+
+        val plan = CourseImportPlanner.plan(listOf(existing), listOf(incoming), SEMESTER_ID)
+
+        assertEquals(0xFFC2185BL, plan.reconciledCourses.single().colorHex)
+    }
+
+    @Test
+    fun `untouched default color adopts incoming import color`() {
+        val existing = course(id = 8, name = "材料力学")
+        val incoming = existing.copy(id = 0, colorHex = CourseColorPalette.colors[3])
+
+        val plan = CourseImportPlanner.plan(listOf(existing), listOf(incoming), SEMESTER_ID)
+
+        assertEquals(CourseColorPalette.colors[3], plan.reconciledCourses.single().colorHex)
     }
 
     @Test
