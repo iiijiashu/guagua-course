@@ -4,6 +4,10 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
+import com.example.npucourse.domain.model.SectionTime
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.Semester
@@ -21,7 +25,8 @@ data class SemesterEntity(
     val campus: String = CampusType.CHANG_AN.name,
     val scheduleProfile: String = ScheduleProfile.CHANG_AN_OFFICIAL_13.name,
     val totalWeeks: Int = 20,
-    val isCurrent: Boolean = true
+    val isCurrent: Boolean = true,
+    @ColumnInfo(defaultValue = "'[]'") val customSchedule: String = "[]"
 ) {
     fun toDomain(): Semester = Semester(
         id = id,
@@ -31,7 +36,8 @@ data class SemesterEntity(
         scheduleProfile = runCatching { ScheduleProfile.valueOf(scheduleProfile) }
             .getOrElse { ScheduleProfile.legacyCompatibleFor(parsedCampus()) },
         totalWeeks = totalWeeks,
-        isCurrent = isCurrent
+        isCurrent = isCurrent,
+        customSchedule = Json.decodeFromString<List<SectionTime>>(customSchedule)
     )
 
     private fun parsedCampus(): CampusType =
@@ -45,7 +51,8 @@ data class SemesterEntity(
             campus = domain.campus.name,
             scheduleProfile = domain.scheduleProfile.name,
             totalWeeks = domain.totalWeeks,
-            isCurrent = domain.isCurrent
+            isCurrent = domain.isCurrent,
+            customSchedule = Json.encodeToString(domain.customSchedule)
         )
     }
 }
@@ -82,7 +89,11 @@ data class CourseEntity(
     val colorHex: Long,
     val isLabBlock: Boolean = false,
     val credit: Float = 0f,
-    val note: String = ""
+    val note: String = "",
+    val startTime: String? = null,
+    val endTime: String? = null,
+    val sourceSnapshot: String? = null,
+    @ColumnInfo(defaultValue = "0") val isLocallyModified: Boolean = false
 ) {
     fun toDomain(): Course = Course(
         id = id,
@@ -103,7 +114,11 @@ data class CourseEntity(
         colorHex = colorHex,
         isLabBlock = isLabBlock,
         credit = credit,
-        note = note
+        note = note,
+        startTime = startTime,
+        endTime = endTime,
+        sourceSnapshot = sourceSnapshot,
+        isLocallyModified = isLocallyModified
     )
 
     companion object {
@@ -124,7 +139,11 @@ data class CourseEntity(
             colorHex = domain.colorHex,
             isLabBlock = domain.isLabBlock,
             credit = domain.credit,
-            note = domain.note
+            note = domain.note,
+            startTime = domain.startTime,
+            endTime = domain.endTime,
+            sourceSnapshot = domain.sourceSnapshot,
+            isLocallyModified = domain.isLocallyModified
         )
     }
 }

@@ -2,6 +2,7 @@ package com.example.npucourse.domain.importer
 
 import android.net.Uri
 import android.webkit.WebView
+import com.example.npucourse.domain.auth.NwpuAuthContextWaiter
 import com.example.npucourse.domain.model.ScheduleProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -132,6 +133,11 @@ object NwpuJwxtExtractor {
             validateCurrentPage(webView.url)
             try {
                 withTimeout(EXTRACT_TIMEOUT_MILLIS) {
+                    val expectedUrl = requireNotNull(webView.url)
+                    if (!NwpuAuthContextWaiter.awaitReady(webView, expectedUrl)) {
+                        throw NwpuExtractException(NwpuExtractFailureReason.MISSING_PAGE_CONTEXT,
+                            "学校课表初始化未完成或页面已改变；本地课表未修改")
+                    }
                     evaluate(webView, START_EXTRACTOR_JS)
                     while (true) {
                         val raw = evaluate(webView, READ_EXTRACTOR_JS)

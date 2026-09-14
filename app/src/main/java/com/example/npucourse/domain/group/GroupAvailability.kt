@@ -37,10 +37,10 @@ object GroupAvailability {
         while (date < until) {
             val effective = CourseOccurrenceResolver.forDate(semester, courses, overrides, date, zone)
             require(effective.issues.isEmpty()) { "课表存在无效调课或节次，请先修正后同步" }
-            val clock = ScheduleConfig.getSchedule(semester.scheduleProfile, date)
             effective.occurrences.forEach { occurrence ->
-                val start = clock.first { it.section == occurrence.startSection }.startTime
-                val end = clock.first { it.section == occurrence.endSection }.endTime
+                val time = requireNotNull(occurrence.timeRange(semester, date)) { "课程时间无效" }
+                val start = time.startTime
+                val end = time.endTime
                 intervals += BusyInterval(date.atTime(LocalTime.parse(start)).atZone(zone).toInstant().toEpochMilli(), date.atTime(LocalTime.parse(end)).atZone(zone).toInstant().toEpochMilli())
             }
             date = date.plusDays(1)

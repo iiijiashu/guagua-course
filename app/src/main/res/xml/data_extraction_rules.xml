@@ -2,11 +2,15 @@
 <!-- API 31+: keep the jwxt WebView session (cookies) out of cloud backup and device transfer. -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="sharedpref" path="nwpu_credentials.xml" />
+        <exclude domain="sharedpref" path="campus_life.xml" />
         <exclude domain="root" path="app_webview" />
         <exclude domain="root" path="app_webdata" />
         <exclude domain="root" path="app_web_local" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="sharedpref" path="nwpu_credentials.xml" />
+        <exclude domain="sharedpref" path="campus_life.xml" />
         <exclude domain="root" path="app_webview" />
         <exclude domain="root" path="app_webdata" />
         <exclude domain="root" path="app_web_local" />

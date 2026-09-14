@@ -26,6 +26,8 @@ import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.Semester
 import java.time.Instant
 import java.time.LocalDate
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -68,7 +70,7 @@ fun SemesterDropdownMenu(
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = semester.name,
+                        text = semester.name + if (semester.isCurrent) " · 生效" else "",
                         fontWeight = if (semester.id == activeSemesterId) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -76,7 +78,7 @@ fun SemesterDropdownMenu(
                 },
                 trailingIcon = {
                     if (semester.id == activeSemesterId) {
-                        Icon(Icons.Default.Check, contentDescription = "当前学期")
+                        Icon(Icons.Default.Check, contentDescription = "正在查看")
                     }
                 },
                 onClick = {
@@ -105,7 +107,7 @@ fun CreateSemesterDialog(
     onCreate: (name: String, startMillis: Long, totalWeeks: Int, campus: CampusType, profile: ScheduleProfile) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var startDate by remember { mutableStateOf(LocalDate.now()) }
+    var startDate by remember { mutableStateOf(LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))) }
     var totalWeeks by remember { mutableIntStateOf(20) }
     var profile by remember { mutableStateOf(ScheduleProfile.CHANG_AN_OFFICIAL_13) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -132,7 +134,7 @@ fun CreateSemesterDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("开学日期", style = MaterialTheme.typography.bodyMedium)
+                    Text("第一周周一", style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = { showDatePicker = true }) {
                         Text(dateText, color = MaterialTheme.colorScheme.primary)
                     }
@@ -226,6 +228,7 @@ fun CreateSemesterDialog(
                         startDate = Instant.ofEpochMilli(millis)
                             .atZone(ZoneOffset.UTC)
                             .toLocalDate()
+                            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
                     }
                     showDatePicker = false
                 }) { Text("确定") }

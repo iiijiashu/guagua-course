@@ -96,8 +96,7 @@ object RollingAlarmPlanner {
             }
             resolution.occurrences.forEach { occurrence ->
                     val course = occurrence.course
-                    val section = ScheduleConfig.getSchedule(semester.scheduleProfile, date)
-                        .firstOrNull { it.section == occurrence.startSection }
+                    val section = occurrence.timeRange(semester, date)
                     if (section == null) {
                         issues += AlarmPlanningIssue(
                             courseId = course.id,

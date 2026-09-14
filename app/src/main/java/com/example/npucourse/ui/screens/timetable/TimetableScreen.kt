@@ -70,7 +70,7 @@ fun TimetableScreen(
     onNavigateToClassroom: () -> Unit,
     onNavigateToExam: () -> Unit,
     onNavigateToGroupFreeTime: () -> Unit,
-    onEditCourse: (Long, Long) -> Unit
+    onEditCourse: (Long, Long, Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val semester = state.currentSemester
@@ -136,6 +136,7 @@ fun TimetableScreen(
     var weeksExpanded by remember { mutableStateOf(false) }
     var semestersExpanded by remember { mutableStateOf(false) }
     var showCreateSemester by remember { mutableStateOf(false) }
+    var showCustomSchedule by remember { mutableStateOf(false) }
     val semesters by viewModel.semesters.collectAsState()
     Scaffold(
         containerColor = Color.Transparent,
@@ -170,7 +171,7 @@ fun TimetableScreen(
                     }
                 },
                 actions = {
-                    if (semester != null) IconButton(onClick = { onEditCourse(0L, semester.id) }) {
+                    if (semester != null) IconButton(onClick = { onEditCourse(0L, semester.id, state.selectedWeek) }) {
                         Icon(Icons.Default.Add, contentDescription = "添加课程")
                     }
                     IconButton(onClick = onNavigateToToday) {
@@ -191,6 +192,10 @@ fun TimetableScreen(
                                     moreMenuExpanded = false
                                     onNavigateToImport()
                                 }
+                            )
+                            if (semester != null) DropdownMenuItem(
+                                text = { Text("编辑本学期作息") },
+                                onClick = { moreMenuExpanded = false; showCustomSchedule = true }
                             )
                             DropdownMenuItem(
                                 text = { Text("考试安排") },
@@ -272,6 +277,12 @@ fun TimetableScreen(
             Column(
                 modifier = Modifier.fillMaxSize()
             ) {
+                if (semester != null && semester.id != state.activeSemesterId) Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("正在浏览 · 提醒仍使用生效学期", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.makeViewedSemesterActive() }) { Text("设为生效学期") }
+                    }
+                }
                 // 周次横向快速切换胶囊条
                 AnimatedVisibility(weeksExpanded) { WeekSelectorBar(
                     totalWeeks = totalWeeks,
@@ -310,7 +321,8 @@ fun TimetableScreen(
                         val weekDate = semesterStartDate
                             ?.plusWeeks((week - 1).toLong())
                             ?: LocalDate.now()
-                        val weekSchedule = ScheduleConfig.getSchedule(scheduleProfile, weekDate)
+                        val weekSchedule = semester?.let { ScheduleConfig.getSchedule(it, weekDate) }
+                            ?: ScheduleConfig.getSchedule(scheduleProfile, weekDate)
                         val resolution = remember(
                             semester,
                             state.courses,
@@ -359,8 +371,9 @@ fun TimetableScreen(
         scheduleProfile = scheduleProfile,
         scheduleDate = selectedWeekDate,
         onDismiss = { viewModel.showCourseDetail(null) },
-        onEdit = { c -> onEditCourse(c.id, c.semesterId) },
-        onDelete = { c -> viewModel.deleteCourse(c) }
+        onEdit = { c -> onEditCourse(c.id, c.semesterId, state.selectedWeek) },
+        onDelete = { c -> viewModel.deleteCourse(c) },
+        semester = semester
     )
 
     if (showCreateSemester) {
@@ -372,6 +385,8 @@ fun TimetableScreen(
             }
         )
     }
+    if (showCustomSchedule && semester != null) com.example.npucourse.ui.screens.settings.CustomScheduleDialog(
+        semester, onDismiss = { showCustomSchedule = false }, onSave = { viewModel.saveCustomSchedule(it) })
 }
 
 @Composable
@@ -505,7 +520,7 @@ private fun TimetableIssueBanner(issueCount: Int) {
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp),
         color = MaterialTheme.colorScheme.errorContainer,
-        shape = RoundedCornerShape(10.dp)
+        shape = MaterialTheme.shapes.medium
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -546,6 +561,8 @@ fun TimetableGrid(
             course = occurrence.course.copy(
                 weekday = occurrence.weekday,
                 startSection = occurrence.startSection,
+                startTime = occurrence.startTime,
+                endTime = occurrence.endTime,
                 endSection = occurrence.endSection,
                 room = occurrence.room
             ),

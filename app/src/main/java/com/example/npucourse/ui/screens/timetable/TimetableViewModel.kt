@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 @Immutable
 data class TimetableUiState(
     val currentSemester: Semester? = null,
+    val activeSemesterId: Long? = null,
     val selectedWeek: Int = 1,
     val currentRealWeek: Int = 1,
     val courses: List<Course> = emptyList(),
@@ -52,11 +53,13 @@ class TimetableViewModel(
     private fun loadData() {
         viewModelScope.launch {
             combine(
-                semesterRepository.currentSemester,
+                semesterRepository.allSemesters,
+                settingsRepository.browsingSemesterId,
                 settingsRepository.settingsFlow
-            ) { semester, settings ->
-                semester to settings
-            }.flatMapLatest { (semester, settings) ->
+            ) { all, browsingId, settings ->
+                Triple(all.firstOrNull { it.id == browsingId } ?: all.firstOrNull { it.isCurrent } ?: all.firstOrNull(),
+                    all.firstOrNull { it.isCurrent }?.id, settings)
+            }.flatMapLatest { (semester, activeId, settings) ->
                 if (semester == null) {
                     flowOf(TimetableData(semester = null, settings = settings))
                 } else {
@@ -66,6 +69,7 @@ class TimetableViewModel(
                     ) { courses, overrides ->
                         TimetableData(
                             semester = semester,
+                            activeSemesterId = activeId,
                             settings = settings,
                             courses = courses,
                             overrides = overrides
@@ -85,6 +89,7 @@ class TimetableViewModel(
                         val semesterChanged = previous.currentSemester?.id != semester.id
                         previous.copy(
                             currentSemester = semester,
+                            activeSemesterId = data.activeSemesterId,
                             selectedWeek = if (semesterChanged) {
                                 realWeek
                             } else {
@@ -112,11 +117,21 @@ class TimetableViewModel(
         }
     }
 
-    /** 切换当前学期：课表、今日页、小组、挂件都跟随 isCurrent 响应式刷新。 */
+    /** Browsing is deliberately independent of the semester used by reminders/widgets. */
     fun switchSemester(id: Long) {
         viewModelScope.launch {
-            semesterRepository.setActiveSemester(id)
+            settingsRepository.setBrowsingSemester(id)
         }
+    }
+
+    fun makeViewedSemesterActive() {
+        val id = _uiState.value.currentSemester?.id ?: return
+        viewModelScope.launch { semesterRepository.setActiveSemester(id) }
+    }
+
+    suspend fun saveCustomSchedule(clock: List<com.example.npucourse.domain.model.SectionTime>) {
+        val id = requireNotNull(_uiState.value.currentSemester?.id)
+        semesterRepository.updateCustomSchedule(id, clock)
     }
 
     /** 新建学期并立即切换为当前学期。 */
@@ -138,7 +153,8 @@ class TimetableViewModel(
                     isCurrent = false
                 )
             )
-            semesterRepository.setActiveSemester(id)
+            if (semesterRepository.getCurrentSemesterSync() == null) semesterRepository.setActiveSemester(id)
+            settingsRepository.setBrowsingSemester(id)
         }
     }
 
@@ -156,6 +172,7 @@ class TimetableViewModel(
 private data class TimetableData(
     val semester: Semester?,
     val settings: AppSettings,
+    val activeSemesterId: Long? = null,
     val courses: List<Course> = emptyList(),
     val overrides: List<CourseOverride> = emptyList()
 )

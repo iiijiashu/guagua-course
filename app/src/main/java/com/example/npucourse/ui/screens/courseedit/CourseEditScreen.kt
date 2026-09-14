@@ -164,6 +164,32 @@ private fun CourseEditForm(
         }
 
         item {
+            Text("具体上课时间", style = MaterialTheme.typography.labelLarge)
+            Text("留空时跟随学期作息；填写后按此时间显示和提醒。节次用于课表网格位置。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                EditorTextField("开始 HH:mm", state.startTime, CourseField.START_TIME, onIntent, Modifier.weight(1f))
+                EditorTextField("结束 HH:mm", state.endTime, CourseField.END_TIME, onIntent, Modifier.weight(1f))
+            }
+        }
+
+        if (state.courseId > 0) item {
+            Text("安排修改范围", style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.example.npucourse.domain.schedule.CourseEditScope.entries.forEach { scope ->
+                    FilterChip(selected = state.scope == scope,
+                        onClick = { onIntent(CourseEditIntent.ChangeScope(scope)) }, label = { Text(scope.label) })
+                }
+            }
+            if (state.scope != com.example.npucourse.domain.schedule.CourseEditScope.ALL) {
+                EditorNumberField("从第几周开始 / 本次周次", state.editWeek, CourseField.EDIT_WEEK, onIntent)
+                Text("范围用于星期、节次、具体时间与教室；名称、教师和备注对整门课生效。",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Text("保存会替换所选范围内已有的调课安排。", style = MaterialTheme.typography.bodySmall)
+        }
+
+        item {
             Text("重复方式", style = MaterialTheme.typography.labelLarge)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

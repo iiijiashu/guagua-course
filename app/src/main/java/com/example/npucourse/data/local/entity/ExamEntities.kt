@@ -77,7 +77,9 @@ data class CourseOverrideEntity(
     val targetStartSection: Int,
     val targetEndSection: Int,
     val targetRoom: String?,
-    val isCancelled: Boolean = false
+    val isCancelled: Boolean = false,
+    val startTime: String? = null,
+    val endTime: String? = null
 ) {
     fun toDomain(): CourseOverride = CourseOverride(
         id = id,
@@ -87,7 +89,9 @@ data class CourseOverrideEntity(
         targetStartSection = targetStartSection,
         targetEndSection = targetEndSection,
         targetRoom = targetRoom,
-        isCancelled = isCancelled
+        isCancelled = isCancelled,
+        startTime = startTime,
+        endTime = endTime
     )
 
     companion object {
@@ -99,7 +103,9 @@ data class CourseOverrideEntity(
             targetStartSection = domain.targetStartSection,
             targetEndSection = domain.targetEndSection,
             targetRoom = domain.targetRoom,
-            isCancelled = domain.isCancelled
+            isCancelled = domain.isCancelled,
+            startTime = domain.startTime,
+            endTime = domain.endTime
         )
     }
 }

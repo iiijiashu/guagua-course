@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.toRoute
+import androidx.navigation.navDeepLink
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -118,8 +119,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onNavigateToSettings = { navController.navigate(Screen.Settings) },
                                 onNavigateToToday = { navController.navigate(Screen.Today) },
-                                onEditCourse = { courseId, semesterId ->
-                                    navController.navigate(Screen.CourseEdit(courseId, semesterId))
+                                onEditCourse = { courseId, semesterId, week ->
+                                    navController.navigate(Screen.CourseEdit(courseId, semesterId, week))
                                 }
                             )
                         }
@@ -132,7 +133,8 @@ class MainActivity : ComponentActivity() {
                                     courseRepository = courseRepo,
                                     semesterRepository = semesterRepo,
                                     courseId = route.courseId,
-                                    semesterId = route.semesterId
+                                    semesterId = route.semesterId,
+                                    requestedWeek = route.week
                                 )
                             )
                             CourseEditScreen(
@@ -146,7 +148,7 @@ class MainActivity : ComponentActivity() {
                         composable<Screen.Today> {
                             val screenViewModel: TodayViewModel = viewModel(
                                 factory = simpleViewModelFactory {
-                                    TodayViewModel(courseRepo, courseOverrideRepo, semesterRepo)
+                                    TodayViewModel(courseRepo, courseOverrideRepo, semesterRepo, settingsRepo)
                                 }
                             )
                             TodayScreen(
@@ -159,7 +161,7 @@ class MainActivity : ComponentActivity() {
                         composable<Screen.Importer> {
                             val screenViewModel: EduImportViewModel = viewModel(
                                 factory = simpleViewModelFactory {
-                                    EduImportViewModel(courseRepo, semesterRepo)
+                                    EduImportViewModel(courseRepo, semesterRepo, settingsRepo)
                                 }
                             )
                             EduImportScreen(
@@ -227,8 +229,13 @@ class MainActivity : ComponentActivity() {
                             SettingsScreen(
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() },
-                                onNavigateToShare = { navController.navigate(Screen.ShareExport) }
+                                onNavigateToShare = { navController.navigate(Screen.ShareExport) },
+                                onNavigateToCampusLife = { navController.navigate("campus-life") }
                             )
+                        }
+
+                        composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {
+                            com.example.npucourse.ui.screens.campuslife.CampusLifeScreen(onBack = { navController.popBackStack() })
                         }
 
                         // 8. 锁屏壁纸生成与日历 ICS 导出

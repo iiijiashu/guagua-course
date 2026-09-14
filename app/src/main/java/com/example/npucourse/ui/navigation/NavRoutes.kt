@@ -28,5 +28,5 @@ sealed interface Screen {
     data object GroupFreeTime : Screen
 
     @Serializable
-    data class CourseEdit(val courseId: Long = 0, val semesterId: Long) : Screen
+    data class CourseEdit(val courseId: Long = 0, val semesterId: Long, val week: Int? = null) : Screen
 }

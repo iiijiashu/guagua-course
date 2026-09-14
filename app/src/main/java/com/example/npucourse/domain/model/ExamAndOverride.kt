@@ -32,5 +32,7 @@ data class CourseOverride(
     val targetStartSection: Int, // 调到的开始节次
     val targetEndSection: Int,   // 调到的结束节次
     val targetRoom: String?,     // 临时更换的教室
-    val isCancelled: Boolean = false // 是否停课
+    val isCancelled: Boolean = false, // 是否停课
+    val startTime: String? = null,
+    val endTime: String? = null
 )

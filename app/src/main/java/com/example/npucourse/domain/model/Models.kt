@@ -107,7 +107,12 @@ data class Course(
     val colorHex: Long = CourseColorPalette.DEFAULT_COLOR_HEX,
     val isLabBlock: Boolean = false,
     val credit: Float = 0f,
-    val note: String = ""
+    val note: String = "",
+    val startTime: String? = null,
+    val endTime: String? = null,
+    /** Last imported source before local edits, used for three-way reconciliation. */
+    val sourceSnapshot: String? = null,
+    val isLocallyModified: Boolean = false
 ) {
     val sectionCount: Int get() = endSection - startSection + 1
 
@@ -147,5 +152,6 @@ data class Semester(
     val campus: CampusType = CampusType.CHANG_AN,
     val scheduleProfile: ScheduleProfile = ScheduleProfile.CHANG_AN_OFFICIAL_13,
     val totalWeeks: Int = 20,
-    val isCurrent: Boolean = true
+    val isCurrent: Boolean = true,
+    val customSchedule: List<SectionTime> = emptyList()
 )

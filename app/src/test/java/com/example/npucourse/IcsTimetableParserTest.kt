@@ -62,7 +62,7 @@ class IcsTimetableParserTest {
     }
 
     @Test
-    fun `unmatched times never fall back to section one and two`() {
+    fun `times outside school sections retain their independent clock`() {
         val result = parse(
             event(
                 summary = "Odd Event",
@@ -71,8 +71,9 @@ class IcsTimetableParserTest {
             )
         )
 
-        assertTrue(result.courses.isEmpty())
-        assertEquals(IcsParseIssueReason.UNMATCHED_SCHEDULE, result.issues.single().reason)
+        assertTrue(result.issues.isEmpty())
+        assertEquals("06:00", result.courses.single().startTime)
+        assertEquals("07:00", result.courses.single().endTime)
     }
 
     @Test

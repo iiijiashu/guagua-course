@@ -130,13 +130,17 @@ fun CourseDetailBottomSheet(
     scheduleDate: LocalDate,
     onDismiss: () -> Unit,
     onEdit: (Course) -> Unit,
-    onDelete: (Course) -> Unit
+    onDelete: (Course) -> Unit,
+    semester: com.example.npucourse.domain.model.Semester? = null
 ) {
     if (course == null) return
 
     val sheetState = rememberModalBottomSheetState()
     var showDeleteConfirmation by remember(course.id) { mutableStateOf(false) }
-    val timeSpan = ScheduleConfig.getCourseTimeSpanText(
+    val timeSpan = semester?.let { ScheduleConfig.resolveTime(it, course.startSection, course.endSection,
+        course.startTime, course.endTime, scheduleDate)?.durationText } ?: if (course.startTime != null && course.endTime != null) {
+        "${course.startTime} - ${course.endTime}"
+    } else ScheduleConfig.getCourseTimeSpanText(
         scheduleProfile,
         course.startSection,
         course.endSection,

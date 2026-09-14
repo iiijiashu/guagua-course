@@ -6,6 +6,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -29,7 +30,7 @@ val DarkTertiary = Color(0xFFFFB3AC)
 val AmoledBackground = Color(0xFF000000)
 val AmoledSurface = Color(0xFF121212)
 
-private val LightColorScheme = lightColorScheme(
+internal val LightColorScheme = lightColorScheme(
     primary = NpuNavyPrimary,
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE8E7F8),
@@ -50,7 +51,7 @@ private val LightColorScheme = lightColorScheme(
     outlineVariant = Color(0xFFDED9DF)
 )
 
-private val DarkColorScheme = darkColorScheme(
+internal val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
     onPrimary = Color(0xFF30305D),
     primaryContainer = Color(0xFF45456F),
@@ -123,6 +124,25 @@ private val NpuTypography = Typography(
     )
 )
 
+internal fun themeColorScheme(style: ThemeStyle, dark: Boolean): ColorScheme = brandColorScheme(style, dark) ?: when {
+    dark -> DarkColorScheme.copy(
+        primary = Color(0xFF80BFCF), secondary = Color(0xFFB7C4EF),
+        background = Color(0xFF111B2C), surface = Color(0xFF182437),
+        onSurface = Color(0xFFE3EDF8), onBackground = Color(0xFFE3EDF8),
+        surfaceVariant = Color(0xFF26384D), outlineVariant = Color(0xFF34485F)
+    )
+    style == ThemeStyle.PASTEL -> LightColorScheme.copy(
+        primary = Color(0xFF674A82), primaryContainer = Color(0xFFE4D9FC),
+        background = Color(0xFFFFF9FD), surface = Color(0xFFFFFBFF), secondaryContainer = Color(0xFFCDEEE9)
+    )
+    else -> LightColorScheme.copy(
+        primary = Color(0xFF4D6CFA), onPrimaryContainer = Color(0xFF1E3150),
+        primaryContainer = Color(0xFFDFE6FF), background = Color(0xFFF4F7FB),
+        surface = Color(0xFFFCFDFF), onBackground = Color(0xFF1E3150),
+        onSurface = Color(0xFF1E3150), outlineVariant = Color(0xFFDCE4EF)
+    )
+}
+
 @Composable
 fun NpuCourseTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -138,27 +158,11 @@ fun NpuCourseTheme(
 
     val context = LocalContext.current
     val colorScheme = when {
-        themeMode == ThemeMode.AMOLED -> AmoledColorScheme
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        isDark -> DarkColorScheme.copy(
-            primary = Color(0xFF80BFCF), secondary = Color(0xFFB7C4EF),
-            background = Color(0xFF111B2C), surface = Color(0xFF182437),
-            onSurface = Color(0xFFE3EDF8), onBackground = Color(0xFFE3EDF8),
-            surfaceVariant = Color(0xFF26384D), outlineVariant = Color(0xFF34485F)
-        )
-        themeStyle == ThemeStyle.PASTEL -> LightColorScheme.copy(
-            primary = Color(0xFF674A82), primaryContainer = Color(0xFFE4D9FC),
-            background = Color(0xFFFFF9FD), surface = Color(0xFFFFFBFF),
-            secondaryContainer = Color(0xFFCDEEE9)
-        )
-        else -> LightColorScheme.copy(
-            primary = Color(0xFF4D6CFA), onPrimaryContainer = Color(0xFF1E3150),
-            primaryContainer = Color(0xFFDFE6FF), background = Color(0xFFF4F7FB),
-            surface = Color(0xFFFCFDFF), onBackground = Color(0xFF1E3150),
-            onSurface = Color(0xFF1E3150), outlineVariant = Color(0xFFDCE4EF)
-        )
+        themeMode == ThemeMode.AMOLED && themeStyle in listOf(ThemeStyle.PAPER, ThemeStyle.PASTEL, ThemeStyle.NIGHT) -> AmoledColorScheme
+        else -> themeColorScheme(themeStyle, isDark)
     }
 
     val view = LocalView.current
@@ -173,9 +177,15 @@ fun NpuCourseTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = NpuTypography,
-        content = content
-    )
+    val finalScheme = if (themeMode == ThemeMode.AMOLED) colorScheme.copy(
+        background = AmoledBackground, surface = AmoledSurface
+    ) else colorScheme
+    CompositionLocalProvider(LocalThemeStyle provides themeStyle) {
+        MaterialTheme(
+            colorScheme = finalScheme,
+            typography = brandTypography(themeStyle, NpuTypography),
+            shapes = brandShapes(themeStyle),
+            content = content
+        )
+    }
 }

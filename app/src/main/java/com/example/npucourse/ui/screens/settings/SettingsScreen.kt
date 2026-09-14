@@ -69,6 +69,9 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
     }
     fun setThemeStyle(style: ThemeStyle) { viewModelScope.launch { settingsRepository.setThemeStyle(style) } }
+    fun setShowMascot(value: Boolean) { viewModelScope.launch { settingsRepository.setShowMascot(value) } }
+    fun setMascotAnimations(value: Boolean) { viewModelScope.launch { settingsRepository.setMascotAnimations(value) } }
+    fun setMascotSleepHours(start: Int, end: Int) { viewModelScope.launch { settingsRepository.setMascotSleepHours(start, end) } }
     fun setCourseFontSize(value: Float) { viewModelScope.launch { settingsRepository.setCourseFontSize(value) } }
     fun setCourseCardAlpha(value: Float) { viewModelScope.launch { settingsRepository.setCourseCardAlpha(value) } }
     fun setWidgetAlpha(value: Float) { viewModelScope.launch { settingsRepository.setWidgetBackgroundAlpha(value) } }
@@ -105,10 +108,11 @@ class SettingsViewModel(
         viewModelScope.launch {
             val semester = semesterRepository.getCurrentSemesterSync()
             if (semester != null) {
-                val maxSection = ScheduleConfig.getSchedule(profile).size
+                val maxSection = if (profile == ScheduleProfile.CUSTOM && semester.customSchedule.isNotEmpty())
+                    semester.customSchedule.size else ScheduleConfig.getSchedule(profile).size
                 val incompatible = semesterRepository.updateScheduleProfileIfCompatible(
                     semesterId = semester.id,
-                    campus = profile.campus,
+                    campus = if (profile == ScheduleProfile.CUSTOM) semester.campus else profile.campus,
                     scheduleProfile = profile,
                     maxSection = maxSection
                 )
@@ -117,9 +121,12 @@ class SettingsViewModel(
                     return@launch
                 }
             }
-            settingsRepository.setDefaultCampus(profile.campus)
+            settingsRepository.setDefaultCampus(if (profile == ScheduleProfile.CUSTOM && semester != null) semester.campus else profile.campus)
         }
     }
+
+    suspend fun saveCustomSchedule(semesterId: Long, clock: List<com.example.npucourse.domain.model.SectionTime>) =
+        semesterRepository.updateCustomSchedule(semesterId, clock)
 
     fun dismissProfileChangeBlocked() {
         _profileChangeBlocked.value = null
@@ -151,7 +158,8 @@ class SettingsViewModel(
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
-    onNavigateToShare: () -> Unit
+    onNavigateToShare: () -> Unit,
+    onNavigateToCampusLife: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
     val semester by viewModel.currentSemester.collectAsState()
@@ -161,6 +169,7 @@ fun SettingsScreen(
     val context = LocalContext.current
 
     var showCampusDialog by remember { mutableStateOf(false) }
+    var showCustomSchedule by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -208,6 +217,9 @@ fun SettingsScreen(
         }
     }
 
+    if (showCustomSchedule && semester != null) CustomScheduleDialog(requireNotNull(semester),
+        onDismiss = { showCustomSchedule = false }, onSave = { viewModel.saveCustomSchedule(requireNotNull(semester).id, it) })
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -228,6 +240,8 @@ fun SettingsScreen(
             // 作息与校区设置
             item {
                 SectionHeader("作息与校区")
+                SettingItem("校园生活", "宿舍电费、网费余额与低电费提醒", Icons.Outlined.Bolt, onNavigateToCampusLife)
+                if (semester != null) SettingItem("编辑每节上课时间", "${semester?.name} · 自定义作息", Icons.Outlined.Schedule) { showCustomSchedule = true }
                 SettingItem(
                     title = "当前校区与作息",
                     subtitle = semester?.scheduleProfile?.displayName
@@ -314,6 +328,7 @@ fun SettingsScreen(
             item {
                 SectionHeader("外观")
                 AppearanceSettings(viewModel, settings)
+                MascotSettings(viewModel, settings)
                 SettingItem(
                     title = "明暗模式",
                     subtitle = when (settings.themeMode) {

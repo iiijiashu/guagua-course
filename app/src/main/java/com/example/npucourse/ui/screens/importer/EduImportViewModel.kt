@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.domain.importer.CourseImportDiff
+import com.example.npucourse.domain.importer.CourseImportResolution
 import com.example.npucourse.domain.importer.IcsInputTooLargeException
 import com.example.npucourse.domain.importer.IcsParseIssue
 import com.example.npucourse.domain.importer.IcsTextReader
@@ -28,6 +29,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -39,6 +45,8 @@ data class ImportUiState(
     val isImporting: Boolean = false,
     val previewCourses: List<Course> = emptyList(),
     val importDiff: CourseImportDiff? = null,
+    val conflictResolutions: Map<Long, CourseImportResolution> = emptyMap(),
+    val isResolvingConflicts: Boolean = false,
     val previewSemesterId: Long? = null,
     val previewComplete: Boolean = false,
     val icsIssues: List<IcsParseIssue> = emptyList(),
@@ -56,12 +64,72 @@ data class ImportUiState(
 
 class EduImportViewModel(
     private val courseRepository: CourseRepository,
-    private val semesterRepository: SemesterRepository
+    private val semesterRepository: SemesterRepository,
+    private val settingsRepository: com.example.npucourse.data.preferences.SettingsRepository? = null
 ) : ViewModel() {
+    val semesters = semesterRepository.allSemesters.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val targetSemester = combine(semesterRepository.allSemesters, settingsRepository?.browsingSemesterId ?: flowOf(null)) { all, id ->
+        all.firstOrNull { it.id == id } ?: all.firstOrNull { it.isCurrent } ?: all.firstOrNull()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private suspend fun destinationSemester(): com.example.npucourse.domain.model.Semester? {
+        val id = settingsRepository?.browsingSemesterId?.first()
+        return id?.let { semesterRepository.getSemesterById(it) } ?: semesterRepository.getCurrentSemesterSync()
+    }
+    fun selectTargetSemester(id: Long) {
+        if (mutableUiState.value.isImporting || mutableUiState.value.isExtracting || mutableUiState.value.isReadingFile) return
+        clearPreview()
+        viewModelScope.launch { settingsRepository?.setBrowsingSemester(id) }
+    }
+    suspend fun saveTargetClock(semesterId: Long, clock: List<com.example.npucourse.domain.model.SectionTime>) =
+        semesterRepository.updateCustomSchedule(semesterId, clock)
     private val mutableUiState = MutableStateFlow(ImportUiState())
     val uiState: StateFlow<ImportUiState> = mutableUiState.asStateFlow()
     private data class SpreadsheetSource(val bytes: ByteArray, val semesterId: Long, val totalWeeks: Int, val maxSection: Int)
     private var spreadsheetSource: SpreadsheetSource? = null
+
+    fun resolveImportConflict(courseId: Long, resolution: CourseImportResolution) {
+        val state = mutableUiState.value
+        if (state.isImporting || state.isResolvingConflicts ||
+            state.importDiff?.manualConflicts?.none { it.localCourse.id == courseId } != false) return
+        refreshConflictChoices(state.conflictResolutions + (courseId to resolution))
+    }
+
+    fun resolveAllImportConflicts(resolution: CourseImportResolution) {
+        val state = mutableUiState.value
+        if (state.isImporting || state.isResolvingConflicts) return
+        val choices = state.importDiff?.manualConflicts.orEmpty().associate { it.localCourse.id to resolution }
+        refreshConflictChoices(choices)
+    }
+
+    private fun refreshConflictChoices(choices: Map<Long, CourseImportResolution>) {
+        val snapshot = mutableUiState.value
+        val semesterId = snapshot.previewSemesterId ?: return
+        mutableUiState.update { it.copy(isResolvingConflicts = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val diff = courseRepository.previewSemesterImport(semesterId, snapshot.previewCourses, choices)
+                // A dismissed/replaced preview must not be restored by an older result.
+                if (mutableUiState.value.previewCourses != snapshot.previewCourses ||
+                    mutableUiState.value.previewSemesterId != semesterId) return@launch
+                val oldConflicts = snapshot.importDiff?.manualConflicts.orEmpty().associateBy { it.localCourse.id }
+                val currentConflicts = diff.manualConflicts.associateBy { it.localCourse.id }
+                val validChoices = choices.filterKeys { id -> currentConflicts[id] != null &&
+                    currentConflicts[id] == oldConflicts[id] }
+                mutableUiState.update { it.copy(importDiff = diff,
+                    conflictResolutions = validChoices,
+                    isResolvingConflicts = false,
+                    errorMessage = if (validChoices.size < choices.size) "本地课表已变化，请重新核对变化的冲突项" else null) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (mutableUiState.value.previewCourses != snapshot.previewCourses ||
+                    mutableUiState.value.previewSemesterId != semesterId) return@launch
+                mutableUiState.update { it.copy(isResolvingConflicts = false,
+                    errorMessage = "无法刷新导入差异，原课表未修改，请重试") }
+            }
+        }
+    }
 
     fun selectTab(index: Int) {
         mutableUiState.update {
@@ -82,7 +150,7 @@ class EduImportViewModel(
         }
         viewModelScope.launch {
             try {
-                val semester = semesterRepository.getCurrentSemesterSync()
+                val semester = destinationSemester()
                 if (semester == null) {
                     mutableUiState.update {
                         it.copy(isExtracting = false, errorMessage = "请先创建或选择一个当前学期")
@@ -103,6 +171,8 @@ class EduImportViewModel(
                         isExtracting = false,
                         previewCourses = courses,
                         importDiff = diff,
+                        conflictResolutions = emptyMap(),
+                        isResolvingConflicts = false,
                         previewSemesterId = semester.id,
                         previewComplete = extraction.issues.isEmpty(),
                         jwxtIssues = extraction.issues,
@@ -165,6 +235,8 @@ class EduImportViewModel(
                 errorMessage = null,
                 previewCourses = emptyList(),
                 importDiff = null,
+                conflictResolutions = emptyMap(),
+                isResolvingConflicts = false,
                 previewSemesterId = null,
                 previewComplete = false,
                 spreadsheetNeedsWorksheet = false,
@@ -178,7 +250,7 @@ class EduImportViewModel(
         }
         viewModelScope.launch {
             try {
-                val semester = semesterRepository.getCurrentSemesterSync()
+                val semester = destinationSemester()
                 if (semester == null) {
                     mutableUiState.update {
                         it.copy(isReadingFile = false, errorMessage = "当前学期不可用，请先在设置中创建或选择学期")
@@ -190,7 +262,7 @@ class EduImportViewModel(
                     input.use(SpreadsheetTimetableParser::readInputBytes)
                 }
                 spreadsheetSource = SpreadsheetSource(bytes, semester.id, semester.totalWeeks,
-                    ScheduleConfig.getSchedule(semester.scheduleProfile).maxOf { it.section })
+                    ScheduleConfig.getSchedule(semester).maxOf { it.section })
                 parseSpreadsheetSelection(null, null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -240,9 +312,9 @@ class EduImportViewModel(
 
     private suspend fun parseSpreadsheetSelection(worksheet: Int?, weeks: Set<Int>?) {
         val source = spreadsheetSource ?: return
-        val current = semesterRepository.getCurrentSemesterSync()
+        val current = destinationSemester()
         if (current == null || current.id != source.semesterId || current.totalWeeks != source.totalWeeks ||
-            ScheduleConfig.getSchedule(current.scheduleProfile).maxOf { it.section } != source.maxSection) {
+            ScheduleConfig.getSchedule(current).maxOf { it.section } != source.maxSection) {
             throw SpreadsheetFormatException("学期或作息已变化，请重新选择文件")
         }
         val parsed = withContext(Dispatchers.Default) {
@@ -256,6 +328,8 @@ class EduImportViewModel(
             isReadingFile = false,
             previewCourses = courses,
             importDiff = diff,
+            conflictResolutions = emptyMap(),
+            isResolvingConflicts = false,
             previewSemesterId = source.semesterId,
             previewComplete = !needsSelection && parsed.issues.isEmpty(),
             spreadsheetIssues = parsed.issues,
@@ -272,7 +346,7 @@ class EduImportViewModel(
     private suspend fun parseIcsContent(content: String) {
         // Missing-semester is an app-state problem, not a bad calendar file; surface it
         // as its own message instead of the generic format-error branch.
-        val semester = semesterRepository.getCurrentSemesterSync()
+        val semester = destinationSemester()
         if (semester == null) {
             mutableUiState.update {
                 it.copy(errorMessage = "当前学期不可用，请在设置页检查数据迁移状态后再试")
@@ -286,7 +360,8 @@ class EduImportViewModel(
                     semesterId = semester.id,
                     semesterStartMillis = semester.startMillis,
                     semesterTotalWeeks = semester.totalWeeks,
-                    scheduleProfile = semester.scheduleProfile
+                    scheduleProfile = semester.scheduleProfile,
+                    customSchedule = semester.customSchedule
                 )
             }
             val courses = parseResult.courses
@@ -297,6 +372,8 @@ class EduImportViewModel(
                 it.copy(
                     previewCourses = courses,
                     importDiff = diff,
+                    conflictResolutions = emptyMap(),
+                    isResolvingConflicts = false,
                     previewSemesterId = semester.id,
                     previewComplete = parseResult.issues.isEmpty(),
                     icsIssues = parseResult.issues,
@@ -317,7 +394,11 @@ class EduImportViewModel(
     fun confirmImport() {
         val snapshot = mutableUiState.value
         val courses = snapshot.previewCourses
-        if (courses.isEmpty() || snapshot.isImporting) return
+        if (courses.isEmpty() || snapshot.isImporting || snapshot.isResolvingConflicts) return
+        if (snapshot.importDiff?.manualConflicts.orEmpty().any { it.localCourse.id !in snapshot.conflictResolutions }) {
+            mutableUiState.update { it.copy(errorMessage = "请为每处手动修改冲突选择保留本地或采用学校安排") }
+            return
+        }
         if (!snapshot.previewComplete) {
             mutableUiState.update {
                 it.copy(errorMessage = "当前来源有跳过/不完整记录，为避免误删原课程，不能按完整课表替换。请修正来源后重新预览。")
@@ -331,18 +412,19 @@ class EduImportViewModel(
         mutableUiState.update { it.copy(isImporting = true, errorMessage = null) }
         viewModelScope.launch {
             try {
-                val latestDiff = courseRepository.previewSemesterImport(destinationSemesterId, courses)
+                val latestDiff = courseRepository.previewSemesterImport(destinationSemesterId, courses, snapshot.conflictResolutions)
                 if (latestDiff != snapshot.importDiff) {
                     mutableUiState.update {
                         it.copy(
                             isImporting = false,
                             importDiff = latestDiff,
+                            conflictResolutions = emptyMap(),
                             errorMessage = "预览后本地课表发生了变化，已刷新差异；请重新核对后再确认。"
                         )
                     }
                     return@launch
                 }
-                courseRepository.replaceSemesterCourses(destinationSemesterId, courses)
+                courseRepository.replaceSemesterCourses(destinationSemesterId, courses, snapshot.conflictResolutions, latestDiff)
                 mutableUiState.update { it.copy(isImporting = false, importSuccess = true) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -363,6 +445,8 @@ class EduImportViewModel(
             it.copy(
                 previewCourses = emptyList(),
                 importDiff = null,
+                conflictResolutions = emptyMap(),
+                isResolvingConflicts = false,
                 previewSemesterId = null,
                 previewComplete = false,
                 icsIssues = emptyList(),

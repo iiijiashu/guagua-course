@@ -122,19 +122,18 @@ internal object WidgetScheduleLoader {
         if (resolution.issues.isNotEmpty()) {
             Log.w(TAG, "Ignored ${resolution.issues.size} invalid timetable occurrences")
         }
-        val schedule = ScheduleConfig.getSchedule(semester.scheduleProfile, date)
         return resolution.occurrences.mapNotNull { occurrence ->
-            occurrence.toWidgetOccurrence(schedule, date, zone)
+            occurrence.toWidgetOccurrence(semester, date, zone)
         }
     }
 
     private fun EffectiveCourseOccurrence.toWidgetOccurrence(
-        schedule: List<com.example.npucourse.domain.model.SectionTime>,
+        semester: Semester,
         date: LocalDate,
         zone: ZoneId
     ): WidgetCourseOccurrence? {
-            val start = schedule.firstOrNull { it.section == startSection } ?: return null
-            val end = schedule.firstOrNull { it.section == endSection } ?: return null
+            val start = timeRange(semester, date) ?: return null
+            val end = start
             val startTime = LocalTime.of(start.startMinutes / 60, start.startMinutes % 60)
             val endTime = LocalTime.of(end.endMinutes / 60, end.endMinutes % 60)
             return WidgetCourseOccurrence(

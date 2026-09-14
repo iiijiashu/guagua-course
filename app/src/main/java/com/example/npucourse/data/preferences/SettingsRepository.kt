@@ -14,10 +14,17 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ap
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 enum class UiDensity { COMPACT, NORMAL, SPACIOUS }
-enum class ThemeStyle(val label: String) { PAPER("晴空纸笺"), PASTEL("薄荷花园"), NIGHT("深海夜航") }
+enum class ThemeStyle(val label: String) {
+    PAPER("晴空纸笺"), PASTEL("薄荷花园"), NIGHT("深海夜航"),
+    SAKURA("樱花粉"), SUNSET("落日暖橙"), ICE("清透冰蓝")
+}
 
 data class AppSettings(
     val themeStyle: ThemeStyle = ThemeStyle.PAPER,
+    val showMascot: Boolean = true,
+    val mascotAnimations: Boolean = true,
+    val mascotSleepStartHour: Int = 23,
+    val mascotSleepEndHour: Int = 6,
     val courseFontSize: Float = 13f,
     val courseCardAlpha: Float = 0.94f,
     val backgroundImage: String = "",
@@ -57,7 +64,12 @@ data class LegacySettingsWriteResult(
 class SettingsRepository(private val context: Context) {
 
     private object Keys {
+        val BROWSING_SEMESTER = longPreferencesKey("browsing_semester_id")
         val STYLE = stringPreferencesKey("theme_style")
+        val SHOW_MASCOT = booleanPreferencesKey("show_mascot")
+        val MASCOT_ANIMATIONS = booleanPreferencesKey("mascot_animations")
+        val MASCOT_SLEEP_START = intPreferencesKey("mascot_sleep_start")
+        val MASCOT_SLEEP_END = intPreferencesKey("mascot_sleep_end")
         val FONT = floatPreferencesKey("course_font")
         val CARD_ALPHA = floatPreferencesKey("course_card_alpha")
         val BACKGROUND = stringPreferencesKey("background_image")
@@ -82,6 +94,10 @@ class SettingsRepository(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             themeStyle = prefs[Keys.STYLE]?.let { runCatching { ThemeStyle.valueOf(it) }.getOrNull() } ?: ThemeStyle.PAPER,
+            showMascot = prefs[Keys.SHOW_MASCOT] ?: true,
+            mascotAnimations = prefs[Keys.MASCOT_ANIMATIONS] ?: true,
+            mascotSleepStartHour = (prefs[Keys.MASCOT_SLEEP_START] ?: 23).coerceIn(0, 23),
+            mascotSleepEndHour = (prefs[Keys.MASCOT_SLEEP_END] ?: 6).coerceIn(0, 23),
             courseFontSize = (prefs[Keys.FONT] ?: 13f).takeIf { it.isFinite() }?.coerceIn(12f, 20f) ?: 13f,
             courseCardAlpha = (prefs[Keys.CARD_ALPHA] ?: 0.94f).takeIf { it.isFinite() }?.coerceIn(0.5f, 1f) ?: 0.94f,
             backgroundImage = prefs[Keys.BACKGROUND] ?: "",
@@ -104,6 +120,12 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    val browsingSemesterId: Flow<Long?> = context.dataStore.data.map { it[Keys.BROWSING_SEMESTER] }
+    suspend fun setBrowsingSemester(id: Long) {
+        require(id > 0)
+        context.dataStore.edit { it[Keys.BROWSING_SEMESTER] = id }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
@@ -112,8 +134,14 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit {
             it[Keys.STYLE] = style.name
             it[Keys.USE_DYNAMIC_COLOR] = false
-            it[Keys.THEME_MODE] = if (style == ThemeStyle.NIGHT) ThemeMode.DARK.name else ThemeMode.SYSTEM.name
+            if (style == ThemeStyle.NIGHT) it[Keys.THEME_MODE] = ThemeMode.DARK.name
         }
+    }
+    suspend fun setShowMascot(value: Boolean) { context.dataStore.edit { it[Keys.SHOW_MASCOT] = value } }
+    suspend fun setMascotAnimations(value: Boolean) { context.dataStore.edit { it[Keys.MASCOT_ANIMATIONS] = value } }
+    suspend fun setMascotSleepHours(start: Int, end: Int) {
+        require(start in 0..23 && end in 0..23 && start != end)
+        context.dataStore.edit { it[Keys.MASCOT_SLEEP_START] = start; it[Keys.MASCOT_SLEEP_END] = end }
     }
     suspend fun setCourseFontSize(value: Float) {
         require(value.isFinite()); context.dataStore.edit { it[Keys.FONT] = value.coerceIn(12f, 20f) }

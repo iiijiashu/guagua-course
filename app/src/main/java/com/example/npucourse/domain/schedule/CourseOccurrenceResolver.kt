@@ -16,8 +16,14 @@ data class EffectiveCourseOccurrence(
     val startSection: Int,
     val endSection: Int,
     val room: String,
-    val isOverride: Boolean
-)
+    val isOverride: Boolean,
+    val startTime: String? = course.startTime,
+    val endTime: String? = course.endTime
+) {
+    fun timeRange(semester: Semester, date: LocalDate) = ScheduleConfig.resolveTime(
+        semester, startSection, endSection, startTime, endTime, date
+    )
+}
 
 enum class CourseOccurrenceIssueReason {
     COURSE_NOT_PERSISTED,
@@ -76,7 +82,7 @@ object CourseOccurrenceResolver {
         }
 
         val issues = linkedSetOf<CourseOccurrenceIssue>()
-        val maxSection = ScheduleConfig.getSchedule(semester.scheduleProfile, scheduleDate)
+        val maxSection = ScheduleConfig.getSchedule(semester, scheduleDate)
             .maxOfOrNull { it.section }
             ?: 0
         val latestOverrides = selectLatestOverrides(overrides)
@@ -100,6 +106,8 @@ object CourseOccurrenceResolver {
                 course.id <= 0 -> CourseOccurrenceIssueReason.COURSE_NOT_PERSISTED
                 course.semesterId != semester.id -> CourseOccurrenceIssueReason.SEMESTER_MISMATCH
                 course.weekday !in 1..7 -> CourseOccurrenceIssueReason.INVALID_WEEKDAY
+                ScheduleConfig.validateTimeRange(course.startTime, course.endTime) != null ->
+                    CourseOccurrenceIssueReason.INVALID_COURSE_TARGET
                 course.startSection !in 1..maxSection ||
                     course.endSection !in course.startSection..maxSection ->
                     CourseOccurrenceIssueReason.INVALID_COURSE_TARGET
@@ -115,7 +123,8 @@ object CourseOccurrenceResolver {
                 if (override.isCancelled) return@mapNotNull null
                 val validTarget = override.targetDay in 1..7 &&
                     override.targetStartSection in 1..maxSection &&
-                    override.targetEndSection in override.targetStartSection..maxSection
+                    override.targetEndSection in override.targetStartSection..maxSection &&
+                    ScheduleConfig.validateTimeRange(override.startTime, override.endTime) == null
                 if (!validTarget) {
                     issues += CourseOccurrenceIssue(
                         courseId = course.id,
@@ -131,7 +140,9 @@ object CourseOccurrenceResolver {
                     startSection = override.targetStartSection,
                     endSection = override.targetEndSection,
                     room = override.targetRoom?.takeIf { it.isNotBlank() } ?: course.room,
-                    isOverride = true
+                    isOverride = true,
+                    startTime = override.startTime,
+                    endTime = override.endTime
                 )
             }
 

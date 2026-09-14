@@ -40,8 +40,8 @@ android {
         applicationId = "com.example.npucourse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "3.1.0"
+        versionCode = 6
+        versionName = "3.2.0"
         val groupServiceUrl = providers.gradleProperty("groupServiceUrl")
             .orElse("https://ca-npucourse-groups.icyfield-b7bbeb88.polandcentral.azurecontainerapps.io").get()
         require(groupServiceUrl.isEmpty() || groupServiceUrl.matches(Regex("https://[a-zA-Z0-9.-]+"))) {

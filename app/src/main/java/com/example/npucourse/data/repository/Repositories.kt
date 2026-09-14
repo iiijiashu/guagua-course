@@ -7,6 +7,7 @@ import com.example.npucourse.data.local.entity.CourseEntity
 import com.example.npucourse.data.local.entity.SemesterEntity
 import com.example.npucourse.domain.importer.CourseImportDiff
 import com.example.npucourse.domain.importer.CourseImportPlanner
+import com.example.npucourse.domain.importer.CourseImportResolution
 import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseOverride
@@ -14,8 +15,11 @@ import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.Semester
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import com.example.npucourse.domain.model.SectionTime
+import com.example.npucourse.domain.schedule.CourseEditScope
 
 class CourseRepository(private val courseDao: CourseDao) {
+    suspend fun getCourseOverrides(courseId: Long): List<CourseOverride> = courseDao.getCourseOverrides(courseId).map { it.toDomain() }
 
     fun getCoursesBySemester(semesterId: Long): Flow<List<Course>> {
         return courseDao.getCoursesBySemester(semesterId).map { entities ->
@@ -43,25 +47,31 @@ class CourseRepository(private val courseDao: CourseDao) {
         courseDao.updateCourse(CourseEntity.fromDomain(course))
     }
 
+    suspend fun applyScopedEdit(original: Course, edited: Course, scope: CourseEditScope, week: Int, totalWeeks: Int) =
+        courseDao.applyScopedEdit(original, edited, scope, week, totalWeeks)
+
     suspend fun deleteCourse(course: Course) {
         courseDao.deleteCourse(CourseEntity.fromDomain(course))
     }
 
-    suspend fun replaceSemesterCourses(semesterId: Long, newCourses: List<Course>) {
+    suspend fun replaceSemesterCourses(semesterId: Long, newCourses: List<Course>,
+        resolutions: Map<Long, CourseImportResolution> = emptyMap(), expectedDiff: CourseImportDiff? = null) {
         val replacement = newCourses.map {
             CourseEntity.fromDomain(it.copy(id = 0, semesterId = semesterId))
         }
-        courseDao.replaceCoursesBySemester(semesterId, replacement)
+        courseDao.replaceCoursesBySemester(semesterId, replacement, resolutions, expectedDiff)
     }
 
     suspend fun previewSemesterImport(
         semesterId: Long,
-        newCourses: List<Course>
+        newCourses: List<Course>,
+        resolutions: Map<Long, CourseImportResolution> = emptyMap()
     ): CourseImportDiff = CourseImportPlanner.plan(
         existingCourses = getCoursesBySemesterSync(semesterId),
         incomingCourses = newCourses,
-        semesterId = semesterId
-    ).diff
+        semesterId = semesterId,
+        resolutions = resolutions
+    ).diff.copy(existingOverrides = courseDao.getImportOverrides(semesterId).map { it.toDomain() })
 }
 
 class CourseOverrideRepository(private val courseOverrideDao: CourseOverrideDao) {
@@ -76,6 +86,11 @@ class CourseOverrideRepository(private val courseOverrideDao: CourseOverrideDao)
 }
 
 class SemesterRepository(private val semesterDao: SemesterDao) {
+
+    fun observeSemester(id: Long): Flow<Semester?> = semesterDao.observeSemester(id).map { it?.toDomain() }
+
+    suspend fun updateCustomSchedule(semesterId: Long, clock: List<SectionTime>) =
+        semesterDao.updateCustomSchedule(semesterId, clock)
 
     val allSemesters: Flow<List<Semester>> = semesterDao.getAllSemesters().map { list ->
         list.map { it.toDomain() }

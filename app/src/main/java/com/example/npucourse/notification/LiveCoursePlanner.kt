@@ -26,11 +26,10 @@ internal object LiveCoursePlanner {
         now: ZonedDateTime
     ): LiveCoursePlan {
         val date = now.toLocalDate()
-        val schedule = ScheduleConfig.getSchedule(semester.scheduleProfile, date)
         val meetings = CourseOccurrenceResolver.forDate(semester, courses, overrides, date, now.zone)
             .occurrences.mapNotNull { occurrence ->
-                val start = schedule.firstOrNull { it.section == occurrence.startSection } ?: return@mapNotNull null
-                val end = schedule.firstOrNull { it.section == occurrence.endSection } ?: return@mapNotNull null
+                val start = occurrence.timeRange(semester, date) ?: return@mapNotNull null
+                val end = start
                 LiveCourseCard(
                     occurrence.course.displayShortTitle,
                     occurrence.room,

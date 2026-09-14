@@ -62,6 +62,7 @@ internal fun TimetableBackground(settings: AppSettings, modifier: Modifier = Mod
         }
     }
     Box(modifier.background(MaterialTheme.colorScheme.background)) {
+        if (bitmap == null) ThemeMotif()
         bitmap?.let {
             Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,

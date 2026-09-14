@@ -27,6 +27,9 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.ZoneId
+import java.time.LocalDate
+import com.example.npucourse.domain.schedule.CourseEditScope
+import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
 
 private const val DEFAULT_COURSE_COLOR = CourseColorPalette.DEFAULT_COLOR_HEX
 
@@ -49,7 +52,11 @@ private data class CourseEditDraft(
     val isLabBlock: Boolean,
     val credit: String,
     val note: String,
-    val colorHex: Long
+    val colorHex: Long,
+    val startTime: String = "",
+    val endTime: String = "",
+    val editWeek: String = "1",
+    val scope: CourseEditScope = CourseEditScope.ALL
 )
 
 @Immutable
@@ -73,6 +80,10 @@ data class CourseEditUiState(
     val credit: String = "",
     val note: String = "",
     val colorHex: Long = DEFAULT_COURSE_COLOR,
+    val startTime: String = "",
+    val endTime: String = "",
+    val editWeek: String = "1",
+    val scope: CourseEditScope = CourseEditScope.ALL,
     val isLoading: Boolean = true,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
@@ -87,6 +98,9 @@ enum class CourseField {
     TEACHER,
     START_SECTION,
     END_SECTION,
+    START_TIME,
+    END_TIME,
+    EDIT_WEEK,
     START_WEEK,
     END_WEEK,
     CUSTOM_WEEKS,
@@ -95,6 +109,7 @@ enum class CourseField {
 }
 
 sealed interface CourseEditIntent {
+    data class ChangeScope(val scope: CourseEditScope) : CourseEditIntent
     data class ChangeColor(val colorHex: Long) : CourseEditIntent
     data class ChangeText(val field: CourseField, val value: String) : CourseEditIntent
     data class ChangeWeekday(val weekday: Int) : CourseEditIntent
@@ -108,10 +123,12 @@ class CourseEditViewModel(
     private val semesterRepository: SemesterRepository,
     courseId: Long,
     semesterId: Long,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val requestedWeek: Int? = null
 ) : ViewModel() {
 
     private val draftJson = Json { ignoreUnknownKeys = true }
+    private var loadedCourse: Course? = null
 
     private val _uiState = MutableStateFlow(
         CourseEditUiState(courseId = courseId, semesterId = semesterId)
@@ -124,6 +141,7 @@ class CourseEditViewModel(
 
     fun onIntent(intent: CourseEditIntent) {
         when (intent) {
+            is CourseEditIntent.ChangeScope -> updateEditableState { it.copy(scope = intent.scope) }
             is CourseEditIntent.ChangeColor -> {
                 if (intent.colorHex in 0xFF000000L..0xFFFFFFFFL) {
                     updateEditableState { it.copy(colorHex = intent.colorHex) }
@@ -156,7 +174,7 @@ class CourseEditViewModel(
                     .atZone(ZoneId.systemDefault())
                     .toLocalDate()
                 val maxSections = ScheduleConfig.getSchedule(
-                    semester.scheduleProfile,
+                    semester,
                     scheduleDate
                 ).size
 
@@ -174,11 +192,18 @@ class CourseEditViewModel(
                     return@launch
                 }
 
-                val course = courseRepository.getCourseById(state.courseId)
+                var course = courseRepository.getCourseById(state.courseId)
                     ?: throw IllegalStateException("课程不存在或已被删除")
                 if (course.semesterId != state.semesterId) {
                     throw IllegalStateException("课程与当前学期不匹配")
                 }
+                loadedCourse = course
+                val editingWeek = (requestedWeek ?: CourseOccurrenceResolver.weekFor(semester, LocalDate.now()) ?: 1).coerceIn(1, maxWeeks)
+                val occurrence = courseRepository.getCourseOverrides(course.id).lastOrNull { it.week == editingWeek }
+                if (occurrence != null && !occurrence.isCancelled) course = course.copy(
+                    weekday = occurrence.targetDay, startSection = occurrence.targetStartSection,
+                    endSection = occurrence.targetEndSection, room = occurrence.targetRoom ?: course.room,
+                    startTime = occurrence.startTime, endTime = occurrence.endTime)
 
                 _uiState.value = applyDraftIfPresent(
                     CourseEditUiState(
@@ -201,6 +226,10 @@ class CourseEditViewModel(
                         credit = course.credit.takeIf { it > 0f }?.toString().orEmpty(),
                         note = course.note,
                         colorHex = course.colorHex,
+                        startTime = course.startTime.orEmpty(),
+                        endTime = course.endTime.orEmpty(),
+                        editWeek = editingWeek.toString(),
+                        scope = if (requestedWeek != null) CourseEditScope.ONCE else CourseEditScope.ALL,
                         isLoading = false
                     )
                 )
@@ -227,6 +256,9 @@ class CourseEditViewModel(
                 CourseField.TEACHER -> state.copy(teacher = rawValue)
                 CourseField.START_SECTION -> state.copy(startSection = rawValue.onlyDigits(2))
                 CourseField.END_SECTION -> state.copy(endSection = rawValue.onlyDigits(2))
+                CourseField.START_TIME -> state.copy(startTime = rawValue.take(5))
+                CourseField.END_TIME -> state.copy(endTime = rawValue.take(5))
+                CourseField.EDIT_WEEK -> state.copy(editWeek = rawValue.onlyDigits(2))
                 CourseField.START_WEEK -> state.copy(startWeek = rawValue.onlyDigits(2))
                 CourseField.END_WEEK -> state.copy(endWeek = rawValue.onlyDigits(2))
                 CourseField.CUSTOM_WEEKS -> state.copy(customWeeks = rawValue.take(120))
@@ -264,7 +296,11 @@ class CourseEditViewModel(
             isLabBlock = state.isLabBlock,
             credit = state.credit,
             note = state.note,
-            colorHex = state.colorHex
+            colorHex = state.colorHex,
+            startTime = state.startTime,
+            endTime = state.endTime,
+            editWeek = state.editWeek,
+            scope = state.scope
         )
         savedStateHandle[KEY_DRAFT] = runCatching { draftJson.encodeToString(draft) }
             .getOrNull() ?: return
@@ -291,7 +327,11 @@ class CourseEditViewModel(
             isLabBlock = draft.isLabBlock,
             credit = draft.credit,
             note = draft.note,
-            colorHex = draft.colorHex
+            colorHex = draft.colorHex,
+            startTime = draft.startTime,
+            endTime = draft.endTime,
+            editWeek = draft.editWeek,
+            scope = draft.scope
         )
     }
 
@@ -304,17 +344,19 @@ class CourseEditViewModel(
         viewModelScope.launch {
             try {
                 if (course.id == 0L) {
-                    courseRepository.insertCourse(course)
+                    courseRepository.insertCourse(course.copy(isLocallyModified = true))
                 } else {
-                    courseRepository.updateCourse(course)
+                    courseRepository.applyScopedEdit(requireNotNull(loadedCourse), course, state.scope,
+                        state.editWeek.toInt(), state.semesterWeekCount)
                 }
                 savedStateHandle.remove<String>(KEY_DRAFT)
                 _uiState.update { it.copy(isSaving = false, isSaved = true) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(isSaving = false, errorMessage = "保存失败，请稍后重试")
+                    it.copy(isSaving = false, errorMessage = if (error is IllegalStateException || error is IllegalArgumentException)
+                        error.message ?: "保存失败，请重新打开课程" else "保存失败，请稍后重试")
                 }
             }
         }
@@ -324,6 +366,10 @@ class CourseEditViewModel(
         val state = _uiState.value
         val name = state.name.trim()
         if (name.isEmpty()) return validationFailure("请填写课程名称")
+        val startTime = state.startTime.trim().ifEmpty { null }
+        val endTime = state.endTime.trim().ifEmpty { null }
+        ScheduleConfig.validateTimeRange(startTime, endTime)?.let { return validationFailure(it) }
+        if (state.editWeek.toIntOrNull() !in 1..state.semesterWeekCount) return validationFailure("调课周次超出学期范围")
 
         val startSection = state.startSection.toIntOrNull()
         val endSection = state.endSection.toIntOrNull()
@@ -378,7 +424,11 @@ class CourseEditViewModel(
             colorHex = state.colorHex,
             isLabBlock = state.isLabBlock,
             credit = credit,
-            note = state.note.trim()
+            note = state.note.trim(),
+            startTime = startTime,
+            endTime = endTime,
+            sourceSnapshot = loadedCourse?.sourceSnapshot,
+            isLocallyModified = loadedCourse?.isLocallyModified ?: true
         )
     }
 
@@ -401,7 +451,8 @@ class CourseEditViewModel(
             courseRepository: CourseRepository,
             semesterRepository: SemesterRepository,
             courseId: Long,
-            semesterId: Long
+            semesterId: Long,
+            requestedWeek: Int? = null
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 CourseEditViewModel(
@@ -409,7 +460,8 @@ class CourseEditViewModel(
                     semesterRepository = semesterRepository,
                     courseId = courseId,
                     semesterId = semesterId,
-                    savedStateHandle = createSavedStateHandle()
+                    savedStateHandle = createSavedStateHandle(),
+                    requestedWeek = requestedWeek
                 )
             }
         }

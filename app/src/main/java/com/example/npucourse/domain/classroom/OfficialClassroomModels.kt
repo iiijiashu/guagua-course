@@ -30,9 +30,9 @@ object OfficialClassroomParser {
     private fun JsonObject.text(key: String) = requireNotNull(getValue(key).jsonPrimitive.contentOrNull).also { require(it.isNotBlank() && it.length <= 200) }
     fun campuses(html: String): List<OfficialClassroomOption> {
         require(html.length <= 2_000_000)
-        val declaration = Regex("(?:var|let|const)\\s+_campusList\\s*=\\s*(\\[[^;]*?])\\s*;", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1)
+        val declaration = Regex("(?:var|let|const)\\s+_campusList\\s*=\\s*(\\[[^;]*?\\])\\s*;", RegexOption.DOT_MATCHES_ALL).find(html)?.groupValues?.get(1)
             ?: throw IllegalArgumentException("请先登录教务系统后重新加载校区")
-        val objects = Regex("\\{([^{}]*)}").findAll(declaration).toList()
+        val objects = Regex("\\{([^{}]*)\\}").findAll(declaration).toList()
         require(objects.size in 1..30)
         return objects.map { match ->
             val value = match.groupValues[1]

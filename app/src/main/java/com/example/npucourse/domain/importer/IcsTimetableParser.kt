@@ -4,6 +4,7 @@ import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.ScheduleProfile
+import com.example.npucourse.domain.model.SectionTime
 import com.example.npucourse.domain.model.WeekMode
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -17,7 +18,6 @@ import kotlin.math.abs
 
 /** Strict, bounded RFC 5545 timetable importer with visible partial-failure reporting. */
 object IcsTimetableParser {
-    private const val MAX_SCHEDULE_SKEW_MINUTES = 30
     private const val MAX_EVENT_COUNT = 2_000
     private const val MALFORMED_PROPERTY_NAME = "__MALFORMED__"
     private val dateTimeWithSeconds = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss", Locale.ROOT)
@@ -29,9 +29,11 @@ object IcsTimetableParser {
         semesterStartMillis: Long,
         semesterTotalWeeks: Int,
         scheduleProfile: ScheduleProfile,
-        localZone: ZoneId = ZoneId.systemDefault()
+        localZone: ZoneId = ZoneId.systemDefault(),
+        customSchedule: List<SectionTime> = emptyList()
     ): IcsParseResult {
         require(semesterTotalWeeks > 0) { "semesterTotalWeeks must be positive" }
+        require(customSchedule.isEmpty() || ScheduleConfig.validateCustomSchedule(customSchedule) == null) { "自定义作息无效" }
         if (icsContent.length > IcsTextReader.MAX_CHARS) {
             return limitFailure("ICS 文件超过 2,000,000 字符的安全上限")
         }
@@ -71,6 +73,7 @@ object IcsTimetableParser {
                 semesterStart = semesterStart,
                 semesterTotalWeeks = semesterTotalWeeks,
                 scheduleProfile = scheduleProfile,
+                customSchedule = customSchedule,
                 localZone = localZone,
                 issues = issues,
                 colorAssigner = colorAssigner
@@ -242,6 +245,7 @@ object IcsTimetableParser {
         semesterStart: java.time.LocalDate,
         semesterTotalWeeks: Int,
         scheduleProfile: ScheduleProfile,
+        customSchedule: List<SectionTime>,
         localZone: ZoneId,
         issues: MutableList<IcsParseIssue>,
         colorAssigner: CourseColorPalette.Assigner
@@ -257,22 +261,15 @@ object IcsTimetableParser {
             issues += issue(eventNumber, summary, IcsParseIssueReason.EVENT_SPANS_DATES, "递归实例跨越日期或结束时间无效")
             return null
         }
-        val schedule = ScheduleConfig.getSchedule(scheduleProfile, localStart.toLocalDate())
+        val schedule = if (scheduleProfile == ScheduleProfile.CUSTOM && customSchedule.isNotEmpty()) customSchedule
+            else ScheduleConfig.getSchedule(scheduleProfile, localStart.toLocalDate())
         val startMinutes = localStart.hour * 60 + localStart.minute
         val endMinutes = localEnd.hour * 60 + localEnd.minute
-        val matchedStart = schedule.minByOrNull { abs(it.startMinutes - startMinutes) }
-            ?.takeIf { abs(it.startMinutes - startMinutes) <= MAX_SCHEDULE_SKEW_MINUTES }
-        val matchedEnd = schedule.minByOrNull { abs(it.endMinutes - endMinutes) }
-            ?.takeIf { abs(it.endMinutes - endMinutes) <= MAX_SCHEDULE_SKEW_MINUTES }
-        if (matchedStart == null || matchedEnd == null || matchedEnd.section < matchedStart.section) {
-            issues += issue(
-                eventNumber,
-                summary,
-                IcsParseIssueReason.UNMATCHED_SCHEDULE,
-                "${localStart.toLocalTime()}-${localEnd.toLocalTime()} 无法匹配当前作息，已跳过"
-            )
-            return null
-        }
+        // Sections determine grid placement only. Keep the actual ICS clock independently,
+        // including events outside the school's template and changed times across weeks.
+        val (matchedStart, matchedEnd) = schedule.flatMap { from ->
+            schedule.filter { it.section >= from.section }.map { to -> from to to }
+        }.minBy { (from, to) -> abs(from.startMinutes - startMinutes) + abs(to.endMinutes - endMinutes) }
         val safeSummary = summary?.takeIf { it.isNotBlank() } ?: "未命名课程"
         val (nameCn, nameEn) = extractBilingualNames(safeSummary)
         return Course(
@@ -287,7 +284,9 @@ object IcsTimetableParser {
             startWeek = weekNumber,
             endWeek = weekNumber,
             weekMode = WeekMode.EVERY,
-            colorHex = colorAssigner.colorFor(nameCn)
+            colorHex = colorAssigner.colorFor(nameCn),
+            startTime = localStart.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)),
+            endTime = localEnd.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
         )
     }
 

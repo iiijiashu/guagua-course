@@ -4,6 +4,44 @@ import java.time.LocalDate
 
 object ScheduleConfig {
 
+    fun getSchedule(semester: Semester, date: LocalDate = LocalDate.now()): List<SectionTime> =
+        if (semester.scheduleProfile == ScheduleProfile.CUSTOM && semester.customSchedule.isNotEmpty()) {
+            semester.customSchedule
+        } else getSchedule(semester.scheduleProfile, date)
+
+    fun isValidTime(time: String): Boolean =
+        Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]").matches(time)
+
+    fun validateTimeRange(start: String?, end: String?): String? = when {
+        start == null && end == null -> null
+        start == null || end == null || !isValidTime(start) || !isValidTime(end) -> "请使用 HH:mm 格式填写开始和结束时间"
+        start >= end -> "结束时间必须晚于开始时间（同一天内）"
+        else -> null
+    }
+
+    fun validateCustomSchedule(schedule: List<SectionTime>): String? {
+        if (schedule.size !in 1..24) return "每天节数必须在 1 到 24 之间"
+        schedule.forEachIndexed { index, time ->
+            if (time.section != index + 1) return "节次必须从 1 连续编号"
+            validateTimeRange(time.startTime, time.endTime)?.let { return "第 ${index + 1} 节：$it" }
+            if (index > 0 && time.startTime < schedule[index - 1].endTime) return "第 ${index + 1} 节与前一节时间重叠"
+        }
+        return null
+    }
+
+    fun resolveTime(
+        semester: Semester, startSection: Int, endSection: Int,
+        startTime: String? = null, endTime: String? = null,
+        date: LocalDate = LocalDate.now()
+    ): SectionTime? {
+        if (validateTimeRange(startTime, endTime) != null) return null
+        if (startTime != null && endTime != null) return SectionTime(startSection, startTime, endTime)
+        val clock = getSchedule(semester, date)
+        val start = clock.firstOrNull { it.section == startSection } ?: return null
+        val end = clock.firstOrNull { it.section == endSection } ?: return null
+        return SectionTime(startSection, start.startTime, end.endTime)
+    }
+
     /** Current NPU Chang'an timetable published by the Academic Affairs Office. */
     val changAnOfficial13Schedule = listOf(
         SectionTime(1, "08:30", "09:15"),

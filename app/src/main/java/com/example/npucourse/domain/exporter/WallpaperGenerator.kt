@@ -77,7 +77,7 @@ object WallpaperGenerator {
 
         val totalDays = if (showWeekend) 7 else 5
         val colWidth = (gridRight - gridLeft - 60f) / totalDays
-        val totalSections = ScheduleConfig.getSchedule(semester.scheduleProfile, weekDate).size
+        val totalSections = ScheduleConfig.getSchedule(semester, weekDate).size
         val rowHeight = (gridBottom - gridTop - 40f) / totalSections
 
         val dayNames = listOf("一", "二", "三", "四", "五", "六", "日")

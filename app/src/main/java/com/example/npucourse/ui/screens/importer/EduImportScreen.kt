@@ -36,10 +36,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.npucourse.domain.importer.NwpuLoginBrowser
+import com.example.npucourse.domain.importer.CourseImportResolution
+import com.example.npucourse.domain.model.Course
+import com.example.npucourse.domain.model.WeekMode
+import com.example.npucourse.domain.auth.NwpuAuthPolicy
+import com.example.npucourse.domain.auth.NwpuAuthContextWaiter
+import com.example.npucourse.domain.auth.NwpuSession
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 private const val NWPU_LOGIN_URL = NwpuLoginBrowser.LOGIN_URL
 private const val NWPU_WECHAT_LOGIN_URL = NwpuLoginBrowser.WECHAT_LOGIN_URL
 private val FEDERATED_LOGIN_HOSTS = setOf("open.weixin.qq.com", "graph.qq.com")
+
+private fun importCourseDescription(course: Course): String {
+    val weekday = "一二三四五六日".getOrNull(course.weekday - 1)?.let { "周$it" } ?: "星期${course.weekday}"
+    val time = if (course.startTime != null && course.endTime != null) " · ${course.startTime}–${course.endTime}" else ""
+    val weeks = when (course.weekMode) {
+        WeekMode.CUSTOM -> "第${course.customWeeks.sorted().joinToString(",")}周"
+        WeekMode.ODD -> "第${course.startWeek}–${course.endWeek}周（单周）"
+        WeekMode.EVEN -> "第${course.startWeek}–${course.endWeek}周（双周）"
+        WeekMode.EVERY -> "第${course.startWeek}–${course.endWeek}周"
+    }
+    return "${course.name} · $weekday 第${course.startSection}–${course.endSection}节$time · $weeks · ${course.room} · ${course.teacher}"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -49,6 +69,10 @@ fun EduImportScreen(
     onBack: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    val targetSemester by viewModel.targetSemester.collectAsState()
+    val allSemesters by viewModel.semesters.collectAsState()
+    var targetMenu by remember { mutableStateOf(false) }
+    var showClock by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var browserError by remember { mutableStateOf<String?>(null) }
@@ -57,6 +81,14 @@ fun EduImportScreen(
     var pendingLoginMode by remember { mutableStateOf<String?>(null) }
     var showLoginOptions by remember { mutableStateOf(false) }
     var browserReloadKey by remember { mutableIntStateOf(0) }
+    var showNativeLogin by remember { mutableStateOf(true) }
+    var nativeLoginSubmitted by remember { mutableStateOf(false) }
+    var automaticRead by remember { mutableStateOf(false) }
+    var automaticLocate by remember { mutableStateOf(true) }
+    var mainFrameFailed by remember { mutableStateOf(false) }
+    var mainFrameGeneration by remember { mutableLongStateOf(0L) }
+    val browserScope = rememberCoroutineScope()
+    var contextWait by remember { mutableStateOf<Job?>(null) }
     val popupViews = remember { mutableListOf<WebView>() }
     val loginGuardScript = remember(context) {
         context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() }
@@ -82,6 +114,16 @@ fun EduImportScreen(
 
     LaunchedEffect(state.importSuccess) {
         if (state.importSuccess) onBack()
+    }
+    if (showClock && targetSemester != null) com.example.npucourse.ui.screens.settings.CustomScheduleDialog(
+        requireNotNull(targetSemester), onDismiss = { showClock = false },
+        onSave = { viewModel.saveTargetClock(requireNotNull(targetSemester).id, it) })
+    LaunchedEffect(automaticRead, loginPageLoading) {
+        val view = webViewRef ?: return@LaunchedEffect
+        if (automaticRead && !mainFrameFailed && !loginPageLoading && view.url?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL) {
+            automaticRead = false
+            viewModel.extractFromWebView(view)
+        }
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -184,6 +226,18 @@ fun EduImportScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    TextButton(onClick = { targetMenu = true }, enabled = !state.isImporting && !state.isReadingFile && !state.isExtracting) {
+                        Text("导入到：${targetSemester?.name ?: "请选择学期"} ▾")
+                    }
+                    DropdownMenu(targetMenu, onDismissRequest = { targetMenu = false }) {
+                        allSemesters.forEach { semester -> DropdownMenuItem(text = { Text(semester.name) },
+                            onClick = { targetMenu = false; viewModel.selectTargetSemester(semester.id) }) }
+                    }
+                }
+                TextButton(onClick = { showClock = true }, enabled = targetSemester != null && !state.isImporting) { Text("作息时间") }
+            }
             TabRow(selectedTabIndex = state.selectedTab) {
                 Tab(
                     selected = state.selectedTab == 0,
@@ -399,6 +453,53 @@ fun EduImportScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     LazyColumn(modifier = Modifier.weight(1f)) {
+                        if (state.selectedTab == 1) item {
+                            Text("文件未注明几点上课时，将采用目标学期的作息。请核对后再导入；单门课程也能在导入后单独改时间。",
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { showClock = true }) { Text("核对 / 编辑作息时间") }
+                        }
+                        if (state.importDiff?.manualConflicts.orEmpty().isNotEmpty()) {
+                            item {
+                                Text("学校安排与手动修改有冲突", fontWeight = FontWeight.Bold)
+                                Text("保留本地会保留调课和独立时间；采用学校安排会清除该课程的本地调课。请逐项确认。",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Row {
+                                    TextButton(onClick = { viewModel.resolveAllImportConflicts(CourseImportResolution.KEEP_LOCAL) },
+                                        enabled = !state.isImporting && !state.isResolvingConflicts) { Text("全部保留本地") }
+                                    TextButton(onClick = { viewModel.resolveAllImportConflicts(CourseImportResolution.USE_REMOTE) },
+                                        enabled = !state.isImporting && !state.isResolvingConflicts) { Text("全部采用学校") }
+                                }
+                            }
+                            items(state.importDiff?.manualConflicts.orEmpty(), key = { "conflict-${it.localCourse.id}" }) { conflict ->
+                                val choice = state.conflictResolutions[conflict.localCourse.id]
+                                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text(conflict.localCourse.name, fontWeight = FontWeight.Bold)
+                                        Text("本地：${importCourseDescription(conflict.localCourse)}",
+                                            style = MaterialTheme.typography.bodySmall)
+                                        state.importDiff?.existingOverrides.orEmpty().filter { it.courseId == conflict.localCourse.id }.forEach { change ->
+                                            Text(if (change.isCancelled) "本地调课：第 ${change.week} 周停课" else
+                                                "本地调课：第 ${change.week} 周，星期 ${change.targetDay}，第 ${change.targetStartSection}–${change.targetEndSection} 节，${change.startTime ?: "跟随作息"}${change.endTime?.let { "–$it" }.orEmpty()}，${change.targetRoom.orEmpty()}",
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text("学校：${conflict.incomingCourse?.let(::importCourseDescription) ?: "本次课表已移除此课程"}",
+                                            style = MaterialTheme.typography.bodySmall)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(selected = choice == CourseImportResolution.KEEP_LOCAL,
+                                                enabled = !state.isImporting && !state.isResolvingConflicts,
+                                                onClick = { viewModel.resolveImportConflict(conflict.localCourse.id, CourseImportResolution.KEEP_LOCAL) })
+                                            Text("保留本地", style = MaterialTheme.typography.bodySmall)
+                                            RadioButton(selected = choice == CourseImportResolution.USE_REMOTE,
+                                                enabled = !state.isImporting && !state.isResolvingConflicts,
+                                                onClick = { viewModel.resolveImportConflict(conflict.localCourse.id, CourseImportResolution.USE_REMOTE) })
+                                            Text(if (conflict.incomingCourse == null) "确认移除" else "采用学校",
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                            item { HorizontalDivider(Modifier.padding(vertical = 12.dp)) }
+                        }
                         itemsIndexed(
                             state.previewCourses,
                             // Preview courses are unpersisted (id = 0) and may repeat,
@@ -433,7 +534,8 @@ fun EduImportScreen(
                         }
                         Button(
                             onClick = viewModel::confirmImport,
-                            enabled = !state.isImporting && state.previewComplete,
+                            enabled = !state.isImporting && !state.isResolvingConflicts && state.previewComplete &&
+                                state.importDiff?.manualConflicts.orEmpty().all { it.localCourse.id in state.conflictResolutions },
                             modifier = Modifier.weight(1f)
                         ) {
                             if (state.isImporting) {
@@ -449,6 +551,9 @@ fun EduImportScreen(
                     }
                 }
             } else if (state.selectedTab == 0) {
+                if (showNativeLogin) NwpuNativeLoginPanel(webViewRef, loginPageLoading,
+                    onSubmitted = { showNativeLogin = false; nativeLoginSubmitted = true },
+                    onError = { browserError = it })
                 // 选项 1: 翱翔教务 WebView
                 Box(modifier = Modifier.weight(1f)) {
                     AndroidView(
@@ -524,7 +629,11 @@ fun EduImportScreen(
                                         super.onPageStarted(view, url, favicon)
                                         if (view !== webViewRef) return
                                         loginPageLoading = true
+                                        automaticRead = false
+                                        contextWait?.cancel()
                                         loginPageBlocked = false
+                                        mainFrameFailed = false
+                                        mainFrameGeneration++
                                     }
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
@@ -558,6 +667,7 @@ fun EduImportScreen(
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
                                         if (view !== webViewRef || view?.url != url) return
+                                        if (mainFrameFailed) { loginPageLoading = false; return }
                                         val uri = url?.let(Uri::parse)
                                         if (view != null) {
                                             CookieManager.getInstance().setAcceptThirdPartyCookies(
@@ -578,6 +688,26 @@ fun EduImportScreen(
                                         }
                                         if (uri?.host.equals("jwxt.nwpu.edu.cn", ignoreCase = true)) {
                                             CookieManager.getInstance().flush()
+                                            if (NwpuAuthPolicy.isOfficialPage(url.orEmpty()) && (nativeLoginSubmitted || automaticLocate) && uri?.path in setOf("/student/home", "/student/for-std/course-table")) {
+                                                if (uri?.path == "/student/home") view?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
+                                                else view?.let { browser ->
+                                                    val generation = mainFrameGeneration
+                                                    contextWait?.cancel()
+                                                    loginPageLoading = true
+                                                    contextWait = browserScope.launch {
+                                                        val current = { mainFrameGeneration == generation && webViewRef === browser && !mainFrameFailed }
+                                                        val ready = NwpuAuthContextWaiter.awaitReady(browser, requireNotNull(url), isCurrent = current)
+                                                        if (!current() || browser.url != url) return@launch
+                                                        loginPageLoading = false
+                                                        if (!ready) { browserError = "学校课表初始化尚未完成，可稍后点击读取课表"; return@launch }
+                                                        nativeLoginSubmitted = false
+                                                        automaticLocate = false
+                                                        showNativeLogin = false
+                                                        NwpuSession.authenticated()
+                                                        automaticRead = true
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
 
@@ -588,6 +718,8 @@ fun EduImportScreen(
                                     ) {
                                         if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
                                             if (view !== webViewRef || request.url.toString() != view?.url) return
+                                            mainFrameFailed = true
+                                            contextWait?.cancel()
                                             loginPageLoading = false
                                             browserError = if (errorResponse?.statusCode == 412) {
                                                 "教务主页返回 HTTP 412。请从统一身份认证入口登录后再回跳教务，不要直接刷新教务主页。"
@@ -604,9 +736,19 @@ fun EduImportScreen(
                                     ) {
                                         if (request?.isForMainFrame == true) {
                                             if (view !== webViewRef || request.url.toString() != view?.url) return
+                                            mainFrameFailed = true
+                                            contextWait?.cancel()
                                             loginPageLoading = false
                                             browserError = "教务登录页面网络加载失败，可检查校园网/代理后重新打开登录页。"
                                         }
+                                    }
+                                    override fun onReceivedSslError(view: WebView?, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+                                        handler.cancel()
+                                        if (view !== webViewRef) return
+                                        mainFrameFailed = true
+                                        contextWait?.cancel()
+                                        loginPageLoading = false
+                                        browserError = "学校登录证书验证失败，已停止登录"
                                     }
                                 }
                                 // CAS must return to the JWXT ticket consumer, not /student/home.
@@ -617,6 +759,7 @@ fun EduImportScreen(
                         modifier = Modifier.fillMaxSize(),
                         onReset = null,
                         onRelease = { view ->
+                            contextWait?.cancel()
                             if (webViewRef === view) {
                                 webViewRef = null
                             }
@@ -647,7 +790,7 @@ fun EduImportScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             TextButton(
-                                onClick = { requestLoginMode("1") },
+                                onClick = { showNativeLogin = true; requestLoginMode("1") },
                                 modifier = Modifier.weight(1f)
                             ) { Text("账号密码") }
                             TextButton(
@@ -676,7 +819,7 @@ fun EduImportScreen(
                             TextButton(onClick = { browserError = null; webViewRef?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL) }, modifier = Modifier.weight(1f)) { Text("我的课表") }
                             Button(
                                 onClick = { webViewRef?.let { viewModel.extractFromWebView(it) } },
-                                enabled = !state.isExtracting && !loginPageLoading && !loginPageBlocked
+                                enabled = !state.isExtracting && !mainFrameFailed && !loginPageLoading && !loginPageBlocked
                             ) {
                                 if (state.isExtracting) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)

@@ -53,13 +53,8 @@ object IcsTimetableExporter {
             }
             resolution.occurrences.forEach { occurrence ->
                 val date = weekStartDate.plusDays((occurrence.weekday - 1).toLong())
-                val schedule = ScheduleConfig.getSchedule(semester.scheduleProfile, date)
-                val start = requireNotNull(
-                    schedule.firstOrNull { it.section == occurrence.startSection }
-                ) { "Start section ${occurrence.startSection} is outside ${semester.scheduleProfile}" }
-                val end = requireNotNull(
-                    schedule.firstOrNull { it.section == occurrence.endSection }
-                ) { "End section ${occurrence.endSection} is outside ${semester.scheduleProfile}" }
+                val start = requireNotNull(occurrence.timeRange(semester, date)) { "课程时间无效" }
+                val end = start
                 val startDateTime = date.atTime(LocalTime.parse(start.startTime))
                 val endDateTime = date.atTime(LocalTime.parse(end.endTime))
 

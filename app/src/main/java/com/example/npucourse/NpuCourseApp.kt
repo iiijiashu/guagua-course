@@ -87,6 +87,7 @@ class NpuCourseApp : Application(), Configuration.Provider {
         // Create the reminder channel eagerly so it is configurable in system settings
         // even while the notification permission is still denied.
         CourseAlarmReceiver.ensureReminderChannel(this)
+        com.example.npucourse.notification.ElectricityBalanceWorker.schedule(this)
         // Periodic patrol repairs alarms wiped by OEM battery managers even when the
         // app is never reopened; the reconcile itself is a no-op when nothing drifted.
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(

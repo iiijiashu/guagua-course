@@ -24,8 +24,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
+import com.example.npucourse.data.preferences.AppSettings
+import com.example.npucourse.data.preferences.SettingsRepository
+import com.example.npucourse.domain.mascot.MascotMeeting
+import com.example.npucourse.domain.mascot.MascotPlanner
+import com.example.npucourse.ui.theme.ThemeMotif
 import com.example.npucourse.domain.model.Course
-import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.SectionTime
 import com.example.npucourse.domain.model.Semester
 import com.example.npucourse.domain.schedule.CourseOccurrenceIssue
@@ -45,14 +49,19 @@ data class TodayUiState(
     val currentWeek: Int = 1,
     val currentDayOfWeek: Int = 1,
     val nowMinutes: Int = 0,
+    val todayDate: LocalDate = LocalDate.now(),
     val occurrenceIssues: List<CourseOccurrenceIssue> = emptyList()
 )
 
 class TodayViewModel(
     private val courseRepository: CourseRepository,
     private val courseOverrideRepository: CourseOverrideRepository,
-    private val semesterRepository: SemesterRepository
+    private val semesterRepository: SemesterRepository,
+    settingsRepository: SettingsRepository? = null
 ) : ViewModel() {
+
+    val settings = (settingsRepository?.settingsFlow ?: flowOf(AppSettings()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
     private val _uiState = MutableStateFlow(TodayUiState())
     val uiState: StateFlow<TodayUiState> = _uiState.asStateFlow()
@@ -80,11 +89,11 @@ class TodayViewModel(
                 .combine(minuteTicks()) { data, now -> data to now }
                 .collect { (data, now) ->
                     val semester = data.semester
+                    val date = now.toLocalDate()
                     if (semester == null) {
-                        _uiState.value = TodayUiState()
+                        _uiState.value = TodayUiState(nowMinutes = now.hour * 60 + now.minute, todayDate = date, currentDayOfWeek = date.dayOfWeek.value)
                         return@collect
                     }
-                    val date = now.toLocalDate()
                     val resolution = CourseOccurrenceResolver.forDate(
                         semester = semester,
                         courses = data.courses,
@@ -94,10 +103,11 @@ class TodayViewModel(
                     )
                     _uiState.value = TodayUiState(
                         currentSemester = semester,
-                        todayCourses = resolution.occurrences,
+                        todayCourses = resolution.occurrences.sortedBy { it.timeRange(semester, date)?.startMinutes ?: Int.MAX_VALUE },
                         currentWeek = CourseOccurrenceResolver.weekFor(semester, date, now.zone) ?: 1,
                         currentDayOfWeek = date.dayOfWeek.value,
                         nowMinutes = now.hour * 60 + now.minute,
+                        todayDate = date,
                         occurrenceIssues = resolution.issues
                     )
                 }
@@ -127,18 +137,22 @@ fun TodayScreen(
     onBack: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val semester = state.currentSemester
-    val schedule = semester?.let {
-        ScheduleConfig.getSchedule(it.scheduleProfile, LocalDate.now())
-    } ?: ScheduleConfig.changAnOfficial13Schedule
+    val meetings = if (semester == null) emptyList() else state.todayCourses.mapNotNull { occurrence ->
+        occurrence.timeRange(semester, state.todayDate)?.let { range ->
+            MascotMeeting(occurrence.course.name, occurrence.room, range.startMinutes, range.endMinutes)
+        }
+    }
+    val briefing = MascotPlanner.plan(state.nowMinutes, meetings, settings.mascotSleepStartHour, settings.mascotSleepEndHour)
 
     val dayNames = listOf("", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
     val todayText = "${dayNames.getOrElse(state.currentDayOfWeek) { "" }} · 第 ${state.currentWeek} 周"
 
-    val nextCourse = state.todayCourses.firstOrNull {
-        val startSec = schedule.firstOrNull { s -> s.section == it.startSection }
-        (startSec?.startMinutes ?: 0) > state.nowMinutes
-    }
+    val nextCourse = if (semester == null) null else state.todayCourses
+        .mapNotNull { occurrence -> occurrence.timeRange(semester, state.todayDate)?.let { occurrence to it } }
+        .filter { (_, range) -> range.startMinutes > state.nowMinutes }
+        .minByOrNull { (_, range) -> range.startMinutes }?.first
 
     Scaffold(
         topBar = {
@@ -152,109 +166,111 @@ fun TodayScreen(
             )
         }
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            // 1. 西工大专属看板娘（瓜瓜酱）温馨问候条
-            item {
-                MascotHeader(
-                    coursesTodayCount = state.todayCourses.size,
-                    nextCourseRoom = nextCourse?.room
-                )
-            }
-
-            // 1.5 下一课倒计时（每分钟随 minuteTicks 刷新）
-            nextCourse?.let { next ->
-                item(key = "next-course-countdown") {
-                    val startSec = schedule.firstOrNull { it.section == next.startSection }
-                    val minutesUntil = ((startSec?.startMinutes ?: 0) - state.nowMinutes)
-                        .coerceAtLeast(0)
-                    NextCourseCountdownCard(
-                        occurrence = next,
-                        startText = startSec?.startTime ?: "--:--",
-                        minutesUntil = minutesUntil
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            ThemeMotif()
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+            ) {
+                // 1. 西工大专属看板娘（瓜瓜酱）温馨问候条
+                if (settings.showMascot) item {
+                    MascotHeader(
+                        briefing = briefing,
+                        animate = settings.mascotAnimations
                     )
                 }
-            }
 
-            // 2. 今日概览头部
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = todayText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Badge {
-                        Text("${state.todayCourses.size} 节课程", fontSize = 11.sp)
+                // 1.5 下一课倒计时（每分钟随 minuteTicks 刷新）
+                nextCourse?.let { next ->
+                    item(key = "next-course-countdown") {
+                        val startSec = semester?.let { next.timeRange(it, state.todayDate) }
+                        val minutesUntil = ((startSec?.startMinutes ?: 0) - state.nowMinutes)
+                            .coerceAtLeast(0)
+                        NextCourseCountdownCard(
+                            occurrence = next,
+                            startText = startSec?.startTime ?: "--:--",
+                            minutesUntil = minutesUntil
+                        )
                     }
                 }
-            }
 
-            if (state.occurrenceIssues.isNotEmpty()) {
+                // 2. 今日概览头部
                 item {
-                    TodayIssueBanner(state.occurrenceIssues.size)
-                }
-            }
-
-            // 3. 今日课程时间线 (Timeline)
-            if (state.todayCourses.isEmpty()) {
-                item {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(260.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "NO COURSE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                "今日没有课程安排",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                "留一段完整时间给自习、运动或休息。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Text(
+                            text = todayText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Badge {
+                            Text("${state.todayCourses.size} 节课程", fontSize = 11.sp)
                         }
                     }
                 }
-            } else {
-                items(
-                    items = state.todayCourses,
-                    key = { "${it.course.id}:${it.week}:${it.weekday}:${it.startSection}" }
-                ) { occurrence ->
-                    val startSec = schedule.firstOrNull { it.section == occurrence.startSection }
-                    val endSec = schedule.firstOrNull { it.section == occurrence.endSection }
 
-                    val isOngoing = startSec != null && endSec != null &&
-                            state.nowMinutes in startSec.startMinutes..endSec.endMinutes
-                    val isPast = endSec != null && state.nowMinutes > endSec.endMinutes
+                if (state.occurrenceIssues.isNotEmpty()) {
+                    item {
+                        TodayIssueBanner(state.occurrenceIssues.size)
+                    }
+                }
 
-                    TodayTimelineItem(
-                        occurrence = occurrence,
-                        startSec = startSec,
-                        endSec = endSec,
-                        isOngoing = isOngoing,
-                        isPast = isPast
-                    )
+                // 3. 今日课程时间线 (Timeline)
+                if (state.todayCourses.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "NO COURSE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "今日没有课程安排",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    "留一段完整时间给自习、运动或休息。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(
+                        items = state.todayCourses,
+                        key = { "${it.course.id}:${it.week}:${it.weekday}:${it.startSection}" }
+                    ) { occurrence ->
+                        val startSec = semester?.let { occurrence.timeRange(it, state.todayDate) }
+                        val endSec = startSec
+
+                        val isOngoing = startSec != null && endSec != null &&
+                                state.nowMinutes >= startSec.startMinutes && state.nowMinutes < endSec.endMinutes
+                        val isPast = endSec != null && state.nowMinutes >= endSec.endMinutes
+
+                        TodayTimelineItem(
+                            occurrence = occurrence,
+                            startSec = startSec,
+                            endSec = endSec,
+                            isOngoing = isOngoing,
+                            isPast = isPast
+                        )
+                    }
                 }
             }
         }
@@ -416,7 +432,7 @@ fun TodayTimelineItem(
         // 卡片内容
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = if (isOngoing) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)

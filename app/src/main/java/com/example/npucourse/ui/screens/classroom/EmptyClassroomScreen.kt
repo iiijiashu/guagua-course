@@ -18,6 +18,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
+import com.example.npucourse.ui.screens.importer.NwpuLoginDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -26,6 +27,23 @@ fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit,
     var choosing by remember { mutableStateOf<String?>(null) }
     var showDate by remember { mutableStateOf(false) }
     var confirmBatch by remember { mutableStateOf(false) }
+    var showLogin by remember { mutableStateOf(false) }
+    var resumeBuilding by remember { mutableStateOf<Long?>(null) }
+    var resumeSections by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var resumeQuery by remember { mutableStateOf(false) }
+    if (showLogin) NwpuLoginDialog(onDismiss = { showLogin = false }, onAuthenticated = {
+        showLogin = false
+        resumeQuery = true
+        viewModel.reloadCatalog()
+    })
+    LaunchedEffect(resumeQuery, state.busy) {
+        if (resumeQuery && !state.busy) {
+            resumeQuery = false
+            resumeBuilding?.takeIf { id -> state.buildings.any { it.id == id } }?.let(viewModel::selectBuilding)
+            resumeSections.filter { id -> state.units.any { it.id == id } && id !in state.sections }.forEach(viewModel::toggleUnit)
+            if (resumeSections.isNotEmpty()) viewModel.refresh()
+        }
+    }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state.snapshot?.fetchedAt) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
     val campus = state.campuses.firstOrNull { it.id == state.campusId }
@@ -39,7 +57,7 @@ fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit,
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onOpenAcademicSystem, enabled = !state.busy) { Text("登录教务") }
+                    TextButton(onClick = { resumeBuilding = state.buildingId; resumeSections = state.sections; showLogin = true }, enabled = !state.busy) { Text("登录教务") }
                     TextButton(onClick = viewModel::reloadCatalog, enabled = !state.busy) { Text("刷新校区与教学楼") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

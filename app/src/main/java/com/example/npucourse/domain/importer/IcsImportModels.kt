@@ -72,7 +72,9 @@ internal data class CourseMergeKey(
     val weekday: Int,
     val startSection: Int,
     val endSection: Int,
-    val colorHex: Long
+    val colorHex: Long,
+    val startTime: String?,
+    val endTime: String?
 ) {
     constructor(course: Course) : this(
         course.semesterId,
@@ -83,6 +85,8 @@ internal data class CourseMergeKey(
         course.weekday,
         course.startSection,
         course.endSection,
-        course.colorHex
+        course.colorHex,
+        course.startTime,
+        course.endTime
     )
 }

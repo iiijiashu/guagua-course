@@ -1,6 +1,9 @@
 package com.example.npucourse
 
 import com.example.npucourse.domain.importer.CourseImportPlanner
+import com.example.npucourse.domain.importer.CourseImportResolution
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseColorPalette
 import com.example.npucourse.domain.model.WeekMode
@@ -9,6 +12,101 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CourseImportPlannerTest {
+
+    @Test
+    fun `local move is matched using source and survives unchanged source`() {
+        val original = course(id = 8, name = "材料力学")
+        val local = edited(original).copy(weekday = 4, startTime = "09:10", endTime = "10:30")
+        val plan = CourseImportPlanner.plan(listOf(local), listOf(original), SEMESTER_ID)
+        assertEquals(listOf(local), plan.reconciledCourses)
+        assertTrue(plan.removedCourseIds.isEmpty())
+        assertTrue(plan.diff.manualConflicts.isEmpty())
+    }
+
+    @Test
+    fun `remote move conflicts with local edit and explicit remote choice clears overrides`() {
+        val original = course(id = 8, name = "材料力学")
+        val local = edited(original).copy(startTime = "09:10", endTime = "10:30")
+        val remote = original.copy(weekday = 3, room = "教西 A201")
+        val pending = CourseImportPlanner.plan(listOf(local), listOf(remote), SEMESTER_ID)
+        assertEquals(listOf(local), pending.reconciledCourses)
+        assertEquals(local, pending.diff.manualConflicts.single().localCourse)
+        assertEquals(3, pending.diff.manualConflicts.single().incomingCourse!!.weekday)
+        val chosen = CourseImportPlanner.plan(listOf(local), listOf(remote), SEMESTER_ID,
+            mapOf(8L to CourseImportResolution.USE_REMOTE))
+        assertEquals(8L, chosen.reconciledCourses.single().id)
+        assertEquals(3, chosen.reconciledCourses.single().weekday)
+        assertTrue(!chosen.reconciledCourses.single().isLocallyModified)
+        assertEquals(setOf(8L), chosen.clearOverrideCourseIds)
+    }
+
+    @Test
+    fun `source removal preserves edited meeting until user accepts removal`() {
+        val local = edited(course(id = 8, name = "材料力学"))
+        val pending = CourseImportPlanner.plan(listOf(local), emptyList(), SEMESTER_ID)
+        assertEquals(listOf(local), pending.reconciledCourses)
+        assertEquals(null, pending.diff.manualConflicts.single().incomingCourse)
+        val chosen = CourseImportPlanner.plan(listOf(local), emptyList(), SEMESTER_ID,
+            mapOf(8L to CourseImportResolution.USE_REMOTE))
+        assertTrue(chosen.reconciledCourses.isEmpty())
+        assertEquals(setOf(8L), chosen.removedCourseIds)
+    }
+
+    @Test
+    fun `manual and malformed snapshot rows are never silently removed`() {
+        val manual = course(id = 8, name = "自习").copy(isLocallyModified = true)
+        val malformed = course(id = 9, name = "材料力学").copy(isLocallyModified = true,
+            sourceSnapshot = "{".repeat(70_000))
+        val plan = CourseImportPlanner.plan(listOf(manual, malformed), emptyList(), SEMESTER_ID)
+        assertEquals(listOf(manual, malformed), plan.reconciledCourses)
+        assertTrue(plan.removedCourseIds.isEmpty())
+    }
+
+    @Test
+    fun `ambiguous moved source meetings do not steal another meeting id`() {
+        val first = edited(course(id = 8, name = "材料力学"))
+        val second = edited(course(id = 9, name = "材料力学", weekday = 2))
+        val incoming = course(id = 0, name = "材料力学", weekday = 3)
+        val plan = CourseImportPlanner.plan(listOf(first, second), listOf(incoming), SEMESTER_ID)
+        assertEquals(3, plan.reconciledCourses.size)
+        assertTrue(plan.removedCourseIds.isEmpty())
+        assertEquals(2, plan.diff.manualConflicts.size)
+    }
+
+    private fun edited(original: Course): Course = original.copy(isLocallyModified = true,
+        sourceSnapshot = Json.encodeToString(original.copy(id = 0, sourceSnapshot = null,
+            isLocallyModified = false)))
+
+    @Test
+    fun `manual addition with similar remote name cannot be stolen by moved identity fallback`() {
+        val manual = course(id = 8, name = "自习").copy(isLocallyModified = true)
+        val remote = course(id = 0, name = "自习", weekday = 3)
+        val plan = CourseImportPlanner.plan(listOf(manual), listOf(remote), SEMESTER_ID)
+        assertEquals(2, plan.reconciledCourses.size)
+        assertTrue(manual in plan.reconciledCourses)
+        assertTrue(plan.removedCourseIds.isEmpty())
+        assertTrue(plan.diff.manualConflicts.isEmpty())
+    }
+
+    @Test
+    fun `legacy override marker with exact identity asks before using remote`() {
+        val legacy = course(id = 8, name = "材料力学").copy(isLocallyModified = true)
+        val remote = legacy.copy(id = 0, isLocallyModified = false)
+        val plan = CourseImportPlanner.plan(listOf(legacy), listOf(remote), SEMESTER_ID)
+        assertEquals(listOf(legacy), plan.reconciledCourses)
+        assertEquals(8L, plan.diff.manualConflicts.single().localCourse.id)
+    }
+
+    @Test
+    fun `reimported source metadata does not turn unchanged course into an update`() {
+        val raw = course(id = 0, name = "材料力学")
+        val imported = CourseImportPlanner.plan(emptyList(), listOf(raw), SEMESTER_ID)
+            .reconciledCourses.single().copy(id = 8)
+        val again = CourseImportPlanner.plan(listOf(imported), listOf(raw), SEMESTER_ID)
+        assertEquals(imported, again.reconciledCourses.single())
+        assertEquals(1, again.diff.unchangedCount)
+        assertEquals(0, again.diff.updatedCount)
+    }
 
     @Test
     fun `unchanged meeting keeps its database id`() {
