@@ -1,0 +1,1398 @@
+{
+  "roomList": [
+    {
+      "id": 1709,
+      "nameZh": "教东B1-101",
+      "nameEn": "教东B1-101",
+      "code": "B1-101",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1711,
+      "nameZh": "教东B1-102",
+      "nameEn": "教东B1-102",
+      "code": "B1-102",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1713,
+      "nameZh": "教东B1-103",
+      "nameEn": "教东B1-103",
+      "code": "B1-103",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1715,
+      "nameZh": "教东B1-104",
+      "nameEn": "教东B1-104",
+      "code": "B1-104",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 4307,
+      "nameZh": "教东B1-105",
+      "nameEn": "教东B1-105",
+      "code": "B1-105",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 36,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1719,
+      "nameZh": "教东B1-201",
+      "nameEn": "教东B1-201",
+      "code": "B1-201",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1721,
+      "nameZh": "教东B1-202",
+      "nameEn": "教东B1-202",
+      "code": "B1-202",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1722,
+      "nameZh": "教东B1-203",
+      "nameEn": "教东B1-203",
+      "code": "B1-203",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1726,
+      "nameZh": "教东B1-205",
+      "nameEn": "教东B1-205",
+      "code": "B1-205",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 105,
+      "remark": "否",
+      "seats": 45,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1732,
+      "nameZh": "教东B1-303",
+      "nameEn": "教东B1-303",
+      "code": "B1-303",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1736,
+      "nameZh": "教东B1-305",
+      "nameEn": "教东B1-305",
+      "code": "B1-305",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 105,
+      "remark": "否",
+      "seats": 45,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1738,
+      "nameZh": "教东B1-401",
+      "nameEn": "教东B1-401",
+      "code": "B1-401",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1740,
+      "nameZh": "教东B1-402",
+      "nameEn": "教东B1-402",
+      "code": "B1-402",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1742,
+      "nameZh": "教东B1-403",
+      "nameEn": "教东B1-403",
+      "code": "B1-403",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1744,
+      "nameZh": "教东B1-404",
+      "nameEn": "教东B1-404",
+      "code": "B1-404",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 144,
+      "remark": "否",
+      "seats": 65,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1746,
+      "nameZh": "教东B1-405",
+      "nameEn": "教东B1-405",
+      "code": "B1-405",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 117,
+      "remark": "否",
+      "seats": 45,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1710,
+      "nameZh": "教东B2-102",
+      "nameEn": "教东B2-102",
+      "code": "B2-102",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1712,
+      "nameZh": "教东B2-103",
+      "nameEn": "教东B2-103",
+      "code": "B2-103",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 24,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1714,
+      "nameZh": "教东B2-104",
+      "nameEn": "教东B2-104",
+      "code": "B2-104",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1716,
+      "nameZh": "教东B2-105",
+      "nameEn": "教东B2-105",
+      "code": "B2-105",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1717,
+      "nameZh": "教东B2-106",
+      "nameEn": "教东B2-106",
+      "code": "B2-106",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 48,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1720,
+      "nameZh": "教东B2-202",
+      "nameEn": "教东B2-202",
+      "code": "B2-202",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1718,
+      "nameZh": "教东B2-203",
+      "nameEn": "教东B2-203",
+      "code": "B2-203",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1723,
+      "nameZh": "教东B2-204",
+      "nameEn": "教东B2-204",
+      "code": "B2-204",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1725,
+      "nameZh": "教东B2-205",
+      "nameEn": "教东B2-205",
+      "code": "B2-205",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1729,
+      "nameZh": "教东B2-302",
+      "nameEn": "教东B2-302",
+      "code": "B2-302",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1731,
+      "nameZh": "教东B2-303",
+      "nameEn": "教东B2-303",
+      "code": "B2-303",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1733,
+      "nameZh": "教东B2-304",
+      "nameEn": "教东B2-304",
+      "code": "B2-304",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1735,
+      "nameZh": "教东B2-305",
+      "nameEn": "教东B2-305",
+      "code": "B2-305",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1737,
+      "nameZh": "教东B2-306",
+      "nameEn": "教东B2-306",
+      "code": "B2-306",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 48,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1739,
+      "nameZh": "教东B2-402",
+      "nameEn": "教东B2-402",
+      "code": "B2-402",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1741,
+      "nameZh": "教东B2-403",
+      "nameEn": "教东B2-403",
+      "code": "B2-403",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1743,
+      "nameZh": "教东B2-404",
+      "nameEn": "教东B2-404",
+      "code": "B2-404",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1745,
+      "nameZh": "教东B2-405",
+      "nameEn": "教东B2-405",
+      "code": "B2-405",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1747,
+      "nameZh": "教东B2-406",
+      "nameEn": "教东B2-406",
+      "code": "B2-406",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 48,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1748,
+      "nameZh": "教东B2-502",
+      "nameEn": "教东B2-502",
+      "code": "B2-502",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1749,
+      "nameZh": "教东B2-503",
+      "nameEn": "教东B2-503",
+      "code": "B2-503",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1750,
+      "nameZh": "教东B2-504",
+      "nameEn": "教东B2-504",
+      "code": "B2-504",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1751,
+      "nameZh": "教东B2-505",
+      "nameEn": "教东B2-505",
+      "code": "B2-505",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 24,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 1752,
+      "nameZh": "教东B2-506",
+      "nameEn": "教东B2-506",
+      "code": "B2-506",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 80,
+        "nameZh": " 互联网教室",
+        "nameEn": null,
+        "code": "23"
+      },
+      "floor": 1,
+      "virtual": false,
+      "seatsForLesson": 48,
+      "remark": "否",
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    },
+    {
+      "id": 9188,
+      "nameZh": "教东B2-301",
+      "nameEn": null,
+      "code": "教东B2-301",
+      "building": {
+        "id": 147,
+        "nameZh": "教学东楼B座",
+        "nameEn": null,
+        "code": "0239",
+        "campus": {
+          "id": 3,
+          "nameZh": "长安校区",
+          "nameEn": "Chang'an Campus",
+          "code": "02"
+        }
+      },
+      "roomType": {
+        "id": 32,
+        "nameZh": "教员休息室",
+        "nameEn": null,
+        "code": "14"
+      },
+      "floor": 3,
+      "virtual": false,
+      "seatsForLesson": 10,
+      "remark": null,
+      "seats": 0,
+      "week": null,
+      "weekday": null,
+      "date": null,
+      "units": null,
+      "weekNum": null
+    }
+  ]
+}

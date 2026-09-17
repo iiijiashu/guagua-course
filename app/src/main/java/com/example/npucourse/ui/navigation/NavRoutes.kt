@@ -1,0 +1,32 @@
+package com.example.npucourse.ui.navigation
+
+import kotlinx.serialization.Serializable
+
+sealed interface Screen {
+    @Serializable
+    data object Timetable : Screen
+
+    @Serializable
+    data object Today : Screen
+
+    @Serializable
+    data object Importer : Screen
+
+    @Serializable
+    data object Settings : Screen
+
+    @Serializable
+    data object ShareExport : Screen
+
+    @Serializable
+    data object EmptyClassroom : Screen
+
+    @Serializable
+    data object Exam : Screen
+
+    @Serializable
+    data object GroupFreeTime : Screen
+
+    @Serializable
+    data class CourseEdit(val courseId: Long = 0, val semesterId: Long, val week: Int? = null) : Screen
+}

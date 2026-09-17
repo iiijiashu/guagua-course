@@ -1,0 +1,47 @@
+[
+  {
+    "path": "azure-table-storage.mjs",
+    "original_sha256": null,
+    "sha256": "697ae8de7f61fb4b89b3807b57fcf0b3dc9fbc1de4c33ade3e700f0e2e65c1a8"
+  },
+  {
+    "path": "azure-table-storage.test.mjs",
+    "original_sha256": null,
+    "sha256": "9e5d1fff2507ab5046a7da18a5574a609ba64d99b5156429e3a550e3d17f4f86"
+  },
+  {
+    "path": "azure-table-fake.mjs",
+    "original_sha256": null,
+    "sha256": "466ffac0b2d3642ddef0d4a8af27814ed457c0ea9e0225a3a71f326b469990b0"
+  },
+  {
+    "path": "azure-service.integration.test.mjs",
+    "original_sha256": null,
+    "sha256": "c99f8883a4e6b1174e7ecacf134c585bbf275f135cf138893aa5ef85e9be0335"
+  },
+  {
+    "path": "server-azure.mjs",
+    "original_sha256": null,
+    "sha256": "14f7558d87800906b69bd5d95f1b36c65b3670e72d33b453adeef2324b3721b5"
+  },
+  {
+    "path": "Dockerfile.azure",
+    "original_sha256": null,
+    "sha256": "f9853d3377d8573d0e08b671321e0ceeb197c4eaf597db5a45f934f35117e59a"
+  },
+  {
+    "path": "azure-deployment.json",
+    "original_sha256": null,
+    "sha256": "22b68731b56fd0ccef9346b20f805c7f0e7d389c8938aa5a25dcb24e9ce5c371"
+  },
+  {
+    "path": "azure-deployment.bicep",
+    "original_sha256": null,
+    "sha256": "7f4e912fcf639f50f1e3b9d886f0850af5a559f8a4d59b892379c71321207f22"
+  },
+  {
+    "path": "AZURE-README.md",
+    "original_sha256": null,
+    "sha256": "38865183e121df6b04178431443498bb4e0f818851c5c43d36de655e98ca6af5"
+  }
+]

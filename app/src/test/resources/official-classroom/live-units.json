@@ -1,0 +1,93 @@
+[
+  {
+    "time": "08:30-09:15",
+    "changeTime": "00:00-00:00",
+    "name": "第一节",
+    "value": "1",
+    "dayPart": "MORNING"
+  },
+  {
+    "time": "09:25-10:10",
+    "changeTime": "00:00-00:00",
+    "name": "第二节",
+    "value": "2",
+    "dayPart": "MORNING"
+  },
+  {
+    "time": "10:30-11:15",
+    "changeTime": "00:00-00:00",
+    "name": "第三节",
+    "value": "3",
+    "dayPart": "MORNING"
+  },
+  {
+    "time": "11:25-12:10",
+    "changeTime": "00:00-00:00",
+    "name": "第四节",
+    "value": "4",
+    "dayPart": "MORNING"
+  },
+  {
+    "time": "12:20-13:05",
+    "changeTime": "00:00-00:00",
+    "name": "第五节（中午）",
+    "value": "5",
+    "dayPart": "AFTERNOON"
+  },
+  {
+    "time": "13:05-13:50",
+    "changeTime": "00:00-00:00",
+    "name": "第六节（中午）",
+    "value": "6",
+    "dayPart": "AFTERNOON"
+  },
+  {
+    "time": "14:00-14:45",
+    "changeTime": "00:00-00:00",
+    "name": "第七节",
+    "value": "7",
+    "dayPart": "AFTERNOON"
+  },
+  {
+    "time": "14:55-15:40",
+    "changeTime": "00:00-00:00",
+    "name": "第八节",
+    "value": "8",
+    "dayPart": "AFTERNOON"
+  },
+  {
+    "time": "16:00-16:45",
+    "changeTime": "00:00-00:00",
+    "name": "第九节",
+    "value": "9",
+    "dayPart": "AFTERNOON"
+  },
+  {
+    "time": "16:55-17:40",
+    "changeTime": "00:00-00:00",
+    "name": "第十节",
+    "value": "10",
+    "dayPart": "AFTERNOON"
+  },
+  {
+    "time": "19:00-19:45",
+    "changeTime": "00:00-00:00",
+    "name": "第十一节",
+    "value": "11",
+    "dayPart": "EVENING"
+  },
+  {
+    "time": "19:55-20:40",
+    "changeTime": "00:00-00:00",
+    "name": "第十二节",
+    "value": "12",
+    "dayPart": "EVENING"
+  },
+  {
+    "time": "20:40-21:25",
+    "changeTime": "00:00-00:00",
+    "name": "第十三节",
+    "value": "13",
+    "dayPart": "EVENING"
+  }
+]
