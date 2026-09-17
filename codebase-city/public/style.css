@@ -137,6 +137,7 @@ body {
 .chip.badge-god { color: var(--accent-warm); border-color: rgba(255, 209, 102, 0.4); cursor: default; }
 .chip.clickable { cursor: pointer; }
 .chip.clickable:hover { background: #223259; color: #fff; }
+.chip.good { color: #2ecc71; border-color: rgba(46, 204, 113, 0.4); }
 .insp-purpose { margin-top: 12px; padding: 10px 12px; background: #111a30; border-left: 3px solid var(--accent); border-radius: 4px; font-size: 12px; line-height: 1.5; color: #c8d6ea; }
 .insp-purpose .src { display: block; margin-top: 6px; font-size: 10px; color: var(--text-dim); }
 .insp-section { margin-top: 14px; }

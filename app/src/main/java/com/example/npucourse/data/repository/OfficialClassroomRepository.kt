@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 
@@ -46,6 +47,12 @@ class OfficialClassroomRepository(context: Context) : AutoCloseable {
     override fun close() = transport.close()
     private val cache = OfficialClassroomCache(File(context.applicationContext.filesDir, "official-classroom-cache-v1"))
     private val metadata = File(context.applicationContext.filesDir, "official-classroom-catalog-v1")
+    private val selection = context.applicationContext.getSharedPreferences("classroom-selection", Context.MODE_PRIVATE)
+    fun preferredCampusId(): Long? = selection.getLong("campus", 0).takeIf { it > 0 }
+    fun preferredBuildingId(campusId: Long): Long? = selection.getLong("building-$campusId", 0).takeIf { it > 0 }
+    fun rememberLocation(campusId: Long, buildingId: Long) {
+        selection.edit().putLong("campus", campusId).putLong("building-$campusId", buildingId).apply()
+    }
     private suspend inline fun <reified T> saved(name: String): T? = withContext(Dispatchers.IO) {
         runCatching { val file = File(metadata, name); require(file.length() in 1L..200_000L); OfficialClassroomParser.json.decodeFromString<T>(file.readText()) }.getOrNull()
     }
@@ -79,6 +86,9 @@ class OfficialClassroomRepository(context: Context) : AutoCloseable {
     suspend fun cached(query: OfficialClassroomQuery) = withContext(Dispatchers.IO) { cache.read(query) }
     suspend fun query(query: OfficialClassroomQuery): OfficialClassroomSnapshot {
         val catalog = OfficialClassroomParser.catalogIds(request("/student/ws/room/get-rooms?buildingId=${query.buildingId}&hasDataPermission=false&hasUsableDepartPermission=false"))
+        return queryWithCatalog(query, catalog)
+    }
+    private suspend fun queryWithCatalog(query: OfficialClassroomQuery, catalog: Set<Long>): OfficialClassroomSnapshot {
         val free = OfficialClassroomParser.freeRooms(request("/student/ws/room-borrow/free-list", OfficialClassroomParser.request(query)), query)
         require(free.all { it.id in catalog }) { "教室目录已变化，请重新查询" }
         val snapshot = OfficialClassroomSnapshot(query, System.currentTimeMillis(), free, catalog.size)
@@ -86,4 +96,19 @@ class OfficialClassroomRepository(context: Context) : AutoCloseable {
         withContext(Dispatchers.IO) { currentCoroutineContext().ensureActive(); cache.write(snapshot) }
         return snapshot
     }
+    suspend fun queryDay(query: OfficialClassroomQuery, unitIds: List<String>,
+                         onSelected: (OfficialClassroomSnapshot) -> Unit,
+                         onObservation: (String, ClassroomSlotObservation) -> Unit): Boolean {
+        val catalog = OfficialClassroomParser.catalogIds(request("/student/ws/room/get-rooms?buildingId=${query.buildingId}&hasDataPermission=false&hasUsableDepartPermission=false"))
+        val selected = queryWithCatalog(query, catalog)
+        currentCoroutineContext().ensureActive()
+        onSelected(selected)
+        return ClassroomDayLoader.supplement(selected, unitIds,
+            fetch = { queryWithCatalog(it, catalog) }, cached = { cached(it) },
+            onObservation = onObservation, pause = { delay(200) })
+    }
+    suspend fun cachedDay(query: OfficialClassroomQuery, unitIds: List<String>): Map<String, ClassroomSlotObservation> =
+        unitIds.filterNot { it in query.sections }.mapNotNull { id ->
+            cached(query.copy(sections = listOf(id)))?.let { id to ClassroomSlotObservation(it, fromCache = true) }
+        }.toMap()
 }

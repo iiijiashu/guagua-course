@@ -12,6 +12,7 @@ internal object XlsWorkbookReader {
 
     data class XlsSheet(val rows: List<List<String>>, val merges: List<XlsMerge>)
     data class XlsMerge(val firstRow: Int, val firstCol: Int, val lastRow: Int, val lastCol: Int)
+    data class XlsWorkbook(val sheets: List<XlsSheet>, val dateSystem1904: Boolean)
 
     private const val END_OF_CHAIN = 0xFFFFFFFE.toInt()
     private const val FREE_SECTOR = 0xFFFFFFFF.toInt()
@@ -32,8 +33,11 @@ internal object XlsWorkbookReader {
     private const val RECORD_MERGEDCELLS = 0x00E5
     private const val RECORD_BOUNDSHEET = 0x0085
     private const val RECORD_FILEPASS = 0x02BF
+    private const val RECORD_DATE_MODE = 0x0022
 
-    fun read(bytes: ByteArray): List<XlsSheet> {
+    fun read(bytes: ByteArray): List<XlsSheet> = readWorkbook(bytes).sheets
+
+    fun readWorkbook(bytes: ByteArray): XlsWorkbook {
         val container = Ole2Container(bytes)
         val stream = container.stream("WORKBOOK") ?: container.stream("BOOK")
             ?: throw SpreadsheetFormatException("不是有效的 Excel 97-2003 文件（缺少工作簿数据）")
@@ -217,8 +221,11 @@ internal object XlsWorkbookReader {
                 throw SpreadsheetInputTooLargeException()
             }
             if (value.isEmpty()) return
+            if (value.length > SpreadsheetTimetableParser.MAX_CELL_CHARS) {
+                throw SpreadsheetInputTooLargeException()
+            }
             cells[row.toLong() * SpreadsheetTimetableParser.MAX_COLUMNS + col] =
-                value.take(SpreadsheetTimetableParser.MAX_CELL_CHARS)
+                value
             if (row > maxRow) maxRow = row
             if (col > maxCol) maxCol = col
         }
@@ -243,7 +250,7 @@ internal object XlsWorkbookReader {
         }
     }
 
-    private fun parseWorkbookStream(stream: ByteArray): List<XlsSheet> {
+    private fun parseWorkbookStream(stream: ByteArray): XlsWorkbook {
         if (stream.size < 4 || readU16(stream, 0) != RECORD_BOF) {
             throw SpreadsheetFormatException("不是有效的 .xls 文件（缺少 Workbook 流）")
         }
@@ -256,6 +263,7 @@ internal object XlsWorkbookReader {
         var depth = 0
         var versionChecked = false
         var pendingFormulaCell: Pair<Int, Int>? = null
+        var dateSystem1904 = false
 
         var position = 0
         while (position + 4 <= stream.size) {
@@ -300,6 +308,7 @@ internal object XlsWorkbookReader {
             } else {
                 when (id) {
                     RECORD_FILEPASS -> throw SpreadsheetFormatException("该 Excel 文件已加密，请先解除密码保护再导入")
+                    RECORD_DATE_MODE -> if (payload.size >= 2) dateSystem1904 = readU16(payload, 0) == 1
                     RECORD_SST -> sstChunks = mutableListOf(payload)
                     RECORD_CONTINUE -> sstChunks?.add(payload)
                     RECORD_BOUNDSHEET -> if (payload.size >= 8 && payload[6].toInt() == 0) {
@@ -320,7 +329,7 @@ internal object XlsWorkbookReader {
         if (sheetsByStart.isEmpty()) throw SpreadsheetFormatException("Excel 文件没有可读取的工作表")
         val ordered = sheetPositions.mapNotNull { sheetsByStart[it] }
         val sheets = if (ordered.size == sheetsByStart.size) ordered else sheetsByStart.values.toList()
-        return sheets.map { it.build() }
+        return XlsWorkbook(sheets.map { it.build() }, dateSystem1904)
     }
 
     private fun readSheetRecord(

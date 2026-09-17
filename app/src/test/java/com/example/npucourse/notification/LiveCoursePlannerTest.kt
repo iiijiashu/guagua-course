@@ -19,6 +19,21 @@ class LiveCoursePlannerTest {
     private fun start(section: Int) = day.atStartOfDay(zone).plusMinutes(schedule.first { it.section == section }.startMinutes.toLong())
     private fun end(section: Int) = day.atStartOfDay(zone).plusMinutes(schedule.first { it.section == section }.endMinutes.toLong())
 
+    @Test fun `local notifications and reminders work for every school with the same timetable`() {
+        val now = start(1).minusMinutes(20)
+        val expectedCard = LiveCoursePlanner.plan(listOf(first), semester, emptyList(), now)
+        val expectedAlarms = com.example.npucourse.domain.scheduler.RollingAlarmPlanner.plan(
+            listOf(first), semester, 10, now.toInstant().toEpochMilli(), zone)
+        assertNotNull(expectedCard.card)
+        assertTrue(expectedAlarms.alarms.isNotEmpty())
+        for (school in listOf("gmu", "xust", "lnu", "custom", "unregistered")) {
+            val local = semester.copy(schoolId = school)
+            assertEquals(expectedCard, LiveCoursePlanner.plan(listOf(first), local, emptyList(), now))
+            assertEquals(expectedAlarms, com.example.npucourse.domain.scheduler.RollingAlarmPlanner.plan(
+                listOf(first), local, 10, now.toInstant().toEpochMilli(), zone))
+        }
+    }
+
     @Test fun `window starts exactly sixty minutes before first class`() {
         val before = LiveCoursePlanner.plan(listOf(first, last), semester, emptyList(), start(1).minusMinutes(60).minusNanos(1_000_000))
         assertNull(before.card)

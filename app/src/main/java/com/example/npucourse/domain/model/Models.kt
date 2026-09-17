@@ -153,5 +153,7 @@ data class Semester(
     val scheduleProfile: ScheduleProfile = ScheduleProfile.CHANG_AN_OFFICIAL_13,
     val totalWeeks: Int = 20,
     val isCurrent: Boolean = true,
-    val customSchedule: List<SectionTime> = emptyList()
+    val customSchedule: List<SectionTime> = emptyList(),
+    val schoolId: String = "nwpu",
+    val className: String = ""
 )

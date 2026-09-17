@@ -29,4 +29,3 @@ export function fakeTable(){
  };
  return {rows,calls,fetch,set conflictOnce(v){conflictOnce=v;},set failBatch(v){failBatch=v;},set truncateBatch(v){truncateBatch=v;},set ambiguousOnce(v){ambiguousOnce=v;}};
 }
-

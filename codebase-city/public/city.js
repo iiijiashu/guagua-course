@@ -152,8 +152,14 @@ function computeLayout(analysis) {
   }
   const prefixLen = prefix.length;
 
-  // group into districts, splitting deep groups
-  const groupOf = (p, depth) => split(p).slice(prefixLen, prefixLen + depth).join('/') || '(root)';
+  // group into districts, splitting deep groups. Keys use DIRECTORY segments
+  // only (never the file name), and each file's own depth is respected so a
+  // shallow top-level file joins its folder's district instead of becoming
+  // its own district when a global depth is raised for a deep tree.
+  const groupOf = (p, depth) => {
+    const dirs = split(p).slice(0, -1);
+    return dirs.slice(prefixLen, prefixLen + depth).join('/') || '(root)';
+  };
   let depth = 1;
   let groups = null;
   for (;;) {
@@ -164,7 +170,7 @@ function computeLayout(analysis) {
       groups.get(g).push(p);
     }
     const biggest = Math.max(...[...groups.values()].map((v) => v.length));
-    if (biggest <= 55 || depth >= 6) break;
+    if (biggest <= 55 || depth >= 8) break;
     depth++;
   }
 
@@ -182,7 +188,7 @@ function computeLayout(analysis) {
     return { key, files: files.sort(), totalLoc };
   }).sort((a, b) => b.totalLoc - a.totalLoc);
 
-  const CELL = 42;
+  const CELL = 30;
   const cells = [];
   const ring = (r) => {
     if (r === 0) return [[0, 0]];
@@ -206,7 +212,7 @@ function computeLayout(analysis) {
     const rows = Math.ceil(n / cols);
     const dep = (rows - 1) * spacing;
     d.center = new THREE.Vector3(centerX, 0, centerZ);
-    d.width = w + 10; d.depth = dep + 10;
+    d.width = w + 5; d.depth = dep + 5;
     d.label = d.key.split('/').slice(-2).join('/');
     d.files.forEach((p, j) => {
       const col = j % cols;
@@ -216,6 +222,23 @@ function computeLayout(analysis) {
       pathPos.set(p, { x, z, district: d });
     });
   });
+  // disambiguate district labels that collide across parallel trees
+  // (e.g. app/src/main/... vs app/src/test/... packages)
+  {
+    const seen = new Map();
+    for (const d of districts) {
+      const parts = d.key === '(root)' ? ['(root)'] : d.key.split('/');
+      let n = Math.min(2, parts.length);
+      let label = parts.slice(-n).join('/');
+      while (seen.has(label) && n < parts.length) {
+        n++;
+        const tail = parts.slice(-2).join('/');
+        label = n < parts.length ? `${parts[parts.length - n]}…/${tail}` : parts.join('/');
+      }
+      seen.set(label, true);
+      d.label = label;
+    }
+  }
   return { districts, pathPos, prefixLen, prefix: prefix.join('/') };
 }
 
@@ -267,6 +290,8 @@ function makeLabelSprite(text, color = '#9fd8ff', scale = 3.0) {
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
   sprite.scale.set((w / 60) * scale, scale, 1);
+  sprite.userData.baseW = (w / 60) * scale;
+  sprite.userData.baseH = scale;
   sprite.renderOrder = 20;
   return sprite;
 }
@@ -360,11 +385,10 @@ class City {
   }
 
   _langOf(path) {
-    for (const f of this.analysis.frames) {
-      const i = f.paths.indexOf(path);
-      if (i >= 0) return f.files[i].lang;
+    for (let f = this.analysis.frames.length - 1; f >= 0; f--) {
+      const i = this.analysis.frames[f].paths.indexOf(path);
+      if (i >= 0) return this.analysis.frames[f].files[i].lang;
     }
-    const ext = path.slice(path.lastIndexOf('.'));
     return 'unknown';
   }
 
@@ -506,10 +530,14 @@ class City {
       const langColor = new THREE.Color(LANG_COLOR[f.lang] || '#8a93a8');
       let bodyColor = langColor.clone().multiplyScalar(0.6);
       if (rec.dead) bodyColor = new THREE.Color(0x3a3f4a);
-      rec.sideMat.color.lerp(bodyColor, 1);
+      rec.sideMat.color.copy(bodyColor);
       const density = f.loc > 0 ? f.cx / Math.max(1, f.loc * 0.06) : 0; // branch density
-      rec.sideMat.emissiveMap = density > 0.35 ? this.texDense : density > 0.18 ? this.texMedium : this.texSparse;
-      rec.sideMat.needsUpdate = true;
+      const tier = density > 0.35 ? 'dense' : density > 0.18 ? 'med' : 'sparse';
+      if (rec._tier !== tier) {
+        rec._tier = tier;
+        rec.sideMat.emissiveMap = tier === 'dense' ? this.texDense : tier === 'med' ? this.texMedium : this.texSparse;
+        rec.sideMat.needsUpdate = true;
+      }
       const days = daysBetween(f.lastMod, frameDate);
       let glow = days <= 7 ? 1.35 : days <= 30 ? 0.8 : days <= 120 ? 0.45 : 0.16;
       if (rec.dead) glow = 0.04;
@@ -532,9 +560,9 @@ class City {
     }
 
     this._rebuildEdges(frame);
+    this._updateEdgeGeometry();
     this._rebuildVegetation(frame);
     this._rebuildCars(frame);
-    this.edgesDirty = true;
     if (this.selected && !inFrame.has(this.selected)) this.select(null);
   }
 
@@ -625,7 +653,7 @@ class City {
       if (f.coverage !== undefined) trees = Math.max(f.coverage > 0 ? 1 : 0, Math.round((f.coverage / 100) * 6));
       if (trees <= 0) return;
       const r = rec.fp + 0.9;
-      for (let k = 0; k < trees && ti < this.trees.count + (this.trees.instanceMatrix.count - this.trees.count); k++) {
+      for (let k = 0; k < trees && ti < this.trees.instanceMatrix.count; k++) {
         const ang = hash01(p, k * 31 + 3) * Math.PI * 2;
         const rad = r + hash01(p, k * 77 + 11) * 1.1;
         const s = 0.7 + hash01(p, k * 13 + 5) * 0.7;
@@ -741,8 +769,17 @@ class City {
     // tangle pulse
     for (const e of this.edges.values()) {
       if (e.circular && e.line.visible) {
-        e.line.material.opacity = 0.55 + 0.35 * Math.sin(this.time * 3 + 1);
+        e.line.material.opacity = 0.45 + 0.25 * Math.sin(this.time * 3 + 1);
       }
+    }
+    // district labels: shrink when the camera gets close so they never
+    // dominate the view
+    for (const sprite of this.districtLabels.children) {
+      const dist = this.scene.userData.cameraPos
+        ? sprite.position.distanceTo(this.scene.userData.cameraPos)
+        : 80;
+      const s = THREE.MathUtils.clamp(dist / 80, 0.35, 1.15);
+      sprite.scale.set(sprite.userData.baseW * s, sprite.userData.baseH * s, 1);
     }
     // selection outline follows animated height
     if (this.selected) {
@@ -842,7 +879,7 @@ function fillInspector(path, city) {
       <div class="insp-list">${outDeps.length ? outDeps.map(([p, c]) => chipFor(p, city) + (c ? ' <span class="chip badge-circular">⟳</span>' : '')).join('') : '<span class="empty">no outgoing imports resolved</span>'}</div>
     </div>
     <div class="insp-section"><h4>Imported by (${inDeps.length})</h4>
-      <div class="insp-list">${inDeps.length ? inDeps.map(([p, c]) => chipFor(p, city) + (c ? ' <span class="chip badge-circular">⟳</span>' : '')).join('') : '<span class="empty">nothing imports this file${f && f.dead ? ' — dead code candidate' : ''}</span>'}</div>
+      <div class="insp-list">${inDeps.length ? inDeps.map(([p, c]) => chipFor(p, city) + (c ? ' <span class="chip badge-circular">⟳</span>' : '')).join('') : ('<span class="empty">nothing imports this file' + (f && f.dead ? ' — dead code candidate' : '') + '</span>')}</div>
     </div>
     <div class="insp-section"><h4>Related tests (${f ? f.tests.length : 0})</h4>
       <div class="insp-list">${testChips}</div>
@@ -973,7 +1010,8 @@ async function main() {
 
   let analysis;
   try {
-    const res = await fetch('/api/analysis');
+    // pass through ?repo=... so any repository can be demoed by URL
+    const res = await fetch('/api/analysis' + window.location.search);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || `server responded ${res.status}`);
@@ -1051,10 +1089,12 @@ async function main() {
   // camera home
   let maxR = 60;
   for (const d of layout.districts) maxR = Math.max(maxR, Math.abs(d.center.x) + d.width, Math.abs(d.center.z) + d.depth);
-  const home = { target: new THREE.Vector3(0, 6, 0), radius: maxR * 1.75, phi: 1.02, theta: 0.62 };
+  const home = { target: new THREE.Vector3(0, 6, 0), radius: maxR * 1.65, phi: 1.02, theta: 0.62 };
   orbit.target.copy(home.target);
   orbit.spherical.set(home.radius, home.phi, home.theta);
   orbit.targetRadius = home.radius;
+  // fog scaled to city size so large repositories don't drown in haze
+  scene.fog.density = THREE.MathUtils.clamp(0.54 / maxR, 0.0015, 0.0038);
 
   // start at the newest frame (present day)
   const hash = readHash();
@@ -1062,6 +1102,7 @@ async function main() {
   setFrame(startIdx, city, false);
   setProgress(100, 'welcome to the city');
   $('#loading').classList.add('done');
+  setTimeout(() => $('#loading').classList.add('hidden'), 700); // fully remove after fade
 
   if (hash.p && city.buildings.has(hash.p)) selectFile(hash.p, city);
 
@@ -1173,6 +1214,7 @@ async function main() {
     requestAnimationFrame(loop);
     const dt = Math.min(clock.getDelta(), 0.05);
     orbit.update(dt);
+    scene.userData.cameraPos = camera.position;
     city.tick(dt);
     renderer.render(scene, camera);
   }

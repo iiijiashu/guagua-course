@@ -26,7 +26,9 @@ data class SemesterEntity(
     val scheduleProfile: String = ScheduleProfile.CHANG_AN_OFFICIAL_13.name,
     val totalWeeks: Int = 20,
     val isCurrent: Boolean = true,
-    @ColumnInfo(defaultValue = "'[]'") val customSchedule: String = "[]"
+    @ColumnInfo(defaultValue = "'[]'") val customSchedule: String = "[]",
+    @ColumnInfo(defaultValue = "'nwpu'") val schoolId: String = "nwpu",
+    @ColumnInfo(defaultValue = "''") val className: String = ""
 ) {
     fun toDomain(): Semester = Semester(
         id = id,
@@ -37,7 +39,9 @@ data class SemesterEntity(
             .getOrElse { ScheduleProfile.legacyCompatibleFor(parsedCampus()) },
         totalWeeks = totalWeeks,
         isCurrent = isCurrent,
-        customSchedule = Json.decodeFromString<List<SectionTime>>(customSchedule)
+        customSchedule = Json.decodeFromString<List<SectionTime>>(customSchedule),
+        schoolId = schoolId,
+        className = className
     )
 
     private fun parsedCampus(): CampusType =
@@ -52,7 +56,9 @@ data class SemesterEntity(
             scheduleProfile = domain.scheduleProfile.name,
             totalWeeks = domain.totalWeeks,
             isCurrent = domain.isCurrent,
-            customSchedule = Json.encodeToString(domain.customSchedule)
+            customSchedule = Json.encodeToString(domain.customSchedule),
+            schoolId = domain.schoolId,
+            className = domain.className
         )
     }
 }

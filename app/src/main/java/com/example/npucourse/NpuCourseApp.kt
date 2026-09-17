@@ -30,6 +30,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -41,12 +44,19 @@ class NpuCourseApp : Application(), Configuration.Provider {
     lateinit var courseOverrideRepository: CourseOverrideRepository
     lateinit var classroomRepository: ClassroomRepository
     lateinit var semesterRepository: SemesterRepository
+    lateinit var archiveRepository: com.example.npucourse.data.repository.TimetableArchiveRepository
     lateinit var settingsRepository: SettingsRepository
     lateinit var reminderStatusStore: ReminderStatusStore
     lateinit var reminderCoordinator: ReminderCoordinator
+    @Volatile var campusLifeAvailable: Boolean = false
+        private set
 
     private val _legacyUpgradeStatus = MutableStateFlow(LegacyUpgradeStatus())
     val legacyUpgradeStatus = _legacyUpgradeStatus.asStateFlow()
+    private val _databaseReady = MutableStateFlow(false)
+    val databaseReady = _databaseReady.asStateFlow()
+    private val _initializationError = MutableStateFlow<String?>(null)
+    val initializationError = _initializationError.asStateFlow()
 
     // Long-lived collection chains (Room/DataStore flows in ReminderCoordinator) run here;
     // without a handler any upstream exception would crash the whole process.
@@ -73,6 +83,7 @@ class NpuCourseApp : Application(), Configuration.Provider {
         courseOverrideRepository = CourseOverrideRepository(database.courseOverrideDao())
         classroomRepository = ClassroomRepository(database.classroomDao())
         semesterRepository = SemesterRepository(database.semesterDao())
+        archiveRepository = com.example.npucourse.data.repository.TimetableArchiveRepository(database)
         settingsRepository = SettingsRepository(this)
         reminderStatusStore = ReminderStatusStore(this)
         reminderCoordinator = ReminderCoordinator(
@@ -87,7 +98,6 @@ class NpuCourseApp : Application(), Configuration.Provider {
         // Create the reminder channel eagerly so it is configurable in system settings
         // even while the notification permission is still denied.
         CourseAlarmReceiver.ensureReminderChannel(this)
-        com.example.npucourse.notification.ElectricityBalanceWorker.schedule(this)
         // Periodic patrol repairs alarms wiped by OEM battery managers even when the
         // app is never reopened; the reconcile itself is a no-op when nothing drifted.
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
@@ -118,8 +128,15 @@ class NpuCourseApp : Application(), Configuration.Provider {
                 upgradeStatus = upgradeStatus.copy(database = databaseMigration)
                 _legacyUpgradeStatus.value = upgradeStatus
                 if (!upgradeStatus.blocksDefaultInitialization) {
+                    archiveRepository.cleanupExpiredArchives()
                     val current = semesterRepository.getCurrentSemesterSync()
-                    if (current == null) {
+                    val initialization = getSharedPreferences("timetable_initialization", MODE_PRIVATE)
+                    val hasInitialized = initialization.getBoolean("completed", false)
+                    val semesterCount = database.semesterDao().countSemesters()
+                    if (current == null && semesterCount > 0) {
+                        database.semesterDao().getLatestSemesterSync()?.let { database.semesterDao().setActiveSemester(it.id) }
+                    }
+                    if (current == null && semesterCount == 0 && !hasInitialized) {
                         // NPU 2026-2027 official calendar: autumn week 1 starts Aug 31.
                         val officialFallStart = LocalDate.of(2026, 8, 31)
                             .atStartOfDay(ZoneId.systemDefault())
@@ -136,12 +153,25 @@ class NpuCourseApp : Application(), Configuration.Provider {
                             )
                         )
                     }
+                    check(initialization.edit().putBoolean("completed", true).commit()) { "无法记录课表初始化状态" }
                     reminderCoordinator.start()
+                    _databaseReady.value = true
+                    applicationScope.launch {
+                        semesterRepository.currentSemester
+                            .map { com.example.npucourse.domain.school.SchoolFeatures.forSchool(it?.schoolId).campusLife }
+                            .distinctUntilChanged()
+                            .collect { supported ->
+                                campusLifeAvailable = supported
+                                com.example.npucourse.notification.ElectricityBalanceWorker.schedule(this@NpuCourseApp, supported)
+                            }
+                    }
                 } else {
                     Log.e(TAG, "Default initialization blocked by legacy migration failure")
+                    _initializationError.value = "旧课表迁移未完成，请保留应用数据并检查迁移记录。"
                 }
             } catch (error: Exception) {
                 Log.e(TAG, "Application data initialization failed", error)
+                _initializationError.value = "课表初始化失败，请重新打开应用；原数据已保留。"
                 _legacyUpgradeStatus.value = upgradeStatus.copy(
                     database = LegacyV3MigrationStatus(
                         outcome = com.example.npucourse.data.migration.LegacyV3MigrationOutcome.FAILED,

@@ -21,3 +21,16 @@ keystore.properties
 .login-debug/
 .work/
 dist/
+
+# Local acceptance captures and private school exports must not enter public releases.
+/verify_*.png
+/phone-*.png
+/scratch_screen*.png
+/playwright_screenshot*.png
+/npucourse-ui.xml
+/scratch_window_dump.xml
+/window.xml
+/playwright_page.html
+/uis_page.html
+/app/src/test/resources/nwpu_class_timetable.xls
+/codebase-city/docs/screenshots/03-timeline-early-frame.png

@@ -36,7 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.npucourse.domain.importer.NwpuLoginBrowser
-import com.example.npucourse.domain.importer.CourseImportResolution
+import com.example.npucourse.domain.school.SchoolCatalog
+import com.example.npucourse.ui.components.ImportActionBar
+import androidx.compose.ui.text.style.TextOverflow
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.WeekMode
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
@@ -70,9 +72,17 @@ fun EduImportScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val targetSemester by viewModel.targetSemester.collectAsState()
+    val selectedSchoolId = state.selectedSchoolId ?: targetSemester?.schoolId ?: "nwpu"
+    val onlineImportSupported = com.example.npucourse.domain.school.SchoolFeatures.forSchool(selectedSchoolId).academicBrowser
+    LaunchedEffect(onlineImportSupported, state.selectedTab, state.busy) {
+        if (!onlineImportSupported && state.selectedTab == 0 && !state.busy) viewModel.selectTab(1)
+    }
+    androidx.activity.compose.BackHandler(enabled = state.isImporting) { /* Commit outcome remains visible. */ }
     val allSemesters by viewModel.semesters.collectAsState()
     var targetMenu by remember { mutableStateOf(false) }
     var showClock by remember { mutableStateOf(false) }
+    var showRecords by remember { mutableStateOf(false) }
+    var confirmReplacement by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var browserError by remember { mutableStateOf<String?>(null) }
@@ -115,6 +125,13 @@ fun EduImportScreen(
     LaunchedEffect(state.importSuccess) {
         if (state.importSuccess) onBack()
     }
+    ImportSelectionDialogs(state, viewModel)
+    if (showRecords) ImportRecordsDialog(state.records, onDismiss = { showRecords = false })
+    if (confirmReplacement) AlertDialog(onDismissRequest = { confirmReplacement = false },
+        title = { Text("替换所选课表？") },
+        text = { Text("将替换“${targetSemester?.name.orEmpty()}”的全部课程和本地调课，包括手工添加的课程。\n新结果：${state.previewCourses.size} 条排课，${state.records.count { it.status != com.example.npucourse.domain.importer.ImportedRecordStatus.SCHEDULED || it.warnings.isNotEmpty() }} 条待安排或待修正记录。\n${if (!state.previewComplete) "本次读取不完整，未读入的旧课程也会移除。\n" else ""}替换前的课表会保留30天，可在恢复记录中找回。") },
+        confirmButton = { TextButton(onClick = { confirmReplacement = false; viewModel.confirmImport() }, enabled = state.canConfirm) { Text("确认替换") } },
+        dismissButton = { TextButton(onClick = { confirmReplacement = false }) { Text("取消") } })
     if (showClock && targetSemester != null) com.example.npucourse.ui.screens.settings.CustomScheduleDialog(
         requireNotNull(targetSemester), onDismiss = { showClock = false },
         onSave = { viewModel.saveTargetClock(requireNotNull(targetSemester).id, it) })
@@ -142,7 +159,7 @@ fun EduImportScreen(
         }
     }
 
-    if (state.selectedTab == 1 && state.spreadsheetNeedsWorksheet) {
+    if (state.spreadsheetNeedsWorksheet) {
         AlertDialog(
             onDismissRequest = { if (!state.isReadingFile) viewModel.clearPreview() },
             title = { Text("选择课表工作表") },
@@ -164,7 +181,7 @@ fun EduImportScreen(
         )
     }
 
-    if (state.selectedTab == 1 && state.spreadsheetNeedsWeeks) {
+    if (state.spreadsheetNeedsWeeks) {
         var selectedWeeks by remember(state.spreadsheetTotalWeeks) {
             mutableStateOf(state.spreadsheetSelectedWeeks)
         }
@@ -214,8 +231,13 @@ fun EduImportScreen(
             TopAppBar(
                 title = { Text("导入课表", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, enabled = !state.isImporting) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { showClock = true }, enabled = targetSemester != null && !state.busy) {
+                        Icon(Icons.Outlined.Schedule, contentDescription = "作息时间")
                     }
                 }
             )
@@ -226,28 +248,33 @@ fun EduImportScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    TextButton(onClick = { targetMenu = true }, enabled = !state.isImporting && !state.isReadingFile && !state.isExtracting) {
-                        Text("导入到：${targetSemester?.name ?: "请选择学期"} ▾")
+            Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.medium) {
+                Column {
+                    Box {
+                        TextButton(onClick = { targetMenu = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("导入到：${targetSemester?.name ?: "请选择学期"}", Modifier.weight(1f),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+                        }
+                        DropdownMenu(targetMenu, onDismissRequest = { targetMenu = false }) {
+                            allSemesters.forEach { semester -> DropdownMenuItem(text = { Text(semester.name) },
+                                onClick = { targetMenu = false; viewModel.selectTargetSemester(semester.id) }) }
+                        }
                     }
-                    DropdownMenu(targetMenu, onDismissRequest = { targetMenu = false }) {
-                        allSemesters.forEach { semester -> DropdownMenuItem(text = { Text(semester.name) },
-                            onClick = { targetMenu = false; viewModel.selectTargetSemester(semester.id) }) }
-                    }
+                    SchoolPicker(selectedSchoolId, enabled = targetSemester != null && !state.busy, onSelect = viewModel::selectSchool)
                 }
-                TextButton(onClick = { showClock = true }, enabled = targetSemester != null && !state.isImporting) { Text("作息时间") }
             }
-            TabRow(selectedTabIndex = state.selectedTab) {
+            if (onlineImportSupported) TabRow(selectedTabIndex = state.selectedTab) {
                 Tab(
                     selected = state.selectedTab == 0,
                     onClick = { viewModel.selectTab(0) },
-                    text = { Text("翱翔教务") }
+                    text = { Text(if (selectedSchoolId == "gmu") "教务网页" else "在线导入") }, enabled = !state.busy
                 )
                 Tab(
                     selected = state.selectedTab == 1,
                     onClick = { viewModel.selectTab(1) },
-                    text = { Text("Excel / 日历文件") }
+                    text = { Text("文件导入") }, enabled = !state.busy
                 )
             }
 
@@ -266,7 +293,7 @@ fun EduImportScreen(
                 }
             }
 
-            if (state.selectedTab == 0 && browserError != null) {
+            if (state.selectedTab == 0 && selectedSchoolId == "nwpu" && browserError != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -318,7 +345,7 @@ fun EduImportScreen(
                 }
             }
 
-            if (state.selectedTab == 1 && state.spreadsheetIssues.isNotEmpty()) {
+            if (state.spreadsheetIssues.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -367,138 +394,107 @@ fun EduImportScreen(
                 }
             }
 
-            if (state.previewCourses.isNotEmpty()) {
+            if (state.hasPreview) {
                 // 预览确认导入区
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp)
                 ) {
-                    Text(
-                        text = "识别到 ${state.previewCourses.size} 门课程",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    state.importDiff?.let { diff ->
-                        Text(
-                            text = "新增 ${diff.addedCount} · 更新 ${diff.updatedCount} · 未变 ${diff.unchangedCount} · 移除 ${diff.removedCount}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (diff.removedCount > 0) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                    LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
+                        item {
+                            Column {
                                 Text(
-                                    text = "确认后将移除 ${diff.removedCount} 门不再出现的课程，请先核对预览。",
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(10.dp)
+                                    text = "${state.previewCourses.size} 条排课 · ${state.records.size} 条源记录",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
-                            }
-                        }
-                        if (diff.conflictCount > 0) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
+
+                                state.importDiff?.let { diff ->
                                     Text(
-                                        text = "检测到 ${diff.conflictCount} 处时间冲突，导入后课表将出现重叠：",
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        text = "新增 ${diff.addedCount} · 更新 ${diff.updatedCount} · 未变 ${diff.unchangedCount} · 移除 ${diff.removedCount}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    diff.conflicts.take(3).forEach { conflict ->
-                                        Text(
-                                            text = "周${"一二三四五六日"[conflict.weekday - 1]} 第${conflict.startSection}-${conflict.endSection}节：${conflict.firstCourseName} × ${conflict.secondCourseName}",
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
+                                    if (diff.removedCount > 0) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "确认后将移除 ${diff.removedCount} 门不再出现的课程，请先核对预览。",
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
                                     }
-                                    if (diff.conflictCount > 3) {
-                                        Text(
-                                            text = "另有 ${diff.conflictCount - 3} 处冲突未展开",
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
+                                    if (diff.conflictCount > 0) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Text(
+                                                    text = "检测到 ${diff.conflictCount} 处时间冲突，导入后课表将出现重叠：",
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                diff.conflicts.take(3).forEach { conflict ->
+                                                    Text(
+                                                        text = "周${"一二三四五六日"[conflict.weekday - 1]} 第${conflict.startSection}-${conflict.endSection}节：${conflict.firstCourseName} × ${conflict.secondCourseName}",
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                if (diff.conflictCount > 3) {
+                                                    Text(
+                                                        text = "另有 ${diff.conflictCount - 3} 处冲突未展开",
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
+
+                                if (!state.previewComplete) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "当前来源存在缺失、跳过或未确认的读取范围。你仍可确认替换；未被新结果保留的旧课程会移除。" + state.sourceWarnings.joinToString("\n", prefix = "\n"),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(state.partialReplacementAcknowledged, viewModel::acknowledgePartial, enabled = !state.busy)
+                                        Text("我已核对问题，仍使用当前结果替换", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
                             }
                         }
-                    }
-
-                    if (!state.previewComplete) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "当前来源存在跳过或不完整记录。为避免把缺失记录误判为退课，暂不允许完整替换；请修正来源后重新预览。",
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    LazyColumn(modifier = Modifier.weight(1f)) {
                         if (state.selectedTab == 1) item {
                             Text("文件未注明几点上课时，将采用目标学期的作息。请核对后再导入；单门课程也能在导入后单独改时间。",
                                 style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { showClock = true }) { Text("核对 / 编辑作息时间") }
+                            TextButton(onClick = { showClock = true }, enabled = !state.busy) { Text("作息时间") }
                         }
-                        if (state.importDiff?.manualConflicts.orEmpty().isNotEmpty()) {
-                            item {
-                                Text("学校安排与手动修改有冲突", fontWeight = FontWeight.Bold)
-                                Text("保留本地会保留调课和独立时间；采用学校安排会清除该课程的本地调课。请逐项确认。",
-                                    style = MaterialTheme.typography.bodySmall)
-                                Row {
-                                    TextButton(onClick = { viewModel.resolveAllImportConflicts(CourseImportResolution.KEEP_LOCAL) },
-                                        enabled = !state.isImporting && !state.isResolvingConflicts) { Text("全部保留本地") }
-                                    TextButton(onClick = { viewModel.resolveAllImportConflicts(CourseImportResolution.USE_REMOTE) },
-                                        enabled = !state.isImporting && !state.isResolvingConflicts) { Text("全部采用学校") }
-                                }
-                            }
-                            items(state.importDiff?.manualConflicts.orEmpty(), key = { "conflict-${it.localCourse.id}" }) { conflict ->
-                                val choice = state.conflictResolutions[conflict.localCourse.id]
-                                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                                    Column(Modifier.padding(12.dp)) {
-                                        Text(conflict.localCourse.name, fontWeight = FontWeight.Bold)
-                                        Text("本地：${importCourseDescription(conflict.localCourse)}",
-                                            style = MaterialTheme.typography.bodySmall)
-                                        state.importDiff?.existingOverrides.orEmpty().filter { it.courseId == conflict.localCourse.id }.forEach { change ->
-                                            Text(if (change.isCancelled) "本地调课：第 ${change.week} 周停课" else
-                                                "本地调课：第 ${change.week} 周，星期 ${change.targetDay}，第 ${change.targetStartSection}–${change.targetEndSection} 节，${change.startTime ?: "跟随作息"}${change.endTime?.let { "–$it" }.orEmpty()}，${change.targetRoom.orEmpty()}",
-                                                style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        Text("学校：${conflict.incomingCourse?.let(::importCourseDescription) ?: "本次课表已移除此课程"}",
-                                            style = MaterialTheme.typography.bodySmall)
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            RadioButton(selected = choice == CourseImportResolution.KEEP_LOCAL,
-                                                enabled = !state.isImporting && !state.isResolvingConflicts,
-                                                onClick = { viewModel.resolveImportConflict(conflict.localCourse.id, CourseImportResolution.KEEP_LOCAL) })
-                                            Text("保留本地", style = MaterialTheme.typography.bodySmall)
-                                            RadioButton(selected = choice == CourseImportResolution.USE_REMOTE,
-                                                enabled = !state.isImporting && !state.isResolvingConflicts,
-                                                onClick = { viewModel.resolveImportConflict(conflict.localCourse.id, CourseImportResolution.USE_REMOTE) })
-                                            Text(if (conflict.incomingCourse == null) "确认移除" else "采用学校",
-                                                style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                }
-                            }
-                            item { HorizontalDivider(Modifier.padding(vertical = 12.dp)) }
+                        item {
+                            if (state.records.isNotEmpty()) TextButton(onClick = { showRecords = true }) { Text("导入记录 · 含待安排课程") }
+                            if (state.inspection != null) TextButton(onClick = viewModel::requestMapping, enabled = !state.busy) { Text("调整字段映射") }
                         }
                         itemsIndexed(
                             state.previewCourses,
@@ -522,35 +518,22 @@ fun EduImportScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(
+                    ImportActionBar(
+                        label = if (state.isImporting) "正在保存" else "替换所选课表",
+                        onClick = { confirmReplacement = true }, enabled = state.canConfirm, busy = state.isImporting
+                    ) {
+                        TextButton(
                             onClick = { viewModel.clearPreview() },
-                            enabled = !state.isImporting,
-                            modifier = Modifier.weight(1f)
+                            enabled = !state.busy
                         ) {
                             Text("重新导入")
                         }
-                        Button(
-                            onClick = viewModel::confirmImport,
-                            enabled = !state.isImporting && !state.isResolvingConflicts && state.previewComplete &&
-                                state.importDiff?.manualConflicts.orEmpty().all { it.localCourse.id in state.conflictResolutions },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (state.isImporting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text("确认存入课表")
-                            }
-                        }
                     }
                 }
-            } else if (state.selectedTab == 0) {
+            } else if (onlineImportSupported && state.selectedTab == 0 && selectedSchoolId != "nwpu") {
+                SchoolBrowserPanel(schoolId = selectedSchoolId, busy = state.busy,
+                    onExtract = viewModel::extractFromWebView, onFiles = { viewModel.selectTab(1) }, onNavigate = viewModel::clearPreview)
+            } else if (onlineImportSupported && state.selectedTab == 0) {
                 if (showNativeLogin) NwpuNativeLoginPanel(webViewRef, loginPageLoading,
                     onSubmitted = { showNativeLogin = false; nativeLoginSubmitted = true },
                     onError = { browserError = it })
@@ -779,121 +762,54 @@ fun EduImportScreen(
                     }
                 }
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shadowElevation = 8.dp
+                ImportActionBar(
+                    label = if (state.isExtracting) "正在读取" else "读取课表",
+                    onClick = { webViewRef?.let { viewModel.extractFromWebView(it) } },
+                    enabled = !mainFrameFailed && !loginPageLoading && !loginPageBlocked,
+                    busy = state.isExtracting
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        if (showLoginOptions) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            TextButton(
-                                onClick = { showNativeLogin = true; requestLoginMode("1") },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("账号密码") }
-                            TextButton(
-                                onClick = { requestLoginMode("2") },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("手机验证码") }
-                            TextButton(
-                                onClick = {
-                                    browserError = null
-                                    webViewRef?.loadUrl(NWPU_WECHAT_LOGIN_URL)
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("微信登录") }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { requestLoginMode("3") }, modifier = Modifier.weight(1f)) { Text("校园 App 扫码") }
-                            TextButton(onClick = { if (!openExternalUri(context, Uri.parse(NWPU_LOGIN_URL))) browserError = "未找到浏览器" }, modifier = Modifier.weight(1f)) { Text("浏览器打开") }
-                            TextButton(onClick = { browserError = null; webViewRef?.loadUrl(NWPU_LOGIN_URL) }, modifier = Modifier.weight(1f)) { Text("重开登录页") }
-                        }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showLoginOptions = !showLoginOptions }) { Text(if (showLoginOptions) "收起" else "登录方式") }
-                            TextButton(onClick = { browserError = null; webViewRef?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL) }, modifier = Modifier.weight(1f)) { Text("我的课表") }
-                            Button(
-                                onClick = { webViewRef?.let { viewModel.extractFromWebView(it) } },
-                                enabled = !state.isExtracting && !mainFrameFailed && !loginPageLoading && !loginPageBlocked
-                            ) {
-                                if (state.isExtracting) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary)
-                                } else {
-                                    Text("读取课表")
-                                }
-                            }
+                    Box {
+                        TextButton(onClick = { showLoginOptions = true }, enabled = !state.busy) { Text("登录选项") }
+                        DropdownMenu(showLoginOptions, onDismissRequest = { showLoginOptions = false }) {
+                            DropdownMenuItem(text = { Text("账号密码登录") }, onClick = {
+                                showLoginOptions = false; showNativeLogin = true; requestLoginMode("1")
+                            })
+                            DropdownMenuItem(text = { Text("手机验证码登录") }, onClick = {
+                                showLoginOptions = false; showNativeLogin = false; requestLoginMode("2")
+                            })
+                            DropdownMenuItem(text = { Text("微信登录") }, onClick = {
+                                showLoginOptions = false; showNativeLogin = false
+                                browserError = null; webViewRef?.loadUrl(NWPU_WECHAT_LOGIN_URL)
+                            })
+                            DropdownMenuItem(text = { Text("校园 App 扫码登录") }, onClick = {
+                                showLoginOptions = false; showNativeLogin = false; requestLoginMode("3")
+                            })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("重新打开登录页") }, onClick = {
+                                showLoginOptions = false; browserError = null; webViewRef?.loadUrl(NWPU_LOGIN_URL)
+                            })
+                            DropdownMenuItem(text = { Text("在浏览器中打开") }, onClick = {
+                                showLoginOptions = false
+                                if (!openExternalUri(context, Uri.parse(NWPU_LOGIN_URL))) browserError = "未找到浏览器"
+                            })
                         }
                     }
+                    TextButton(onClick = { browserError = null; webViewRef?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL) },
+                        enabled = !state.busy) { Text("我的课表") }
                 }
             } else {
-                // 选项 2: ICS 文件导入
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "支持 QMplus / Canvas / Outlook 的 .ics，以及 Excel .xlsx / .xls / CSV 课表",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "将下载的 .ics 文件直接导入，自动匹配作息与周次",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Button(
-                            onClick = { filePicker.launch("text/calendar") },
-                            enabled = !state.isReadingFile
-                        ) {
-                            if (state.isReadingFile) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
-                                Icon(Icons.Outlined.FileOpen, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("选择 .ics 日历文件")
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = {
-                                spreadsheetPicker.launch(
-                                    arrayOf(
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "application/vnd.ms-excel",
-                                        "application/CDFV2",
-                                        "text/csv",
-                                        "text/plain",
-                                        "application/octet-stream"
-                                    )
-                                )
-                            },
-                            enabled = !state.isReadingFile
-                        ) {
-                            Icon(Icons.Outlined.TableView, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("选择 Excel / CSV 课表")
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "支持 .xlsx / .xls / CSV 课表：课程列表，或星期为列、节次为行的矩阵表（含纵向合并与教务系统导出格式）。矩阵单元格可写“课程名@教室”，另起一行写周次；教务导出格式为“课程/课程号/(1-2节)周次/教室/教师”。未注明周次时会请你选择，确认前不会保存。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                FileImportPanel(
+                    busy = state.isReadingFile,
+                    enabled = targetSemester != null && !state.busy,
+                    onCalendar = { filePicker.launch("text/calendar") },
+                    onSpreadsheet = {
+                        spreadsheetPicker.launch(arrayOf(
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "application/vnd.ms-excel", "application/CDFV2",
+                            "text/csv", "text/plain", "application/octet-stream"
+                        ))
                     }
-                }
+                )
             }
         }
     }

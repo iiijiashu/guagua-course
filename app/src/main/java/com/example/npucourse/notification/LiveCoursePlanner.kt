@@ -52,4 +52,3 @@ internal object LiveCoursePlanner {
         return LiveCoursePlan(card, nextChange)
     }
 }
-

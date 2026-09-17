@@ -21,10 +21,15 @@ import kotlinx.coroutines.CancellationException
 
 class ElectricityBalanceWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        val app = applicationContext as com.example.npucourse.NpuCourseApp
+        if (!app.databaseReady.value) return Result.retry()
+        val semester = app.semesterRepository.getCurrentSemesterSync()
+        if (!com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).campusLife) return Result.success()
         val repository = OfficialCampusLifeRepository(applicationContext)
         if (!repository.store.remindersEnabled || repository.store.selection == null) return Result.success()
         return try {
             val result = repository.electricity()
+            if (app.semesterRepository.getCurrentSemesterSync() != semester) return Result.success()
             repository.store.lastElectricityError = null
             notifyIfLow(applicationContext, result)
             Result.success()
@@ -36,12 +41,18 @@ class ElectricityBalanceWorker(context: Context, params: WorkerParameters) : Cor
     }
     companion object {
         private const val CHANNEL = "dorm_electricity"
-        fun schedule(context: Context) {
+        fun schedule(context: Context, supported: Boolean = (context.applicationContext as com.example.npucourse.NpuCourseApp).campusLifeAvailable) {
+            if (!supported) {
+                WorkManager.getInstance(context).cancelUniqueWork("dorm-electricity-balance")
+                context.getSystemService(NotificationManager::class.java)?.cancel(410)
+                return
+            }
             WorkManager.getInstance(context).enqueueUniquePeriodicWork("dorm-electricity-balance", ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<ElectricityBalanceWorker>(6, TimeUnit.HOURS)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build())
         }
         fun notifyIfLow(context: Context, balance: CampusBalance) = synchronized(com.example.npucourse.data.preferences.CampusLifeStore.ELECTRICITY_LOCK) {
+            if (!(context.applicationContext as com.example.npucourse.NpuCourseApp).campusLifeAvailable) return@synchronized
             val store = com.example.npucourse.data.preferences.CampusLifeStore(context)
             if (!LowElectricityPolicy.matchesSelection(balance, store.selection)) return@synchronized
             val today = LocalDate.now().toString()

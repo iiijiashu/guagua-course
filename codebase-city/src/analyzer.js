@@ -442,16 +442,40 @@ class Analyzer {
       }
     }
     const fileCommits = {};
+    let fileCommitsExact = false;
     if (headFrame) {
-      for (const p of headFrame.paths) {
-        const h = history.get(p);
-        if (h) fileCommits[p] = { commits: h.commits, lastSubject: h.lastSubject, lastAuthor: h.lastAuthor, list: h.list };
+      const MAX_EXACT = 400;
+      if (headFrame.paths.length <= MAX_EXACT) {
+        // exact per-file history via `git log -- <path>` (matches what a user
+        // sees with default history simplification, including merge edits)
+        fileCommitsExact = true;
+        const exact = await this.exactFileHistory(headFrame.paths);
+        for (const [p, eh] of exact) {
+          fileCommits[p] = {
+            commits: eh.commits,
+            lastSubject: eh.last ? eh.last.subject : null,
+            lastAuthor: eh.last ? eh.last.author : null,
+            list: eh.list,
+          };
+          const i = headFrame.paths.indexOf(p);
+          if (i >= 0) {
+            headFrame.files[i].commits = eh.commits;
+            if (eh.last) headFrame.files[i].lastMod = eh.last.date;
+          }
+        }
+      } else {
+        // very large repo: fall back to the single-pass replay approximation
+        for (const p of headFrame.paths) {
+          const h = history.get(p);
+          if (h) fileCommits[p] = { commits: h.commits, lastSubject: h.lastSubject, lastAuthor: h.lastAuthor, list: h.list };
+        }
       }
     }
 
     return {
       repo: { path: this.toplevel, name: path.basename(this.toplevel), branch, head: headSha, analyzedAt: new Date().toISOString() },
       coverageMode: mode,
+      fileCommitsExact,
       purposes,
       fileCommits,
       commits: commits.map((c) => ({ sha: c.sha.slice(0, 8), date: c.date, author: c.author, subject: c.subject })),
@@ -679,6 +703,44 @@ class Analyzer {
       cycles: sccs.map((c) => c.map((i) => paths[i])),
       totals,
     };
+  }
+
+  /**
+   * Exact per-file commit history via one `git log -- <path>` call per file.
+   * Matches `git log` semantics exactly (default history simplification,
+   * merge resolutions included).
+   */
+  async exactFileHistory(paths) {
+    const out = new Map();
+    const BATCH = 8;
+    for (let i = 0; i < paths.length; i += BATCH) {
+      const chunk = paths.slice(i, i + BATCH);
+      await Promise.all(chunk.map(async (p) => {
+        try {
+          const raw = await run(
+            ['log', '--date=iso-strict',
+              '--pretty=format:%x02%H%x02%ad%x02%an%x02%s', '--', p],
+            this.repoPath, 120000
+          );
+          const list = [];
+          let count = 0;
+          let last = null;
+          for (const line of raw.split('\n')) {
+            if (!line.trim()) continue;
+            const [sha, date, author, subject] = line.replace(/^\u0002/, '').split('\u0002');
+            count++;
+            const entry = { sha: (sha || '').slice(0, 8), date, author, subject };
+            if (!last) last = entry;
+            if (list.length < HISTORY_CAP) list.push(entry);
+          }
+          out.set(p, { commits: count, last, list });
+        } catch {
+          // path with no history (e.g. untracked in working tree frame)
+          out.set(p, { commits: 0, last: null, list: [] });
+        }
+      }));
+    }
+    return out;
   }
 
   /** Look for real coverage reports (lcov / jacoco) in the working tree. */

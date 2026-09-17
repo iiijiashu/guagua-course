@@ -33,6 +33,9 @@ interface SemesterDao {
     @Query("SELECT * FROM semesters WHERE id = :id LIMIT 1")
     suspend fun getSemesterById(id: Long): SemesterEntity?
 
+    @Query("SELECT * FROM semesters ORDER BY id DESC LIMIT 1")
+    suspend fun getLatestSemesterSync(): SemesterEntity?
+
     @Query("SELECT * FROM semesters WHERE id = :id LIMIT 1")
     fun observeSemester(id: Long): Flow<SemesterEntity?>
 

@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by settingsRepo.settingsFlow.collectAsState(initial = AppSettings())
+            val databaseReady by app.databaseReady.collectAsState()
+            val initializationError by app.initializationError.collectAsState()
 
             NpuCourseTheme(
                 themeMode = settings.themeMode,
@@ -89,6 +91,15 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = settings.useDynamicColor
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                    if (!databaseReady) {
+                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                            if (initializationError == null) androidx.compose.material3.CircularProgressIndicator()
+                            else androidx.compose.material3.Text(initializationError.orEmpty())
+                        }
+                        return@Surface
+                    }
+                    val activeSemester by semesterRepo.currentSemester.collectAsState(initial = null)
+                    val schoolFeatures = com.example.npucourse.domain.school.SchoolFeatures.forSchool(activeSemester?.schoolId)
                     val navController = rememberNavController()
 
                     NavHost(
@@ -103,7 +114,8 @@ class MainActivity : ComponentActivity() {
                                         courseRepo,
                                         courseOverrideRepo,
                                         semesterRepo,
-                                        settingsRepo
+                                        settingsRepo,
+                                        app.archiveRepository
                                     )
                                 }
                             )
@@ -111,7 +123,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel = screenViewModel,
                                 onNavigateToImport = { navController.navigate(Screen.Importer) },
                                 onNavigateToClassroom = {
-                                    navController.navigate(Screen.EmptyClassroom)
+                                    if (schoolFeatures.officialClassrooms) navController.navigate(Screen.EmptyClassroom)
                                 },
                                 onNavigateToExam = { navController.navigate(Screen.Exam) },
                                 onNavigateToGroupFreeTime = {
@@ -161,7 +173,8 @@ class MainActivity : ComponentActivity() {
                         composable<Screen.Importer> {
                             val screenViewModel: EduImportViewModel = viewModel(
                                 factory = simpleViewModelFactory {
-                                    EduImportViewModel(courseRepo, semesterRepo, settingsRepo)
+                                    EduImportViewModel(semesterRepo, settingsRepo, app.archiveRepository,
+                                        com.example.npucourse.data.preferences.SpreadsheetMappingStore(this@MainActivity))
                                 }
                             )
                             EduImportScreen(
@@ -172,6 +185,10 @@ class MainActivity : ComponentActivity() {
 
                         // 4. 西工大空闲自习教室查询
                         composable<Screen.EmptyClassroom> {
+                            if (!schoolFeatures.officialClassrooms) {
+                                UnsupportedSchoolFeature { navController.popBackStack() }
+                                return@composable
+                            }
                             val screenViewModel: EmptyClassroomViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     EmptyClassroomViewModel(com.example.npucourse.data.repository.OfficialClassroomRepository(app), settings.defaultCampus.displayName)
@@ -230,11 +247,15 @@ class MainActivity : ComponentActivity() {
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() },
                                 onNavigateToShare = { navController.navigate(Screen.ShareExport) },
-                                onNavigateToCampusLife = { navController.navigate("campus-life") }
+                                onNavigateToCampusLife = { if (schoolFeatures.campusLife) navController.navigate("campus-life") }
                             )
                         }
 
                         composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {
+                            if (!schoolFeatures.campusLife) {
+                                UnsupportedSchoolFeature { navController.popBackStack() }
+                                return@composable
+                            }
                             com.example.npucourse.ui.screens.campuslife.CampusLifeScreen(onBack = { navController.popBackStack() })
                         }
 
@@ -291,6 +312,16 @@ class MainActivity : ComponentActivity() {
         const val RUNTIME_FLAGS_PREFS = "runtime_flags"
         const val KEY_ASKED_POST_NOTIFICATIONS = "asked_post_notifications"
         const val LIVE_CAPSULE_REFRESH_MILLIS = 30_000L
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun UnsupportedSchoolFeature(onBack: () -> Unit) {
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            androidx.compose.material3.Text("当前课表所属学校暂不支持此功能")
+            androidx.compose.material3.TextButton(onClick = onBack) { androidx.compose.material3.Text("返回") }
+        }
     }
 }
 

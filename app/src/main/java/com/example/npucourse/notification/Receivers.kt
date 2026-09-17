@@ -55,7 +55,7 @@ class CourseAlarmReceiver : BroadcastReceiver() {
                     },
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "西工大课程临课前提醒与教室提示"
+                    description = "当前课表的课前提醒与教室提示"
                     enableVibration(settings.reminderVibrationEnabled)
                     setSound(
                         if (settings.reminderSoundEnabled) Settings.System.DEFAULT_NOTIFICATION_URI else null,

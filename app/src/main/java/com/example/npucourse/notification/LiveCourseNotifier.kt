@@ -27,6 +27,14 @@ object LiveCourseNotifier {
     private const val LIVE_NOTIF_ID = 8888
     internal const val ACTION_TRANSITION = "com.example.npucourse.LIVE_COURSE_TRANSITION"
 
+    fun canShowNotifications(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return manager.getNotificationChannel(LIVE_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun cancelLiveCapsule(context: Context) {
         context.getSystemService(NotificationManager::class.java)?.cancel(LIVE_NOTIF_ID)
     }
@@ -74,11 +82,7 @@ object LiveCourseNotifier {
     )
 
     private fun show(context: Context, card: LiveCourseCard?, nowMillis: Long, nextChangeMillis: Long) {
-        if (card == null ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ||
-            !NotificationManagerCompat.from(context).areNotificationsEnabled()
-        ) {
+        if (card == null || !canShowNotifications(context)) {
             cancelLiveCapsule(context)
             return
         }

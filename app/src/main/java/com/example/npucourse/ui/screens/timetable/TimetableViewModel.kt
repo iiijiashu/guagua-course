@@ -8,6 +8,11 @@ import com.example.npucourse.data.preferences.SettingsRepository
 import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
+import com.example.npucourse.data.repository.TimetableArchiveRepository
+import com.example.npucourse.domain.importer.ImportedRecord
+import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseOverride
@@ -27,18 +32,24 @@ data class TimetableUiState(
     val overrides: List<CourseOverride> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val selectedCourseForDetail: Course? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val importRecords: List<ImportedRecord> = emptyList(),
+    val actionError: String? = null,
+    val actionBusy: Boolean = false
 )
 
 class TimetableViewModel(
     private val courseRepository: CourseRepository,
     private val courseOverrideRepository: CourseOverrideRepository,
     private val semesterRepository: SemesterRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val archiveRepository: TimetableArchiveRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TimetableUiState())
     val uiState: StateFlow<TimetableUiState> = _uiState.asStateFlow()
+    val archives = archiveRepository.observeArchives()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** 全部学期（按开学时间倒序），供顶栏学期切换菜单使用。 */
     val semesters: StateFlow<List<Semester>> = semesterRepository.allSemesters
@@ -54,10 +65,9 @@ class TimetableViewModel(
         viewModelScope.launch {
             combine(
                 semesterRepository.allSemesters,
-                settingsRepository.browsingSemesterId,
                 settingsRepository.settingsFlow
-            ) { all, browsingId, settings ->
-                Triple(all.firstOrNull { it.id == browsingId } ?: all.firstOrNull { it.isCurrent } ?: all.firstOrNull(),
+            ) { all, settings ->
+                Triple(all.firstOrNull { it.isCurrent },
                     all.firstOrNull { it.isCurrent }?.id, settings)
             }.flatMapLatest { (semester, activeId, settings) ->
                 if (semester == null) {
@@ -65,14 +75,19 @@ class TimetableViewModel(
                 } else {
                     combine(
                         courseRepository.getCoursesBySemester(semester.id),
-                        courseOverrideRepository.getOverridesBySemester(semester.id)
-                    ) { courses, overrides ->
+                        courseOverrideRepository.getOverridesBySemester(semester.id),
+                        archiveRepository.observeImportRecords(semester.id).distinctUntilChanged().map { records ->
+                            runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<List<ImportedRecord>>(records) }
+                        }.flowOn(Dispatchers.Default)
+                    ) { courses, overrides, decoded ->
                         TimetableData(
                             semester = semester,
                             activeSemesterId = activeId,
                             settings = settings,
                             courses = courses,
-                            overrides = overrides
+                            overrides = overrides,
+                            importRecords = decoded.getOrDefault(emptyList()),
+                            recordsError = if (decoded.isFailure) "导入原始记录无法读取；课程仍可使用，原始记录已保留。" else null
                         )
                     }
                 }
@@ -82,7 +97,9 @@ class TimetableViewModel(
                     if (semester == null) {
                         TimetableUiState(
                             settings = data.settings,
-                            isLoading = false
+                            isLoading = false,
+                            actionError = previous.actionError,
+                            actionBusy = previous.actionBusy
                         )
                     } else {
                         val realWeek = calculateCurrentWeek(semester)
@@ -98,6 +115,10 @@ class TimetableViewModel(
                             currentRealWeek = realWeek,
                             courses = data.courses,
                             overrides = data.overrides,
+                            importRecords = data.importRecords,
+                            actionError = data.recordsError ?: previous.actionError?.takeUnless {
+                                it == "导入原始记录无法读取；课程仍可使用，原始记录已保留。"
+                            },
                             settings = data.settings,
                             selectedCourseForDetail = previous.selectedCourseForDetail?.let { selected ->
                                 selected.takeIf { data.courses.any { it.id == selected.id } }
@@ -117,9 +138,10 @@ class TimetableViewModel(
         }
     }
 
-    /** Browsing is deliberately independent of the semester used by reminders/widgets. */
+    /** One active timetable drives browsing, Today, widgets, and reminder reconciliation. */
     fun switchSemester(id: Long) {
-        viewModelScope.launch {
+        performAction {
+            semesterRepository.setActiveSemester(id)
             settingsRepository.setBrowsingSemester(id)
         }
     }
@@ -140,21 +162,47 @@ class TimetableViewModel(
         startMillis: Long,
         totalWeeks: Int,
         campus: CampusType,
-        scheduleProfile: ScheduleProfile
+        scheduleProfile: ScheduleProfile,
+        schoolId: String = "nwpu",
+        className: String = ""
     ) {
-        viewModelScope.launch {
+        performAction {
             val id = semesterRepository.insertSemester(
                 Semester(
                     name = name.trim().take(60).ifBlank { "新学期" },
                     startMillis = startMillis,
                     campus = campus,
                     scheduleProfile = scheduleProfile,
+                    customSchedule = if (scheduleProfile == ScheduleProfile.CUSTOM)
+                        com.example.npucourse.domain.model.ScheduleConfig.customScheduleTemplate else emptyList(),
                     totalWeeks = totalWeeks.coerceIn(1, 30),
-                    isCurrent = false
+                    isCurrent = false,
+                    schoolId = schoolId,
+                    className = className.trim().take(120)
                 )
             )
-            if (semesterRepository.getCurrentSemesterSync() == null) semesterRepository.setActiveSemester(id)
+            semesterRepository.setActiveSemester(id)
             settingsRepository.setBrowsingSemester(id)
+        }
+    }
+
+    fun deleteTimetable(id: Long) = performAction { archiveRepository.deleteSemester(id) }
+    fun restoreTimetable(id: String) = performAction {
+        val restored = archiveRepository.restoreArchive(id)
+        semesterRepository.setActiveSemester(restored)
+        settingsRepository.setBrowsingSemester(restored)
+    }
+    fun permanentlyDeleteArchive(id: String) = performAction { archiveRepository.permanentlyDeleteArchive(id) }
+    fun refreshArchives() = performAction { archiveRepository.cleanupExpiredArchives() }
+    fun dismissActionError() { _uiState.update { it.copy(actionError = null) } }
+    private fun performAction(block: suspend () -> Unit) {
+        if (_uiState.value.actionBusy) return
+        _uiState.update { it.copy(actionBusy = true, actionError = null) }
+        viewModelScope.launch {
+            try { block() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { _uiState.update { it.copy(actionError = error.message ?: "课表操作失败，请重试") } }
+            finally { _uiState.update { it.copy(actionBusy = false) } }
         }
     }
 
@@ -174,7 +222,9 @@ private data class TimetableData(
     val settings: AppSettings,
     val activeSemesterId: Long? = null,
     val courses: List<Course> = emptyList(),
-    val overrides: List<CourseOverride> = emptyList()
+    val overrides: List<CourseOverride> = emptyList(),
+    val importRecords: List<ImportedRecord> = emptyList(),
+    val recordsError: String? = null
 )
 
 private fun calculateCurrentWeek(

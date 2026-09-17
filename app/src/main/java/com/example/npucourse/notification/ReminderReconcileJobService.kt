@@ -188,4 +188,3 @@ private fun String?.toReminderReconcileTriggerOrDefault(): ReminderReconcileTrig
     this?.let { raw ->
         runCatching { ReminderReconcileTrigger.valueOf(raw) }.getOrNull()
     } ?: ReminderReconcileTrigger.APP_DATA_CHANGE
-

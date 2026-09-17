@@ -17,6 +17,7 @@ class ReminderPatrolWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = try {
+        (applicationContext as com.example.npucourse.NpuCourseApp).archiveRepository.cleanupExpiredArchives()
         ReminderReconcileRunner.run(applicationContext, ReminderReconcileTrigger.PERIODIC_PATROL)
         Result.success()
     } catch (cancelled: CancellationException) {

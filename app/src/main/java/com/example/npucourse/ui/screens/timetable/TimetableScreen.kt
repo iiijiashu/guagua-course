@@ -136,6 +136,8 @@ fun TimetableScreen(
     var weeksExpanded by remember { mutableStateOf(false) }
     var semestersExpanded by remember { mutableStateOf(false) }
     var showCreateSemester by remember { mutableStateOf(false) }
+    var showManageTimetables by remember { mutableStateOf(false) }
+    var showImportRecords by remember { mutableStateOf(false) }
     var showCustomSchedule by remember { mutableStateOf(false) }
     val semesters by viewModel.semesters.collectAsState()
     Scaffold(
@@ -143,20 +145,10 @@ fun TimetableScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column(Modifier.clickable { weeksExpanded = !weeksExpanded }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "第 ${state.selectedWeek} 周",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = "选择周次", modifier = Modifier.size(20.dp))
-                        }
                         Box {
                             SemesterSwitcherAnchor(
                                 semesterName = semester?.name ?: "我的课表",
+                                weekLabel = "第 ${state.selectedWeek} 周",
                                 onClick = { semestersExpanded = !semestersExpanded }
                             )
                             SemesterDropdownMenu(
@@ -165,10 +157,11 @@ fun TimetableScreen(
                                 activeSemesterId = semester?.id,
                                 onDismiss = { semestersExpanded = false },
                                 onSelect = { viewModel.switchSemester(it) },
-                                onCreate = { showCreateSemester = true }
+                                onCreate = { showCreateSemester = true },
+                                onManage = { viewModel.refreshArchives(); showManageTimetables = true },
+                                onChooseWeek = { weeksExpanded = true }
                             )
                         }
-                    }
                 },
                 actions = {
                     if (semester != null) IconButton(onClick = { onEditCourse(0L, semester.id, state.selectedWeek) }) {
@@ -185,8 +178,13 @@ fun TimetableScreen(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false }
                         ) {
+                            DropdownMenuItem(text = { Text("导入记录") },
+                                leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
+                                trailingIcon = { Text("${state.importRecords.size}", style = MaterialTheme.typography.labelSmall) }, onClick = {
+                                moreMenuExpanded = false; showImportRecords = true
+                            }, enabled = state.importRecords.isNotEmpty())
                             DropdownMenuItem(
-                                text = { Text("同步课表") },
+                                text = { Text("导入课表") },
                                 leadingIcon = { Icon(Icons.Outlined.Sync, contentDescription = null) },
                                 onClick = {
                                     moreMenuExpanded = false
@@ -194,9 +192,11 @@ fun TimetableScreen(
                                 }
                             )
                             if (semester != null) DropdownMenuItem(
-                                text = { Text("编辑本学期作息") },
+                                text = { Text("作息时间") },
+                                leadingIcon = { Icon(Icons.Outlined.Schedule, contentDescription = null) },
                                 onClick = { moreMenuExpanded = false; showCustomSchedule = true }
                             )
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("考试安排") },
                                 leadingIcon = { Icon(Icons.Outlined.Assignment, contentDescription = null) },
@@ -213,7 +213,7 @@ fun TimetableScreen(
                                     onNavigateToGroupFreeTime()
                                 }
                             )
-                            DropdownMenuItem(
+                            if (com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).officialClassrooms) DropdownMenuItem(
                                 text = { Text("空教室") },
                                 leadingIcon = { Icon(Icons.Outlined.MeetingRoom, contentDescription = null) },
                                 onClick = {
@@ -221,6 +221,7 @@ fun TimetableScreen(
                                     onNavigateToClassroom()
                                 }
                             )
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("设置") },
                                 leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
@@ -379,14 +380,20 @@ fun TimetableScreen(
     if (showCreateSemester) {
         CreateSemesterDialog(
             onDismiss = { showCreateSemester = false },
-            onCreate = { name, startMillis, totalWeeks, campus, profile ->
+            onCreate = { name, startMillis, totalWeeks, campus, profile, schoolId, className ->
                 showCreateSemester = false
-                viewModel.createSemester(name, startMillis, totalWeeks, campus, profile)
+                viewModel.createSemester(name, startMillis, totalWeeks, campus, profile, schoolId, className)
             }
         )
     }
     if (showCustomSchedule && semester != null) com.example.npucourse.ui.screens.settings.CustomScheduleDialog(
         semester, onDismiss = { showCustomSchedule = false }, onSave = { viewModel.saveCustomSchedule(it) })
+    if (showManageTimetables) TimetableManagerDialog(viewModel, onDismiss = { showManageTimetables = false },
+        onCreate = { showManageTimetables = false; showCreateSemester = true })
+    if (showImportRecords) com.example.npucourse.ui.screens.importer.ImportRecordsDialog(state.importRecords, onDismiss = { showImportRecords = false })
+    if (state.actionError != null) AlertDialog(onDismissRequest = viewModel::dismissActionError,
+        title = { Text("课表操作未完成") }, text = { Text(state.actionError.orEmpty()) },
+        confirmButton = { TextButton(onClick = viewModel::dismissActionError) { Text("知道了") } })
 }
 
 @Composable
@@ -659,7 +666,7 @@ fun TimetableGrid(
                 val coursesOnDay = dayItems.getValue(day)
                 val groups = conflictGroups.getValue(day)
 
-                BoxWithConstraints(
+                Box(
                     modifier = Modifier
                         .width(dayWidth)
                         .height(offsets.last())

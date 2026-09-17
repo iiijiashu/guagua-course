@@ -9,6 +9,7 @@ import com.example.npucourse.data.local.dao.CourseOverrideDao
 import com.example.npucourse.data.local.dao.ClassroomDao
 import com.example.npucourse.data.local.dao.ExamDao
 import com.example.npucourse.data.local.dao.SemesterDao
+import com.example.npucourse.data.local.dao.TimetableArchiveDao
 import com.example.npucourse.data.local.entity.CourseEntity
 import com.example.npucourse.data.local.entity.CourseOverrideEntity
 import com.example.npucourse.data.local.entity.ClassroomInventoryEntity
@@ -18,6 +19,8 @@ import com.example.npucourse.data.local.entity.ClassroomSyncMetadataEntity
 import com.example.npucourse.data.local.entity.ClassroomSnapshotRoomEntity
 import com.example.npucourse.data.local.entity.ExamEntity
 import com.example.npucourse.data.local.entity.SemesterEntity
+import com.example.npucourse.data.local.entity.TimetableArchiveEntity
+import com.example.npucourse.data.local.entity.TimetableImportRecordEntity
 
 @Database(
     entities = [
@@ -29,9 +32,11 @@ import com.example.npucourse.data.local.entity.SemesterEntity
         ClassroomOccupancySnapshotEntity::class,
         ClassroomSnapshotRoomEntity::class,
         ClassroomOccupancyEntity::class,
-        ClassroomSyncMetadataEntity::class
+        ClassroomSyncMetadataEntity::class,
+        TimetableImportRecordEntity::class,
+        TimetableArchiveEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,6 +46,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun examDao(): ExamDao
     abstract fun courseOverrideDao(): CourseOverrideDao
     abstract fun classroomDao(): ClassroomDao
+    abstract fun timetableArchiveDao(): TimetableArchiveDao
 
     companion object {
         @Volatile
@@ -53,7 +59,13 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "npucourse_pro.db"
                 )
-                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
+                    )
                     .build()
                 INSTANCE = instance
                 instance

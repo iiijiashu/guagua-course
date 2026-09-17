@@ -4,6 +4,8 @@ import com.example.npucourse.domain.importer.SpreadsheetFormatException
 import com.example.npucourse.domain.importer.SpreadsheetTimetableParser
 import com.example.npucourse.domain.model.WeekMode
 import java.io.ByteArrayInputStream
+import java.io.File
+import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,16 +17,18 @@ import org.junit.Test
  */
 class NwpuXlsTimetableParserTest {
 
-    private fun parseFixture(selectedWeeks: Set<Int>? = (1..19).toSet()) =
-        SpreadsheetTimetableParser.parse(
-            requireNotNull(javaClass.classLoader.getResourceAsStream("nwpu_class_timetable.xls")) {
-                "missing test fixture nwpu_class_timetable.xls"
-            },
+    private fun parseFixture(selectedWeeks: Set<Int>? = (1..19).toSet()): com.example.npucourse.domain.importer.SpreadsheetParseResult {
+        val input = System.getenv("NPUCOURSE_NWPU_CLASS_XLS")?.let { File(it).inputStream() }
+            ?: javaClass.classLoader?.getResourceAsStream("nwpu_class_timetable.xls")
+        assumeTrue("Set NPUCOURSE_NWPU_CLASS_XLS to an authorized local NWPU class workbook", input != null)
+        return requireNotNull(input).use { SpreadsheetTimetableParser.parse(
+            it,
             semesterId = 42,
             totalWeeks = 19,
             maxSection = 12,
             selectedWeeks = selectedWeeks
-        )
+        ) }
+    }
 
     @Test
     fun realNwpuExportProducesEveryMeetingWithoutIssues() {

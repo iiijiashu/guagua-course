@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.*
+import kotlinx.serialization.decodeFromString
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -24,6 +25,7 @@ class OfficialClassroomTest {
         assertTrue(free.all { it.id in ids && it.campusId == 3L && it.buildingId == 147L })
         assertTrue(OfficialClassroomParser.buildings(fixture("live-buildings.json")).any { it.id == 147L })
         assertEquals((1..13).map(Int::toString), OfficialClassroomParser.units(fixture("live-units.json")).map { it.id })
+        assertEquals("AFTERNOON", OfficialClassroomParser.units(fixture("live-units.json")).single { it.id == "5" }.dayPart)
     }
     @Test fun mismatchedCampusOrBuildingIsRejectedBeforeDisplayingRooms() {
         for (wrong in listOf(query.copy(campusId = 2), query.copy(buildingId = 146))) {
@@ -74,6 +76,11 @@ class OfficialClassroomTest {
         cache.write(OfficialClassroomSnapshot(query, 1000, emptyList(), 46))
         directory.listFiles()!!.single().writeText("not-json")
         assertNull(cache.read(query))
+    }
+    @Test fun olderSavedUnitsWithoutDayPartRemainReadable() {
+        val old = OfficialClassroomParser.json.decodeFromString<OfficialClassroomUnit>("""{"id":"5","name":"午间课","time":"12:20-13:05"}""")
+        assertNull(old.dayPart)
+        assertEquals(setOf("5"), ClassroomTimeSelection.preset(listOf(old), ClassroomPeriod.AFTERNOON))
     }
     @Test fun cancellationKeepsOnlyCompletedExactQueries() = runBlocking {
         val completed = mutableListOf<OfficialClassroomQuery>()

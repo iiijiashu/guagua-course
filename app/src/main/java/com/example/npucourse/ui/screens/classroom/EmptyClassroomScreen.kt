@@ -2,16 +2,16 @@ package com.example.npucourse.ui.screens.classroom
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.npucourse.domain.classroom.OfficialClassroomOption
+import com.example.npucourse.domain.classroom.*
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -28,6 +28,8 @@ fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit,
     var showDate by remember { mutableStateOf(false) }
     var confirmBatch by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    var detailRoom by remember(state.snapshot?.query?.key) { mutableStateOf<Long?>(null) }
     var resumeBuilding by remember { mutableStateOf<Long?>(null) }
     var resumeSections by remember { mutableStateOf<Set<String>>(emptySet()) }
     var resumeQuery by remember { mutableStateOf(false) }
@@ -40,26 +42,44 @@ fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit,
         if (resumeQuery && !state.busy) {
             resumeQuery = false
             resumeBuilding?.takeIf { id -> state.buildings.any { it.id == id } }?.let(viewModel::selectBuilding)
-            resumeSections.filter { id -> state.units.any { it.id == id } && id !in state.sections }.forEach(viewModel::toggleUnit)
-            if (resumeSections.isNotEmpty()) viewModel.refresh()
+            val restored = resumeSections.filter { id -> state.units.any { it.id == id } }.toSet()
+            if (restored.isNotEmpty()) {
+                viewModel.selectSections(restored)
+                viewModel.refresh()
+            }
         }
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.snapshot?.fetchedAt) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
+    val latestEvidenceAt = maxOf(state.snapshot?.fetchedAt ?: 0L,
+        state.dayObservations.values.mapNotNull { it.snapshot?.fetchedAt }.maxOrNull() ?: 0L)
+    LaunchedEffect(latestEvidenceAt) { while (true) { now = System.currentTimeMillis(); delay(30_000) } }
     val campus = state.campuses.firstOrNull { it.id == state.campusId }
     val building = state.buildings.firstOrNull { it.id == state.buildingId }
     val ready = campus != null && building != null && state.sections.isNotEmpty()
+    val snapshot = state.snapshot?.takeIf {
+        it.query.campusId == state.campusId && it.query.buildingId == state.buildingId && it.query.date == state.date && it.query.sections.toSet() == state.sections
+    }
+    fun login() {
+        resumeBuilding = state.buildingId
+        resumeSections = state.sections
+        showLogin = true
+    }
     Scaffold(topBar = {
         TopAppBar(title = { Text("空闲教室", fontWeight = FontWeight.Bold) }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+        }, actions = {
+            Box {
+                IconButton(onClick = { more = true }, enabled = !state.busy) { Icon(Icons.Default.MoreVert, contentDescription = "空教室更多选项") }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    DropdownMenuItem(text = { Text("登录教务") }, onClick = { more = false; login() })
+                    DropdownMenuItem(text = { Text("刷新校区与教学楼") }, onClick = { more = false; viewModel.reloadCatalog() })
+                    DropdownMenuItem(text = { Text("缓存所选周") }, enabled = ready, onClick = { more = false; confirmBatch = true })
+                }
+            }
         })
     }) { padding ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { resumeBuilding = state.buildingId; resumeSections = state.sections; showLogin = true }, enabled = !state.busy) { Text("登录教务") }
-                    TextButton(onClick = viewModel::reloadCatalog, enabled = !state.busy) { Text("刷新校区与教学楼") }
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { choosing = "campus" }, enabled = !state.busy && state.campuses.isNotEmpty(), modifier = Modifier.weight(1f)) {
                         Text(campus?.name ?: "选择校区")
@@ -73,52 +93,43 @@ fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit,
                     TextButton(onClick = { showDate = true }, enabled = !state.busy) { Text(state.date) }
                     TextButton(onClick = { viewModel.selectDate(LocalDate.parse(state.date).plusDays(1).toString()) }, enabled = !state.busy) { Text("后一天") }
                 }
-                Text("选择节次（结果须满足全部所选节次）", style = MaterialTheme.typography.bodySmall)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(state.units, key = { it.id }) { unit ->
-                        FilterChip(selected = unit.id in state.sections, onClick = { viewModel.toggleUnit(unit.id) }, enabled = !state.busy,
-                            label = { Column { Text(unit.name); Text(unit.time, style = MaterialTheme.typography.labelSmall) } })
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = viewModel::refresh, enabled = ready && !state.busy, modifier = Modifier.weight(1f)) { Text("查询空闲教室") }
-                    OutlinedButton(onClick = { confirmBatch = true }, enabled = ready && !state.busy) { Text("缓存所选周") }
-                }
+                ClassroomTimeChooser(state.units, state.sections, state.date == LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(), !state.busy,
+                    onRange = viewModel::selectRange, onCurrent = viewModel::selectCurrentOrNext, onPreset = viewModel::selectPreset, onToggle = viewModel::toggleUnit)
+                Button(onClick = viewModel::refresh, enabled = ready && !state.busy,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) { Text("查询空闲教室") }
                 if (state.busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (state.batch) "缓存进度 ${state.completed}/${state.total}" else "正在读取教务数据", style = MaterialTheme.typography.bodySmall)
+                        Text(if (state.batch) "缓存进度 ${state.completed}/${state.total}" else if (snapshot != null) "正在补齐当天时段 · ${state.completed}/${state.total} 节" else "正在读取教务数据", style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = viewModel::cancel) { Text("取消") }
                     }
                 }
                 state.message?.let { Text(it, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall) }
-            }
-            val snapshot = state.snapshot?.takeIf {
-                it.query.campusId == state.campusId && it.query.buildingId == state.buildingId && it.query.date == state.date && it.query.sections.toSet() == state.sections
+                if (state.loginSuggested && !state.busy) TextButton(onClick = ::login) { Text("登录教务") }
             }
             if (snapshot != null) {
                 val cached = state.fromCache || !snapshot.isFresh(now)
                 item {
-                    Text(if (cached) "缓存结果 · 不能确认当前空闲" else "官方查询结果 · ${snapshot.freeRooms.size} 间空闲", fontWeight = FontWeight.Bold)
+                    Text("${if (cached) "缓存结果" else "官方查询结果"} · ${snapshot.freeRooms.size} 间空闲", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Text("${snapshot.query.date} · 第 ${snapshot.query.sections.joinToString("、")} 节", style = MaterialTheme.typography.bodySmall)
-                    Text("查询于 ${Instant.ofEpochMilli(snapshot.fetchedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}", style = MaterialTheme.typography.bodySmall)
+                    Text("查询于 ${Instant.ofEpochMilli(snapshot.fetchedAt).atZone(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}" + if (cached) " · 缓存仅供参考，不能确认当前空闲" else " · 按教务排课判断", style = MaterialTheme.typography.bodySmall)
                     if (snapshot.freeRooms.isEmpty()) Text(if (cached) "该次缓存没有符合条件的教室，请联网重查" else "本次未返回符合所选时间的空闲教室")
                     val remaining = (snapshot.catalogCount - snapshot.freeRooms.size).coerceAtLeast(0)
-                    Text("另有 $remaining 间未出现在本次空闲结果中，状态未判定。", style = MaterialTheme.typography.bodySmall)
+                    if (remaining > 0) Text("另有 $remaining 间未出现在本次空闲结果中，状态未判定。", style = MaterialTheme.typography.bodySmall)
                 }
                 items(snapshot.freeRooms, key = { it.id }) { room ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(room.name, fontWeight = FontWeight.Bold)
-                            Text(room.capacity?.let { "$it 座" } ?: "容量未提供")
-                        }
-                    }
+                    val slots = ClassroomDayAvailability.slots(snapshot, room.id, state.units, state.dayObservations, state.fromCache, now)
+                    ClassroomAvailabilityCard(room, slots, state.sections, snapshot.query.key, onDetails = { detailRoom = room.id })
                 }
             } else if (!state.busy) {
                 item { Text("选择校区、教学楼、日期和节次后查询。未查询的范围保持未知。", style = MaterialTheme.typography.bodySmall) }
             }
             item { Spacer(Modifier.height(12.dp)) }
         }
+    }
+    snapshot?.freeRooms?.firstOrNull { it.id == detailRoom }?.let { room ->
+        ClassroomDetails(room, state.date, campus?.name.orEmpty(), building?.name.orEmpty(),
+            ClassroomDayAvailability.slots(snapshot, room.id, state.units, state.dayObservations, state.fromCache, now), onDismiss = { detailRoom = null })
     }
     choosing?.let { kind ->
         val choices = if (kind == "campus") state.campuses else state.buildings

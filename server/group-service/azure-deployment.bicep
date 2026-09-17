@@ -155,4 +155,3 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
 
 output endpoint string = 'https://${app.properties.configuration.ingress.fqdn}'
 output tableResourceId string = table.id
-

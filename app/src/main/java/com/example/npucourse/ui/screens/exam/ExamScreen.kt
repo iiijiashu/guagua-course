@@ -73,6 +73,8 @@ class ExamViewModel(
     private val _currentSemesterId = MutableStateFlow<Long?>(null)
     private var currentSemester: Semester? = null
     val currentSemesterId: StateFlow<Long?> = _currentSemesterId.asStateFlow()
+    private val _officialSyncSupported = MutableStateFlow(false)
+    val officialSyncSupported: StateFlow<Boolean> = _officialSyncSupported.asStateFlow()
     private val _sync = MutableStateFlow(ExamSyncState())
     val sync: StateFlow<ExamSyncState> = _sync.asStateFlow()
 
@@ -86,6 +88,7 @@ class ExamViewModel(
             semesterRepository.currentSemester
                 .flatMapLatest { semester ->
                     currentSemester = semester
+                    _officialSyncSupported.value = com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).officialExams
                     _currentSemesterId.value = semester?.id
                     _sync.value = ExamSyncState()
                     if (semester == null) {
@@ -125,6 +128,7 @@ class ExamViewModel(
 
     fun previewOfficialExams(webView: WebView) {
         val semester = currentSemester ?: return
+        if (!com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester.schoolId).officialExams) return
         val semesterId = semester.id
         if (_sync.value.busy) return
         _sync.value = ExamSyncState(busy = true, semesterId = semesterId, semesterSnapshot = semester)
@@ -155,6 +159,7 @@ class ExamViewModel(
         viewModelScope.launch {
             try {
                 require(_currentSemesterId.value == semesterId && currentSemester == snapshot.semesterSnapshot)
+                require(com.example.npucourse.domain.school.SchoolFeatures.forSchool(currentSemester?.schoolId).officialExams)
                 val current = examDao.getExamsBySemesterSync(semesterId).map { it.toDomain() }
                 val latest = NwpuExamImportPlanner.plan(current, snapshot.preview)
                 if (latest != snapshot.plan) {
@@ -180,10 +185,12 @@ fun ExamScreen(
 ) {
     val exams by viewModel.exams.collectAsState()
     val semesterId by viewModel.currentSemesterId.collectAsState()
+    val officialSyncSupported by viewModel.officialSyncSupported.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
     var editingExam by remember { mutableStateOf<Exam?>(null) }
     var deletingExam by remember { mutableStateOf<Exam?>(null) }
     var showOfficialBrowser by remember { mutableStateOf(false) }
+    LaunchedEffect(officialSyncSupported, semesterId) { showOfficialBrowser = false }
     val sync by viewModel.sync.collectAsState()
 
     Scaffold(
@@ -196,7 +203,7 @@ fun ExamScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { viewModel.clearSyncPreview(); showOfficialBrowser = true }, enabled = semesterId != null) {
+                    if (officialSyncSupported) IconButton(onClick = { viewModel.clearSyncPreview(); showOfficialBrowser = true }, enabled = semesterId != null) {
                         Icon(Icons.Outlined.Sync, contentDescription = "从官方考试页同步")
                     }
                     IconButton(
@@ -221,7 +228,8 @@ fun ExamScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     Text("暂无考试安排", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text("可从官方考试页面预览同步，也可手动添加", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (officialSyncSupported) "可从官方考试页面预览同步，也可手动添加" else "点击右上角 + 手动添加考试",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
@@ -302,7 +310,7 @@ fun ExamScreen(
             confirmButton = { TextButton(onClick = { viewModel.deleteExam(exam); deletingExam = null }) { Text("删除") } },
             dismissButton = { TextButton(onClick = { deletingExam = null }) { Text("取消") } })
     }
-    if (showOfficialBrowser) {
+    if (showOfficialBrowser && officialSyncSupported) {
         OfficialExamBrowser(viewModel, sync, onDismiss = { showOfficialBrowser = false; viewModel.clearSyncPreview() })
     }
 }

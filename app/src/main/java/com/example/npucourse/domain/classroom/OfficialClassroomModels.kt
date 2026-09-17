@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
 @Serializable data class OfficialClassroomOption(val id: Long, val name: String)
-@Serializable data class OfficialClassroomUnit(val id: String, val name: String, val time: String)
+@Serializable data class OfficialClassroomUnit(val id: String, val name: String, val time: String, val dayPart: String? = null)
 @Serializable data class OfficialClassroomQuery(val campusId: Long, val buildingId: Long, val date: String, val sections: List<String>) {
     init {
         require(campusId > 0 && buildingId > 0)
@@ -53,7 +53,8 @@ object OfficialClassroomParser {
     fun units(raw: String): List<OfficialClassroomUnit> = obj(raw).jsonArray.also { require(it.size in 1..32) }.map {
         val row = it.jsonObject
         val id = row.text("value"); require(id.matches(Regex("[1-9][0-9]?")))
-        OfficialClassroomUnit(id, row.text("name"), row.text("time"))
+        OfficialClassroomUnit(id, row.text("name"), row.text("time"),
+            row["dayPart"]?.jsonPrimitive?.contentOrNull?.takeIf { it in setOf("MORNING", "AFTERNOON", "EVENING") })
     }.also { require(it.map { unit -> unit.id }.distinct().size == it.size) }
     fun catalogIds(raw: String): Set<Long> = obj(raw).jsonArray.also { require(it.size <= 2000) }.map { it.jsonObject.id("id") }.toSet()
     fun freeRooms(raw: String, query: OfficialClassroomQuery): List<OfficialClassroomRoom> {

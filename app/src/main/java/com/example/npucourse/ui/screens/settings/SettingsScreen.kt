@@ -45,6 +45,8 @@ import com.example.npucourse.domain.scheduler.RollingAlarmEngine
 import com.example.npucourse.notification.ReminderReconcileState
 import com.example.npucourse.notification.ReminderReconcileTrigger
 import com.example.npucourse.notification.CourseAlarmReceiver
+import com.example.npucourse.notification.LiveCourseNotifier
+import com.example.npucourse.domain.school.SchoolFeatures
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -174,6 +176,9 @@ fun SettingsScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var showReminderDetails by remember { mutableStateOf(false) }
+    var showBackgroundHelp by remember { mutableStateOf(false) }
+    var liveNotificationAllowed by remember { mutableStateOf(LiveCourseNotifier.canShowNotifications(context)) }
     var notificationAllowed by remember {
         mutableStateOf(canShowCourseNotifications(context, settings))
     }
@@ -184,6 +189,7 @@ fun SettingsScreen(
         ActivityResultContracts.RequestPermission()
     ) {
         notificationAllowed = canShowCourseNotifications(context, settings)
+        liveNotificationAllowed = LiveCourseNotifier.canShowNotifications(context)
         viewModel.reconcileReminders(ReminderReconcileTrigger.EXACT_PERMISSION_CHANGE)
     }
     val exactAlarmSettingsLauncher = rememberLauncherForActivityResult(
@@ -195,6 +201,9 @@ fun SettingsScreen(
             viewModel.reconcileReminders(ReminderReconcileTrigger.EXACT_PERMISSION_CHANGE)
         }
     }
+    val backgroundSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { viewModel.reconcileReminders(ReminderReconcileTrigger.APP_DATA_CHANGE) }
     val lifecycleOwner = remember(context) { context.findLifecycleOwner() }
     LaunchedEffect(settings.reminderSoundEnabled, settings.reminderVibrationEnabled) {
         CourseAlarmReceiver.ensureReminderChannel(context, settings)
@@ -204,6 +213,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationAllowed = canShowCourseNotifications(context, settings)
+                liveNotificationAllowed = LiveCourseNotifier.canShowNotifications(context)
                 val refreshed = RollingAlarmEngine.canScheduleExactAlarms(context)
                 if (refreshed != exactAlarmAllowed) {
                     exactAlarmAllowed = refreshed
@@ -219,6 +229,22 @@ fun SettingsScreen(
 
     if (showCustomSchedule && semester != null) CustomScheduleDialog(requireNotNull(semester),
         onDismiss = { showCustomSchedule = false }, onSave = { viewModel.saveCustomSchedule(requireNotNull(semester).id, it) })
+
+    if (showBackgroundHelp) AlertDialog(
+        onDismissRequest = { showBackgroundHelp = false },
+        title = { Text("检查后台运行限制") },
+        text = { Text("通知和闹钟权限已允许、提醒已安排，也可能被手机的后台限制延迟。请在本应用的系统信息中检查“电量 / 电池”，允许后台运行。\n\nvivo 可在“电量 → 后台耗电管理”选择“允许后台耗电”。其他手机的名称和路径可能不同。设置后返回应用，会重新安排提醒。") },
+        confirmButton = { TextButton(onClick = {
+            showBackgroundHelp = false
+            runCatching {
+                backgroundSettingsLauncher.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")))
+            }.onFailure {
+                android.widget.Toast.makeText(context, "无法打开，请在系统设置中找到本应用的电量设置", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }) { Text("打开应用系统设置") } },
+        dismissButton = { TextButton(onClick = { showBackgroundHelp = false }) { Text("关闭") } }
+    )
 
     Scaffold(
         topBar = {
@@ -239,24 +265,29 @@ fun SettingsScreen(
         ) {
             // 作息与校区设置
             item {
-                SectionHeader("作息与校区")
-                SettingItem("校园生活", "宿舍电费、网费余额与低电费提醒", Icons.Outlined.Bolt, onNavigateToCampusLife)
-                if (semester != null) SettingItem("编辑每节上课时间", "${semester?.name} · 自定义作息", Icons.Outlined.Schedule) { showCustomSchedule = true }
-                SettingItem(
+                SectionHeader("课表与作息")
+                if (semester != null) SettingItem("作息时间", "${semester?.name} · 每节课的起止时间", Icons.Outlined.Schedule) { showCustomSchedule = true }
+                if (semester?.schoolId == "nwpu") SettingItem(
                     title = "当前校区与作息",
                     subtitle = semester?.scheduleProfile?.displayName
                         ?: ScheduleProfile.defaultFor(settings.defaultCampus).displayName,
                     icon = Icons.Outlined.School,
                     onClick = { showCampusDialog = true }
                 )
+            }
+            item {
+                SectionHeader("课程通知与提醒")
+                Text(semester?.let { "跟随当前课表：${it.name} · 使用这份课表的作息" } ?: "先创建或导入课表，再设置课程提醒",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SettingItem(
-                    title = "上课提醒时间",
+                    title = "提前提醒",
                     subtitle = reminderLabel(settings.reminderMinutes),
                     icon = Icons.Outlined.NotificationsActive,
                     onClick = { showReminderDialog = true }
                 )
                 SettingItem(
-                    title = "系统通知",
+                    title = "课前提醒权限",
                     subtitle = if (notificationAllowed) {
                         "已允许"
                     } else {
@@ -305,15 +336,18 @@ fun SettingsScreen(
                 if (reminderScheduleStatus.problemCount > 0) {
                     Text("部分课程提醒未排好，请检查课程时间并重新开启提醒。", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                 }
+                SettingItem("后台运行", "锁屏或切到后台后漏提醒？检查系统电量限制", Icons.Outlined.BatteryFull) {
+                    showBackgroundHelp = true
+                }
                 SwitchSettingItem("声音", "课前提醒", settings.reminderSoundEnabled, viewModel::setReminderSound)
                 SwitchSettingItem("振动", "课前提醒", settings.reminderVibrationEnabled, viewModel::setReminderVibration)
                 SwitchSettingItem(
-                    title = "课程通知",
-                    subtitle = "首课前 1 小时出现，末课后隐藏",
+                    title = "当前与下节课通知",
+                    subtitle = "首课前 1 小时出现，末课后隐藏；独立于课前提醒",
                     checked = settings.enableLiveNotification,
                     onCheckedChange = { enabled ->
                         viewModel.setEnableLiveNotification(enabled)
-                        if (enabled && !notificationAllowed &&
+                        if (enabled && !hasNotificationPermission(context) &&
                             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                         ) {
                             notificationPermissionLauncher.launch(
@@ -322,6 +356,24 @@ fun SettingsScreen(
                         }
                     }
                 )
+            }
+
+            item {
+                SettingItem("课程通知权限", if (liveNotificationAllowed) "已允许" else "未允许，点此设置", Icons.Outlined.Notifications) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(context)) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    })
+                }
+                SettingItem("提醒状态", if (showReminderDetails) "收起详情" else "查看已安排的提醒与权限状态", Icons.Outlined.Schedule) {
+                    showReminderDetails = !showReminderDetails
+                }
+                if (showReminderDetails) {
+                    ReminderStatusCard(reminderScheduleStatus)
+                    TextButton(onClick = { viewModel.reconcileReminders(ReminderReconcileTrigger.APP_DATA_CHANGE) },
+                        modifier = Modifier.padding(horizontal = 16.dp)) { Text("重新安排提醒") }
+                }
             }
 
             // 课表展示偏好
@@ -346,7 +398,7 @@ fun SettingsScreen(
                     checked = settings.showWeekend,
                     onCheckedChange = { viewModel.setShowWeekend(it) }
                 )
-                SettingItem("更多设置", if (showAdvanced) "收起" else "透明度、背景位置、作息时刻", Icons.Outlined.Tune) { showAdvanced = !showAdvanced }
+                SettingItem("高级外观", if (showAdvanced) "收起选项" else "透明度、背景位置、作息时刻", Icons.Outlined.Tune) { showAdvanced = !showAdvanced }
                 if (showAdvanced) {
                 AppearanceAdvancedSettings(viewModel, settings)
                 SwitchSettingItem("系统壁纸配色", "使用系统颜色", settings.useDynamicColor, viewModel::setUseDynamicColor)
@@ -361,6 +413,10 @@ fun SettingsScreen(
 
             // 数据管理与导出
             item {
+                if (SchoolFeatures.forSchool(semester?.schoolId).campusLife) {
+                    SectionHeader("校园工具")
+                    SettingItem("校园生活", "宿舍电费、网费余额与低电费提醒", Icons.Outlined.Bolt, onNavigateToCampusLife)
+                }
                 SectionHeader("桌面组件")
                 WidgetSettings()
                 SectionHeader("数据导出与备份")
@@ -377,8 +433,8 @@ fun SettingsScreen(
             item {
                 SectionHeader("关于")
                 SettingItem(
-                    title = "瓜瓜课程表 Pro (西工大重构版)",
-                    subtitle = "版本 3.0.0 · 专为西工大及玛院 QMUL 打造",
+                    title = "瓜瓜课程表 Pro",
+                    subtitle = "版本 ${com.example.npucourse.BuildConfig.VERSION_NAME} · 多学校课表管理",
                     icon = Icons.Outlined.Info,
                     onClick = { showAboutDialog = true }
                 )
@@ -448,7 +504,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        "版本 3.0.0 · 专为西工大及玛丽女王工程学院打造",
+                        "版本 ${com.example.npucourse.BuildConfig.VERSION_NAME} · 多学校课表管理",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )

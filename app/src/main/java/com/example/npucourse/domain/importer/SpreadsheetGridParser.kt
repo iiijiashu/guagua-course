@@ -11,7 +11,9 @@ internal object SpreadsheetGridParser {
         val match = Regex("([A-Z]{1,2})([1-9][0-9]{0,3})").matchEntire(raw) ?: return null
         val col = match.groupValues[1].fold(0) { n, ch -> n * 26 + ch.code - 'A'.code + 1 } - 1
         val row = match.groupValues[2].toInt() - 1
-        return Address(row, col).takeIf { row < 5000 && col < 64 }
+        return Address(row, col).takeIf {
+            row < SpreadsheetTimetableParser.MAX_ROWS && col < SpreadsheetTimetableParser.MAX_COLUMNS
+        }
     }
     internal fun weekdayOf(raw: String): Int? = weekday(raw)
 

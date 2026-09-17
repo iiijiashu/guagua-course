@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- API 23-30 auto backup: keep the jwxt WebView session (cookies) out of cloud backups. -->
 <full-backup-content>
+    <!-- Course recovery history is local-only, including database WAL sidecars. -->
+    <exclude domain="database" path="npucourse_pro.db" />
+    <exclude domain="database" path="npucourse_pro.db-wal" />
+    <exclude domain="database" path="npucourse_pro.db-shm" />
+    <exclude domain="sharedpref" path="timetable_initialization.xml" />
     <exclude domain="sharedpref" path="nwpu_credentials.xml" />
     <exclude domain="sharedpref" path="campus_life.xml" />
     <exclude domain="root" path="app_webview" />

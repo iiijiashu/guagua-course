@@ -1,11 +1,15 @@
 package com.example.npucourse.ui.screens.timetable
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -34,23 +38,23 @@ import java.time.format.DateTimeFormatter
 
 /** 顶栏学期名锚点：显示当前学期并提示可点开切换菜单。 */
 @Composable
-fun SemesterSwitcherAnchor(semesterName: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically
+fun SemesterSwitcherAnchor(semesterName: String, weekLabel: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "选择周次或课表", onClick = onClick),
+        verticalArrangement = Arrangement.Center
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(weekLabel, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(20.dp))
+        }
         Text(
             text = semesterName,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
-        )
-        Icon(
-            Icons.Default.ChevronRight,
-            contentDescription = "切换学期",
-            modifier = Modifier.size(14.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -63,9 +67,17 @@ fun SemesterDropdownMenu(
     activeSemesterId: Long?,
     onDismiss: () -> Unit,
     onSelect: (Long) -> Unit,
-    onCreate: () -> Unit
+    onCreate: () -> Unit,
+    onManage: () -> Unit = {},
+    onChooseWeek: (() -> Unit)? = null
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onChooseWeek != null) {
+            DropdownMenuItem(text = { Text("选择周次") },
+                leadingIcon = { Icon(Icons.Outlined.DateRange, contentDescription = null) },
+                onClick = { onDismiss(); onChooseWeek() })
+            HorizontalDivider()
+        }
         semesters.forEach { semester ->
             DropdownMenuItem(
                 text = {
@@ -88,8 +100,9 @@ fun SemesterDropdownMenu(
             )
         }
         HorizontalDivider()
+        DropdownMenuItem(text = { Text("管理课表 / 恢复记录") }, onClick = { onManage(); onDismiss() })
         DropdownMenuItem(
-            text = { Text("新建学期") },
+            text = { Text("新建课表") },
             leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
             onClick = {
                 onCreate()
@@ -104,12 +117,16 @@ fun SemesterDropdownMenu(
 @Composable
 fun CreateSemesterDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, startMillis: Long, totalWeeks: Int, campus: CampusType, profile: ScheduleProfile) -> Unit
+    onCreate: (name: String, startMillis: Long, totalWeeks: Int, campus: CampusType, profile: ScheduleProfile, schoolId: String, className: String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    var schoolId by remember { mutableStateOf("nwpu") }
+    var className by remember { mutableStateOf("") }
     var startDate by remember { mutableStateOf(LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))) }
     var totalWeeks by remember { mutableIntStateOf(20) }
-    var profile by remember { mutableStateOf(ScheduleProfile.CHANG_AN_OFFICIAL_13) }
+    var profile by remember(schoolId) {
+        mutableStateOf(if (schoolId == "nwpu") ScheduleProfile.CHANG_AN_OFFICIAL_13 else ScheduleProfile.CUSTOM)
+    }
     var showDatePicker by remember { mutableStateOf(false) }
     var profileMenuExpanded by remember { mutableStateOf(false) }
     val nameEmpty = name.isBlank()
@@ -117,9 +134,11 @@ fun CreateSemesterDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建学期") },
+        title = { Text("新建独立课表") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                com.example.npucourse.ui.screens.importer.SchoolPicker(schoolId, onSelect = { schoolId = it })
+                OutlinedTextField(className, { className = it.take(120) }, label = { Text("班级（可选）") }, singleLine = true)
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(60) },
@@ -166,7 +185,11 @@ fun CreateSemesterDialog(
                         }
                     }
                 }
-                Box {
+                if (schoolId != "nwpu") {
+                    Text("自定义作息（创建后请核对）", style = MaterialTheme.typography.bodyMedium)
+                    Text("先使用可编辑的 13 节模板。创建后请打开“作息时间”，按学校实际时刻调整；课前提醒和日历导出会使用这些时刻。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else Box {
                     OutlinedButton(
                         onClick = { profileMenuExpanded = true },
                         modifier = Modifier.fillMaxWidth()
@@ -203,7 +226,7 @@ fun CreateSemesterDialog(
                         .atStartOfDay(ZoneId.systemDefault())
                         .toInstant()
                         .toEpochMilli()
-                    onCreate(name, startMillis, totalWeeks, profile.campus, profile)
+                    onCreate(name, startMillis, totalWeeks, profile.campus, profile, schoolId, className)
                 }
             ) { Text("创建并切换") }
         },
