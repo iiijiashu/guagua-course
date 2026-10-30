@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.URI
 import java.security.SecureRandom
@@ -82,7 +83,8 @@ class GroupApi(context: Context, endpoint: String) {
                 }
                 output.toByteArray()
             } ?: ByteArray(0)
-            val json = if (bytes.isEmpty()) JSONObject() else JSONObject(String(bytes,Charsets.UTF_8))
+            // Gateway/proxy HTML or truncated bodies must surface as the network error code, not a raw parse failure.
+            val json = if (bytes.isEmpty()) JSONObject() else try { JSONObject(String(bytes,Charsets.UTF_8)) } catch(error: JSONException) { throw GroupApiException("NETWORK_ERROR") }
             if (status !in 200..299) throw GroupApiException(json.optJSONObject("error")?.optString("code")?.takeIf { it.isNotBlank() } ?: "NETWORK_ERROR")
             return json
         } finally { connection.disconnect() }

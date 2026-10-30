@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -136,10 +138,18 @@ fun TimetableScreen(
     var weeksExpanded by remember { mutableStateOf(false) }
     var semestersExpanded by remember { mutableStateOf(false) }
     var showCreateSemester by remember { mutableStateOf(false) }
+    // 空状态引导创建的课表：等学期真正落库后再跳转导入页，避免导入页闪现"请选择学期"。
+    var pendingImportNavigation by remember { mutableStateOf(false) }
     var showManageTimetables by remember { mutableStateOf(false) }
     var showImportRecords by remember { mutableStateOf(false) }
     var showCustomSchedule by remember { mutableStateOf(false) }
     val semesters by viewModel.semesters.collectAsState()
+    LaunchedEffect(pendingImportNavigation, semesters) {
+        if (pendingImportNavigation && semesters.isNotEmpty()) {
+            pendingImportNavigation = false
+            onNavigateToImport()
+        }
+    }
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -147,8 +157,8 @@ fun TimetableScreen(
                 title = {
                         Box {
                             SemesterSwitcherAnchor(
-                                semesterName = semester?.name ?: "我的课表",
-                                weekLabel = "第 ${state.selectedWeek} 周",
+                                semesterName = semester?.name ?: "点按新建学期",
+                                weekLabel = semester?.let { "第 ${state.selectedWeek} 周" } ?: "我的课表",
                                 onClick = { semestersExpanded = !semestersExpanded }
                             )
                             SemesterDropdownMenu(
@@ -312,6 +322,16 @@ fun TimetableScreen(
                     ) {
                         CircularProgressIndicator()
                     }
+                } else if (state.courses.isEmpty()) {
+                    // 当前浏览的学期一门课都没有时，给出导入 / 手动添加引导；
+                    // 连学期都没有时，先引导创建学期（这是新用户的第一步）。
+                    TimetableEmptyState(
+                        hasSemester = semester != null,
+                        onImport = onNavigateToImport,
+                        onAddCourse = { semester?.let { onEditCourse(0L, it.id, state.selectedWeek) } },
+                        onCreateSemester = { pendingImportNavigation = true; showCreateSemester = true },
+                        modifier = Modifier.weight(1f)
+                    )
                 } else {
                     HorizontalPager(
                         state = pagerState,
@@ -379,7 +399,7 @@ fun TimetableScreen(
 
     if (showCreateSemester) {
         CreateSemesterDialog(
-            onDismiss = { showCreateSemester = false },
+            onDismiss = { showCreateSemester = false; pendingImportNavigation = false },
             onCreate = { name, startMillis, totalWeeks, campus, profile, schoolId, className ->
                 showCreateSemester = false
                 viewModel.createSemester(name, startMillis, totalWeeks, campus, profile, schoolId, className)
@@ -416,7 +436,7 @@ fun WeekSelectorBar(
             .fillMaxWidth()
             .padding(vertical = 2.dp),
         contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(totalWeeks, key = { it + 1 }) { index ->
             val w = index + 1
@@ -550,6 +570,72 @@ private fun TimetableIssueBanner(issueCount: Int) {
 }
 
 @Composable
+private fun TimetableEmptyState(
+    hasSemester: Boolean,
+    onImport: () -> Unit,
+    onAddCourse: () -> Unit,
+    onCreateSemester: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.School,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    if (hasSemester) "还没有课程" else "还没有课表",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    if (hasSemester)
+                        "从教务系统导入课表，也可以读取 Excel / CSV、日历（ICS）文件；导入后可随时手动添加或调整。"
+                    else
+                        "课表按学期保存。先创建一个学期课表，再从教务系统或文件导入课程。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                if (hasSemester) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = onImport) { Text("导入课表") }
+                        OutlinedButton(onClick = onAddCourse) { Text("手动添加") }
+                    }
+                } else {
+                    Button(onClick = onCreateSemester, modifier = Modifier.fillMaxWidth()) { Text("新建课表") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun TimetableGrid(
     courses: List<Course>,
     activeOccurrences: List<EffectiveCourseOccurrence>,
@@ -650,8 +736,8 @@ fun TimetableGrid(
                         if (showSectionTime) {
                             Text(
                                 text = sec.startTime,
-                                fontSize = 8.5.sp,
-                                lineHeight = 12.sp,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
                         }

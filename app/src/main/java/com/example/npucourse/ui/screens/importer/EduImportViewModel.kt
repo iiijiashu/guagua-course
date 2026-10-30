@@ -9,8 +9,10 @@ import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.data.repository.TimetableArchiveRepository
 import com.example.npucourse.data.repository.TimetableReplacementPreview
 import com.example.npucourse.domain.importer.*
+import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.ScheduleConfig
+import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.Semester
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -104,6 +106,36 @@ class EduImportViewModel(
         }
     }
 
+    /** 新建学期并立即设为导入目标，供导入页在没有任何学期时引导用户。 */
+    fun createTargetSemester(
+        name: String,
+        startMillis: Long,
+        totalWeeks: Int,
+        campus: CampusType,
+        scheduleProfile: ScheduleProfile,
+        schoolId: String,
+        className: String
+    ) {
+        runOperation {
+            val id = semesterRepository.insertSemester(
+                Semester(
+                    name = name.trim().take(60).ifBlank { "新学期" },
+                    startMillis = startMillis,
+                    campus = campus,
+                    scheduleProfile = scheduleProfile,
+                    customSchedule = if (scheduleProfile == ScheduleProfile.CUSTOM)
+                        ScheduleConfig.customScheduleTemplate else emptyList(),
+                    totalWeeks = totalWeeks.coerceIn(1, 30),
+                    isCurrent = false,
+                    schoolId = schoolId,
+                    className = className.trim().take(120)
+                )
+            )
+            semesterRepository.setActiveSemester(id)
+            settingsRepository.setBrowsingSemester(id)
+        }
+    }
+
     fun selectSchool(schoolId: String) {
         if (mutableUiState.value.busy) return
         clearPreview()
@@ -156,11 +188,14 @@ class EduImportViewModel(
                 IcsTimetableParser.parse(content, semester.id, semester.startMillis, semester.totalWeeks,
                     semester.scheduleProfile, customSchedule = semester.customSchedule)
             }
-            preparePreview(semester, parsed.courses, parsed.issues.isEmpty())
-            mutableUiState.update { it.copy(icsIssues = parsed.issues,
-                records = normalizedImportRecords(parsed.courses, "ICS日历") + parsed.issues.mapIndexed { index, issue ->
+            // 记录规范化涉及大列表映射，避免在主线程执行造成 ANR。
+            val records = withContext(Dispatchers.Default) {
+                normalizedImportRecords(parsed.courses, "ICS日历") + parsed.issues.mapIndexed { index, issue ->
                     diagnosticImportRecord(parsed.courses.size + index + 1, "ICS日历", issue.eventNumber, issue.summary, issue.message)
-                }) }
+                }
+            }
+            preparePreview(semester, parsed.courses, parsed.issues.isEmpty())
+            mutableUiState.update { it.copy(icsIssues = parsed.issues, records = records) }
         }
     }
 
@@ -265,7 +300,9 @@ class EduImportViewModel(
         val preview = archiveRepository.previewReplacement(semester.id, courses)
         check(preview.semester == semester) { "目标课表已变化，请重新读取" }
         replacement = preview
-        val conflicts = CourseImportPlanner.plan(emptyList(), courses, semester.id).conflicts
+        val conflicts = withContext(Dispatchers.Default) {
+            CourseImportPlanner.plan(emptyList(), courses, semester.id).conflicts
+        }
         mutableUiState.update { it.copy(previewCourses = courses, previewSemesterId = semester.id,
             previewComplete = complete, partialReplacementAcknowledged = false,
             importDiff = CourseImportDiff(preview.existingCourses.size, courses.size, courses.size, 0, 0,
@@ -280,8 +317,10 @@ class EduImportViewModel(
         operation = viewModelScope.launch {
             try {
                 check(semesterRepository.getCurrentSemesterSync()?.id == preview.semester.id) { "目标课表已切换，请重新预览" }
+                // 大记录列表的 JSON 序列化放后台线程，避免主线程 ANR。
+                val recordsJson = withContext(Dispatchers.Default) { Json.encodeToString(state.records) }
                 archiveRepository.replaceSemester(preview.semester.id, state.previewCourses,
-                    Json.encodeToString(state.records), preview, className = state.selectedClass, schoolId = state.selectedSchoolId)
+                    recordsJson, preview, className = state.selectedClass, schoolId = state.selectedSchoolId)
                 mutableUiState.update { it.copy(importSuccess = true) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {

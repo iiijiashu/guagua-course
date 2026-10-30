@@ -134,6 +134,9 @@ interface CourseDao {
     @Query("SELECT COUNT(*) FROM courses")
     suspend fun countCourses(): Int
 
+    @Query("SELECT COUNT(*) FROM courses")
+    fun observeCourseCount(): Flow<Int>
+
     @Query("SELECT * FROM courses WHERE semesterId = :semesterId ORDER BY weekday ASC, startSection ASC")
     fun getCoursesBySemester(semesterId: Long): Flow<List<CourseEntity>>
 

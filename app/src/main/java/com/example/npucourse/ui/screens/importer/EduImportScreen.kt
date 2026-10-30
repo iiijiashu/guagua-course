@@ -22,7 +22,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -30,14 +33,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.npucourse.domain.importer.CourseImportDiff
 import com.example.npucourse.domain.importer.NwpuLoginBrowser
 import com.example.npucourse.domain.school.SchoolCatalog
 import com.example.npucourse.ui.components.ImportActionBar
+import com.example.npucourse.ui.screens.timetable.CreateSemesterDialog
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.WeekMode
@@ -50,6 +57,16 @@ import kotlinx.coroutines.launch
 private const val NWPU_LOGIN_URL = NwpuLoginBrowser.LOGIN_URL
 private const val NWPU_WECHAT_LOGIN_URL = NwpuLoginBrowser.WECHAT_LOGIN_URL
 private val FEDERATED_LOGIN_HOSTS = setOf("open.weixin.qq.com", "graph.qq.com")
+
+/** 目标课表没有旧课程会被移除或覆盖时是首次导入；与覆盖导入使用不同的确认措辞。 */
+internal fun isFreshImport(diff: CourseImportDiff?): Boolean =
+    diff != null && diff.removedCount == 0 && diff.updatedCount == 0 && diff.unchangedCount == 0
+
+internal fun importConfirmLabel(isImporting: Boolean, diff: CourseImportDiff?): String = when {
+    isImporting -> "正在保存"
+    isFreshImport(diff) -> "确认导入"
+    else -> "替换所选课表"
+}
 
 private fun importCourseDescription(course: Course): String {
     val weekday = "一二三四五六日".getOrNull(course.weekday - 1)?.let { "周$it" } ?: "星期${course.weekday}"
@@ -80,6 +97,7 @@ fun EduImportScreen(
     androidx.activity.compose.BackHandler(enabled = state.isImporting) { /* Commit outcome remains visible. */ }
     val allSemesters by viewModel.semesters.collectAsState()
     var targetMenu by remember { mutableStateOf(false) }
+    var showCreateSemester by remember { mutableStateOf(false) }
     var showClock by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
     var confirmReplacement by remember { mutableStateOf(false) }
@@ -127,11 +145,35 @@ fun EduImportScreen(
     }
     ImportSelectionDialogs(state, viewModel)
     if (showRecords) ImportRecordsDialog(state.records, onDismiss = { showRecords = false })
-    if (confirmReplacement) AlertDialog(onDismissRequest = { confirmReplacement = false },
-        title = { Text("替换所选课表？") },
-        text = { Text("将替换“${targetSemester?.name.orEmpty()}”的全部课程和本地调课，包括手工添加的课程。\n新结果：${state.previewCourses.size} 条排课，${state.records.count { it.status != com.example.npucourse.domain.importer.ImportedRecordStatus.SCHEDULED || it.warnings.isNotEmpty() }} 条待安排或待修正记录。\n${if (!state.previewComplete) "本次读取不完整，未读入的旧课程也会移除。\n" else ""}替换前的课表会保留30天，可在恢复记录中找回。") },
-        confirmButton = { TextButton(onClick = { confirmReplacement = false; viewModel.confirmImport() }, enabled = state.canConfirm) { Text("确认替换") } },
-        dismissButton = { TextButton(onClick = { confirmReplacement = false }) { Text("取消") } })
+    if (confirmReplacement) {
+        // 首次导入（目标课表没有任何会被移除或覆盖的旧课程）不使用"替换"措辞。
+        val freshImport = isFreshImport(state.importDiff)
+        AlertDialog(onDismissRequest = { confirmReplacement = false },
+            title = { Text(if (freshImport) "确认导入？" else "替换所选课表？") },
+            text = {
+                Text(buildString {
+                    if (freshImport) {
+                        append("将把 ${state.previewCourses.size} 条排课导入「${targetSemester?.name.orEmpty()}」。")
+                    } else {
+                        append("将替换「${targetSemester?.name.orEmpty()}」的全部课程和本地调课，包括手工添加的课程。\n")
+                        append("新结果：${state.previewCourses.size} 条排课，${state.records.count { it.status != com.example.npucourse.domain.importer.ImportedRecordStatus.SCHEDULED || it.warnings.isNotEmpty() }} 条待安排或待修正记录。")
+                    }
+                    if (!state.previewComplete) append("\n本次读取不完整，未读入的旧课程也会移除。")
+                    if (!freshImport) append("\n替换前的课表会保留30天，可在恢复记录中找回。")
+                })
+            },
+            confirmButton = { TextButton(onClick = { confirmReplacement = false; viewModel.confirmImport() }, enabled = state.canConfirm) { Text(if (freshImport) "确认导入" else "确认替换") } },
+            dismissButton = { TextButton(onClick = { confirmReplacement = false }) { Text("取消") } })
+    }
+    if (showCreateSemester) {
+        CreateSemesterDialog(
+            onDismiss = { showCreateSemester = false },
+            onCreate = { name, startMillis, totalWeeks, campus, profile, schoolId, className ->
+                showCreateSemester = false
+                viewModel.createTargetSemester(name, startMillis, totalWeeks, campus, profile, schoolId, className)
+            }
+        )
+    }
     if (showClock && targetSemester != null) com.example.npucourse.ui.screens.settings.CustomScheduleDialog(
         requireNotNull(targetSemester), onDismiss = { showClock = false },
         onSave = { viewModel.saveTargetClock(requireNotNull(targetSemester).id, it) })
@@ -144,7 +186,8 @@ fun EduImportScreen(
     }
 
     val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        // .ics 常被文件管理器标为 octet-stream / text/plain，仅收 text/calendar 会漏掉真实文件。
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             viewModel.importIcsStream { context.contentResolver.openInputStream(uri) }
@@ -260,16 +303,22 @@ fun EduImportScreen(
                         DropdownMenu(targetMenu, onDismissRequest = { targetMenu = false }) {
                             allSemesters.forEach { semester -> DropdownMenuItem(text = { Text(semester.name) },
                                 onClick = { targetMenu = false; viewModel.selectTargetSemester(semester.id) }) }
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("新建学期…") },
+                                leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                                onClick = { targetMenu = false; showCreateSemester = true }
+                            )
                         }
                     }
                     SchoolPicker(selectedSchoolId, enabled = targetSemester != null && !state.busy, onSelect = viewModel::selectSchool)
                 }
             }
-            if (onlineImportSupported) TabRow(selectedTabIndex = state.selectedTab) {
+            if (onlineImportSupported && allSemesters.isNotEmpty()) TabRow(selectedTabIndex = state.selectedTab) {
                 Tab(
                     selected = state.selectedTab == 0,
                     onClick = { viewModel.selectTab(0) },
-                    text = { Text(if (selectedSchoolId == "gmu") "教务网页" else "在线导入") }, enabled = !state.busy
+                    text = { Text("在线导入") }, enabled = !state.busy
                 )
                 Tab(
                     selected = state.selectedTab == 1,
@@ -394,7 +443,12 @@ fun EduImportScreen(
                 }
             }
 
-            if (state.hasPreview) {
+            if (allSemesters.isEmpty()) {
+                ImportNoSemesterPanel(
+                    onCreate = { showCreateSemester = true },
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (state.hasPreview) {
                 // 预览确认导入区
                 Column(
                     modifier = Modifier
@@ -519,7 +573,7 @@ fun EduImportScreen(
                     }
 
                     ImportActionBar(
-                        label = if (state.isImporting) "正在保存" else "替换所选课表",
+                        label = importConfirmLabel(state.isImporting, state.importDiff),
                         onClick = { confirmReplacement = true }, enabled = state.canConfirm, busy = state.isImporting
                     ) {
                         TextButton(
@@ -801,7 +855,12 @@ fun EduImportScreen(
                 FileImportPanel(
                     busy = state.isReadingFile,
                     enabled = targetSemester != null && !state.busy,
-                    onCalendar = { filePicker.launch("text/calendar") },
+                    onCalendar = {
+                        filePicker.launch(arrayOf(
+                            "text/calendar", "application/octet-stream", "text/plain",
+                            "application/ics", "text/vcalendar"
+                        ))
+                    },
                     onSpreadsheet = {
                         spreadsheetPicker.launch(arrayOf(
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -810,6 +869,57 @@ fun EduImportScreen(
                         ))
                     }
                 )
+            }
+        }
+    }
+}
+
+/** 没有任何学期时的引导面板：先创建学期，再谈导入。 */
+@Composable
+private fun ImportNoSemesterPanel(onCreate: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Outlined.AddCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    "先创建一个课表",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "课表按学期保存。创建学期后，就能从教务系统导入，或读取 Excel / CSV、日历（ICS）文件。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) { Text("新建学期") }
             }
         }
     }

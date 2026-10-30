@@ -19,6 +19,9 @@ import com.example.npucourse.domain.model.SectionTime
 import com.example.npucourse.domain.schedule.CourseEditScope
 
 class CourseRepository(private val courseDao: CourseDao) {
+    /** True once any timetable holds courses; used to time the first notification-permission ask. */
+    val hasAnyCourse: Flow<Boolean> = courseDao.observeCourseCount().map { it > 0 }
+
     suspend fun getCourseOverrides(courseId: Long): List<CourseOverride> = courseDao.getCourseOverrides(courseId).map { it.toDomain() }
 
     fun getCoursesBySemester(semesterId: Long): Flow<List<Course>> {

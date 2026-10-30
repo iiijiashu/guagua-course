@@ -46,6 +46,7 @@ import java.time.ZonedDateTime
 data class TodayUiState(
     val currentSemester: Semester? = null,
     val todayCourses: List<EffectiveCourseOccurrence> = emptyList(),
+    val semesterCourses: List<Course> = emptyList(),
     val currentWeek: Int = 1,
     val currentDayOfWeek: Int = 1,
     val nowMinutes: Int = 0,
@@ -104,6 +105,7 @@ class TodayViewModel(
                     _uiState.value = TodayUiState(
                         currentSemester = semester,
                         todayCourses = resolution.occurrences.sortedBy { it.timeRange(semester, date)?.startMinutes ?: Int.MAX_VALUE },
+                        semesterCourses = data.courses,
                         currentWeek = CourseOccurrenceResolver.weekFor(semester, date, now.zone) ?: 1,
                         currentDayOfWeek = date.dayOfWeek.value,
                         nowMinutes = now.hour * 60 + now.minute,
@@ -134,7 +136,8 @@ private data class TodayData(
 @Composable
 fun TodayScreen(
     viewModel: TodayViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onNavigateToTimetable: () -> Unit = onBack
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -230,24 +233,42 @@ fun TodayScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    "NO COURSE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    "今日没有课程安排",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    "留一段完整时间给自习、运动或休息。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (state.semesterCourses.isEmpty()) {
+                                    // 整学期一门课都没有：引导去课表页导入或添加
+                                    Text(
+                                        "还没有课程",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        "先在课表页导入或添加课程，这里就会显示今天要上什么。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Button(onClick = onNavigateToTimetable) { Text("去课表页") }
+                                } else {
+                                    Text(
+                                        "NO COURSE",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        "今日没有课程安排",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "留一段完整时间给自习、运动或休息。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
