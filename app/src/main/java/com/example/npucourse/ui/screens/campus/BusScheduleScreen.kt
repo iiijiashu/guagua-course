@@ -49,7 +49,7 @@ private val HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BusScheduleScreen(onBack: () -> Unit) {
+fun BusScheduleScreen(onBack: () -> Unit, onOpenBusBooking: () -> Unit = {}) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
@@ -99,7 +99,7 @@ fun BusScheduleScreen(onBack: () -> Unit) {
                 )
             }
             item { TimetableCard(now, todayType) }
-            item { NotesCard() }
+            item { NotesCard(onOpenBusBooking) }
             item {
                 TextButton(onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(NpuBusSchedule.SOURCE_URL)))
@@ -210,7 +210,7 @@ private fun TimetableCard(now: LocalDateTime, dayType: BusDayType) {
 }
 
 @Composable
-private fun NotesCard() {
+private fun NotesCard(onOpenBusBooking: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -223,7 +223,7 @@ private fun NotesCard() {
                 Text("乘车须知", style = MaterialTheme.typography.titleMedium)
             }
             val notes = listOf(
-                "学生请通过翱翔门户「校车预约系统」预约乘车，每日 12:30 开放两天后的乘车名额。",
+                "学生请通过翱翔门户「校车预约系统」预约乘车，每日 11:30 后开放后天车次预约。",
                 "节假日学生校车：友谊 → 长安 16:00 至 18:00、20:00 及 21:00；长安 → 友谊 8:00 至 9:10；校车数量有限，发完为止。",
                 "寒暑假期间班次另行通知。",
                 "咨询电话：${NpuBusSchedule.SERVICE_PHONE}"
@@ -235,6 +235,7 @@ private fun NotesCard() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            TextButton(onClick = onOpenBusBooking) { Text("去预约（查询班次余票 / 预约 / 取消）") }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(
                     Icons.Outlined.Info,

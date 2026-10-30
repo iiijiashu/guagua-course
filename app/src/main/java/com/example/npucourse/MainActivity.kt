@@ -58,6 +58,7 @@ import com.example.npucourse.notification.LiveCourseNotifier
 import com.example.npucourse.ui.navigation.Screen
 import com.example.npucourse.ui.screens.cainiao.CainiaoParcelScreen
 import com.example.npucourse.ui.screens.cainiao.CainiaoParcelViewModel
+import com.example.npucourse.ui.screens.campus.BusBookingScreen
 import com.example.npucourse.ui.screens.campus.BusScheduleScreen
 import com.example.npucourse.ui.screens.campus.NpuServiceScreen
 import com.example.npucourse.ui.screens.classroom.EmptyClassroomScreen
@@ -321,6 +322,7 @@ class MainActivity : ComponentActivity() {
                                 features = schoolFeatures,
                                 onBack = { navController.popBackStack() },
                                 onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
+                                onOpenBusBooking = { navController.navigate(Screen.BusBooking) },
                                 onOpenClassrooms = { navController.navigate(Screen.EmptyClassroom) },
                                 onOpenExams = { navController.navigate(Screen.Exam) },
                                 onOpenCampusLife = { navController.navigate("campus-life") },
@@ -332,7 +334,17 @@ class MainActivity : ComponentActivity() {
                         composable<Screen.BusSchedule>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://bus" })
                         ) {
-                            BusScheduleScreen(onBack = { navController.popBackStack() })
+                            BusScheduleScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenBusBooking = { navController.navigate(Screen.BusBooking) }
+                            )
+                        }
+
+                        // 9.1 校车预约（翱翔门户官方接口）
+                        composable<Screen.BusBooking>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://bus-booking" })
+                        ) {
+                            BusBookingScreen(onBack = { navController.popBackStack() })
                         }
 
                         composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {
