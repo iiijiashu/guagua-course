@@ -1,6 +1,7 @@
 package com.example.npucourse.ui.screens.settings
 
 import android.Manifest
+import android.app.Activity
 import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -13,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -161,7 +164,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onNavigateToShare: () -> Unit,
-    onNavigateToCampusLife: () -> Unit = {}
+    onNavigateToCampusLife: () -> Unit = {},
+    onNavigateToCainiao: () -> Unit = {}
 ) {
     val settings by viewModel.settings.collectAsState()
     val semester by viewModel.currentSemester.collectAsState()
@@ -295,20 +299,37 @@ fun SettingsScreen(
                     },
                     icon = Icons.Outlined.Notifications,
                     onClick = {
-                        run {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                !hasNotificationPermission(context)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !hasNotificationPermission(context)
+                        ) {
+                            // 权限被永久拒绝后再请求只会静默失败，直接引导到系统通知设置
+                            val activity = context.findActivity()
+                            if (activity != null &&
+                                !activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
                             ) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "通知权限已被拒绝，请在系统设置中手动开启",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        }
+                                    )
+                                }
+                            } else {
                                 notificationPermissionLauncher.launch(
                                     Manifest.permission.POST_NOTIFICATIONS
                                 )
-                            } else {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                    }
-                                )
                             }
+                        } else {
+                            context.startActivity(
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                            )
                         }
                     }
                 )
@@ -419,6 +440,13 @@ fun SettingsScreen(
                 }
                 SectionHeader("桌面组件")
                 WidgetSettings()
+                SectionHeader("菜鸟包裹")
+                SettingItem(
+                    title = "菜鸟包裹",
+                    subtitle = "绑定淘宝账号，实时查看取件码与驿站信息",
+                    icon = Icons.Outlined.LocalShipping,
+                    onClick = onNavigateToCainiao
+                )
                 SectionHeader("数据导出与备份")
                 LegacyMigrationStatusCard(legacyUpgradeStatus)
                 SettingItem(
@@ -599,6 +627,12 @@ private tailrec fun Context.findLifecycleOwner(): LifecycleOwner? = when (this) 
     else -> null
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 private fun SectionHeader(title: String) {
     Text(
@@ -635,6 +669,11 @@ private fun SwitchSettingItem(
     ListItem(
         headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
         supportingContent = { Text(subtitle) },
-        trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) }
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        modifier = Modifier.toggleable(
+            value = checked,
+            role = Role.Switch,
+            onValueChange = onCheckedChange
+        )
     )
 }

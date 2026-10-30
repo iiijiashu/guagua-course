@@ -9,11 +9,36 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -26,10 +51,13 @@ import androidx.navigation.navDeepLink
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.npucourse.data.cainiao.CainiaoRepository
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
 import com.example.npucourse.notification.LiveCourseNotifier
 import com.example.npucourse.ui.navigation.Screen
+import com.example.npucourse.ui.screens.cainiao.CainiaoParcelScreen
+import com.example.npucourse.ui.screens.cainiao.CainiaoParcelViewModel
 import com.example.npucourse.ui.screens.classroom.EmptyClassroomScreen
 import com.example.npucourse.ui.screens.classroom.EmptyClassroomViewModel
 import com.example.npucourse.ui.screens.courseedit.CourseEditScreen
@@ -70,7 +98,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestNotificationPermissionOnce()
 
         val app = application as NpuCourseApp
         val db = app.database
@@ -91,10 +118,19 @@ class MainActivity : ComponentActivity() {
                 dynamicColor = settings.useDynamicColor
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                    // 首次通知权限询问：等到课表里真的有课程（导入或手动添加成功）再问，
+                    // 避免用户在获得任何价值之前被系统权限框打断。
+                    val hasAnyCourse by app.courseRepository.hasAnyCourse.collectAsState(initial = false)
+                    var showReminderPrompt by remember { mutableStateOf(false) }
+                    LaunchedEffect(databaseReady, hasAnyCourse) {
+                        if (databaseReady && hasAnyCourse && shouldAskNotificationPermission()) {
+                            showReminderPrompt = true
+                        }
+                    }
                     if (!databaseReady) {
-                        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                            if (initializationError == null) androidx.compose.material3.CircularProgressIndicator()
-                            else androidx.compose.material3.Text(initializationError.orEmpty())
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (initializationError == null) CircularProgressIndicator()
+                            else Text(initializationError.orEmpty())
                         }
                         return@Surface
                     }
@@ -165,7 +201,8 @@ class MainActivity : ComponentActivity() {
                             )
                             TodayScreen(
                                 viewModel = screenViewModel,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onNavigateToTimetable = { navController.popBackStack() }
                             )
                         }
 
@@ -174,7 +211,7 @@ class MainActivity : ComponentActivity() {
                             val screenViewModel: EduImportViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     EduImportViewModel(semesterRepo, settingsRepo, app.archiveRepository,
-                                        com.example.npucourse.data.preferences.SpreadsheetMappingStore(this@MainActivity))
+                                        com.example.npucourse.data.preferences.SpreadsheetMappingStore(applicationContext))
                                 }
                             )
                             EduImportScreen(
@@ -247,7 +284,21 @@ class MainActivity : ComponentActivity() {
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() },
                                 onNavigateToShare = { navController.navigate(Screen.ShareExport) },
-                                onNavigateToCampusLife = { if (schoolFeatures.campusLife) navController.navigate("campus-life") }
+                                onNavigateToCampusLife = { if (schoolFeatures.campusLife) navController.navigate("campus-life") },
+                                onNavigateToCainiao = { navController.navigate(Screen.CainiaoParcels) }
+                            )
+                        }
+
+                        // 菜鸟包裹: bound 淘宝 account -> live 取件码 / 驿站信息.
+                        composable<Screen.CainiaoParcels> {
+                            val screenViewModel: CainiaoParcelViewModel = viewModel(
+                                factory = simpleViewModelFactory {
+                                    CainiaoParcelViewModel(CainiaoRepository(app))
+                                }
+                            )
+                            CainiaoParcelScreen(
+                                viewModel = screenViewModel,
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -277,6 +328,24 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    if (showReminderPrompt) {
+                        AlertDialog(
+                            onDismissRequest = { showReminderPrompt = false; markNotificationPermissionAsked() },
+                            title = { Text("开启课前提醒？") },
+                            text = { Text("课表已就绪。开启通知权限后，可以在上课前收到提醒；之后可在系统设置中更改。") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    showReminderPrompt = false
+                                    markNotificationPermissionAsked()
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }) { Text("开启提醒") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showReminderPrompt = false; markNotificationPermissionAsked() }) { Text("暂不") }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -292,35 +361,57 @@ class MainActivity : ComponentActivity() {
         }
     }
     /**
-     * Android 13+ denies POST_NOTIFICATIONS by default; ask once on first launch so
-     * course reminders are not silently muted for new users.
+     * Android 13+ denies POST_NOTIFICATIONS by default. Ask once, and only once the
+     * timetable actually holds courses, so the request lands when reminders matter.
      */
-    private fun requestNotificationPermissionOnce() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    private fun shouldAskNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
         val preferences = getSharedPreferences(RUNTIME_FLAGS_PREFS, Context.MODE_PRIVATE)
-        if (preferences.getBoolean(KEY_ASKED_POST_NOTIFICATIONS, false)) return
-        preferences.edit().putBoolean(KEY_ASKED_POST_NOTIFICATIONS, true).apply()
-        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return !preferences.getBoolean(KEY_ASKED_POST_NOTIFICATIONS, false)
+    }
+
+    private fun markNotificationPermissionAsked() {
+        getSharedPreferences(RUNTIME_FLAGS_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ASKED_POST_NOTIFICATIONS, true).apply()
     }
 
     private companion object {
         const val RUNTIME_FLAGS_PREFS = "runtime_flags"
         const val KEY_ASKED_POST_NOTIFICATIONS = "asked_post_notifications"
-        const val LIVE_CAPSULE_REFRESH_MILLIS = 30_000L
     }
 }
 
 @androidx.compose.runtime.Composable
 private fun UnsupportedSchoolFeature(onBack: () -> Unit) {
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-            androidx.compose.material3.Text("当前课表所属学校暂不支持此功能")
-            androidx.compose.material3.TextButton(onClick = onBack) { androidx.compose.material3.Text("返回") }
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    Icons.Outlined.MeetingRoom,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(40.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("暂不支持此功能", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "当前课表所属学校暂不支持此功能。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(18.dp))
+                Button(onClick = onBack) { Text("返回") }
+            }
         }
     }
 }
