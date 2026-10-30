@@ -18,11 +18,13 @@ class SchoolFeaturesTest {
     @Test fun `only NWPU enables its official campus services`() {
         val nwpu = SchoolFeatures.forSchool("nwpu")
         assertTrue(nwpu.officialClassrooms && nwpu.officialExams && nwpu.campusLife)
+        assertTrue(nwpu.nwpuServices)
         for (id in SchoolCatalog.schools.map { it.id }.filter { it != "nwpu" } + listOf("custom", "unknown", "NWPU", "", null)) {
             val features = SchoolFeatures.forSchool(id)
             assertFalse("classrooms for $id", features.officialClassrooms)
             assertFalse("exams for $id", features.officialExams)
             assertFalse("campus services for $id", features.campusLife)
+            assertFalse("nwpu services for $id", features.nwpuServices)
         }
     }
 

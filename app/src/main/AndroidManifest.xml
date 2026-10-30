@@ -35,6 +35,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="npucourse" />
             </intent-filter>
+            <!-- Launcher App Shortcuts (today / bus schedule / nwpu services) -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Alarm & Notification Receivers -->

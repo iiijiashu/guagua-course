@@ -72,6 +72,7 @@ fun TimetableScreen(
     onNavigateToClassroom: () -> Unit,
     onNavigateToExam: () -> Unit,
     onNavigateToGroupFreeTime: () -> Unit,
+    onNavigateToServices: () -> Unit,
     onEditCourse: (Long, Long, Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -229,6 +230,14 @@ fun TimetableScreen(
                                 onClick = {
                                     moreMenuExpanded = false
                                     onNavigateToClassroom()
+                                }
+                            )
+                            if (com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).nwpuServices) DropdownMenuItem(
+                                text = { Text("西工大服务") },
+                                leadingIcon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onNavigateToServices()
                                 }
                             )
                             HorizontalDivider()

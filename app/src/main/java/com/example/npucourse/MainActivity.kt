@@ -58,6 +58,8 @@ import com.example.npucourse.notification.LiveCourseNotifier
 import com.example.npucourse.ui.navigation.Screen
 import com.example.npucourse.ui.screens.cainiao.CainiaoParcelScreen
 import com.example.npucourse.ui.screens.cainiao.CainiaoParcelViewModel
+import com.example.npucourse.ui.screens.campus.BusScheduleScreen
+import com.example.npucourse.ui.screens.campus.NpuServiceScreen
 import com.example.npucourse.ui.screens.classroom.EmptyClassroomScreen
 import com.example.npucourse.ui.screens.classroom.EmptyClassroomViewModel
 import com.example.npucourse.ui.screens.courseedit.CourseEditScreen
@@ -167,6 +169,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onNavigateToSettings = { navController.navigate(Screen.Settings) },
                                 onNavigateToToday = { navController.navigate(Screen.Today) },
+                                onNavigateToServices = {
+                                    if (schoolFeatures.nwpuServices) navController.navigate(Screen.NpuService)
+                                },
                                 onEditCourse = { courseId, semesterId, week ->
                                     navController.navigate(Screen.CourseEdit(courseId, semesterId, week))
                                 }
@@ -193,7 +198,9 @@ class MainActivity : ComponentActivity() {
                         }
 
                         // 2. 今日日程视图
-                        composable<Screen.Today> {
+                        composable<Screen.Today>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://today" })
+                        ) {
                             val screenViewModel: TodayViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     TodayViewModel(courseRepo, courseOverrideRepo, semesterRepo, settingsRepo)
@@ -300,6 +307,32 @@ class MainActivity : ComponentActivity() {
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() }
                             )
+                        }
+
+                        // 8. 西工大服务面板（校车时刻 / 空教室 / 校园生活等聚合入口）
+                        composable<Screen.NpuService>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://services" })
+                        ) {
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navController.popBackStack() }
+                                return@composable
+                            }
+                            NpuServiceScreen(
+                                features = schoolFeatures,
+                                onBack = { navController.popBackStack() },
+                                onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
+                                onOpenClassrooms = { navController.navigate(Screen.EmptyClassroom) },
+                                onOpenExams = { navController.navigate(Screen.Exam) },
+                                onOpenCampusLife = { navController.navigate("campus-life") },
+                                onOpenParcels = { navController.navigate(Screen.CainiaoParcels) }
+                            )
+                        }
+
+                        // 9. 校车时刻（友谊 ⇄ 长安）
+                        composable<Screen.BusSchedule>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://bus" })
+                        ) {
+                            BusScheduleScreen(onBack = { navController.popBackStack() })
                         }
 
                         composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {

@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="today"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_today"
+        android:shortcutShortLabel="@string/shortcut_today_short"
+        android:shortcutLongLabel="@string/shortcut_today_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="npucourse://today" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="bus_schedule"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_bus"
+        android:shortcutShortLabel="@string/shortcut_bus_short"
+        android:shortcutLongLabel="@string/shortcut_bus_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="npucourse://bus" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="nwpu_services"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_services"
+        android:shortcutShortLabel="@string/shortcut_services_short"
+        android:shortcutLongLabel="@string/shortcut_services_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="npucourse://services" />
+    </shortcut>
+</shortcuts>

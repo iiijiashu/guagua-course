@@ -31,5 +31,11 @@ sealed interface Screen {
     data object CainiaoParcels : Screen
 
     @Serializable
+    data object NpuService : Screen
+
+    @Serializable
+    data object BusSchedule : Screen
+
+    @Serializable
     data class CourseEdit(val courseId: Long = 0, val semesterId: Long, val week: Int? = null) : Screen
 }
