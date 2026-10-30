@@ -12,9 +12,9 @@ internal object GmuTimetableGrid {
             function text(node) { return String(node && node.innerText || '').trim(); }
             function csv(value) { return '"' + String(value).replace(/"/g, '""') + '"'; }
             function weeks(raw) {
-                var parts=raw.replace(/\s/g,'').replace(/周$/, '').replace(/[，、]/g, ',').split(','), result=[];
+                var parts=raw.replace(/\s/g,'').replace(/[，、]/g, ',').split(',').map(function(s){return s.replace(/周$/,'');}), result=[];
                 for (var i=0;i<parts.length;i++) {
-                    var m=/^(\d{1,2})(?:-(\d{1,2}))?(?:[（(](单|双)[）)])?$/.exec(parts[i]);
+                    var m=/^(\d{1,2})(?:[-–—～~－](\d{1,2}))?(?:[（(](单|双)[）)])?$/.exec(parts[i]);
                     if (!m) return null;
                     var start=Number(m[1]), end=Number(m[2] || m[1]);
                     if (start<1 || end>30 || end<start) return null;

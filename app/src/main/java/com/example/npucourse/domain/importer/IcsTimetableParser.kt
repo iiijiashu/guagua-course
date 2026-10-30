@@ -310,12 +310,14 @@ object IcsTimetableParser {
         if (folding.isNotEmpty()) unfolded += folding.toString()
         val events = mutableListOf<List<IcsProperty>>()
         var current: MutableList<IcsProperty>? = null
+        var valarmDepth = 0
         var malformedEnvelope = false
         unfolded.forEach { line ->
             when {
                 line.equals("BEGIN:VEVENT", ignoreCase = true) -> {
                     if (current != null) malformedEnvelope = true
                     current = mutableListOf()
+                    valarmDepth = 0
                 }
                 line.equals("END:VEVENT", ignoreCase = true) -> {
                     if (current == null) {
@@ -332,6 +334,11 @@ object IcsTimetableParser {
                         )
                     }
                 }
+                // VALARM 是 VEVENT 的嵌套组件（RFC 5545 3.6.6）：其 SUMMARY/DESCRIPTION
+                // 属于闹钟而非事件，整个块内行都不进入事件属性。
+                current != null && line.equals("BEGIN:VALARM", ignoreCase = true) -> valarmDepth++
+                current != null && valarmDepth > 0 && line.equals("END:VALARM", ignoreCase = true) -> valarmDepth--
+                current != null && valarmDepth > 0 -> { /* 闹钟组件内部行 */ }
                 current != null && line.isNotBlank() -> current!!.add(
                     IcsContentLineParser.parse(line)
                         ?: IcsProperty(MALFORMED_PROPERTY_NAME, emptyMap(), line)

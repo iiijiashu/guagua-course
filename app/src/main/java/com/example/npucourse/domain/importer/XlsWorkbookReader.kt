@@ -16,8 +16,8 @@ internal object XlsWorkbookReader {
 
     private const val END_OF_CHAIN = 0xFFFFFFFE.toInt()
     private const val FREE_SECTOR = 0xFFFFFFFF.toInt()
-    private const val MAX_SST_STRINGS = 50_000
-    private const val MAX_SHEETS = 256
+    private const val MAX_SST_STRINGS = 200_000
+    internal const val MAX_SHEETS = 256
     private const val RECORD_BOF = 0x0809
     private const val RECORD_EOF = 0x000A
     private const val RECORD_CONTINUE = 0x003C
@@ -40,7 +40,11 @@ internal object XlsWorkbookReader {
     fun readWorkbook(bytes: ByteArray): XlsWorkbook {
         val container = Ole2Container(bytes)
         val stream = container.stream("WORKBOOK") ?: container.stream("BOOK")
-            ?: throw SpreadsheetFormatException("不是有效的 Excel 97-2003 文件（缺少工作簿数据）")
+            ?: if (container.hasStream("ENCRYPTEDPACKAGE")) {
+                throw SpreadsheetFormatException("该文件已加密，请先解除密码保护后再导入")
+            } else {
+                throw SpreadsheetFormatException("不是有效的 Excel 97-2003 文件（缺少工作簿数据）")
+            }
         return parseWorkbookStream(stream)
     }
 
@@ -82,6 +86,8 @@ internal object XlsWorkbookReader {
             miniStream = if (root.size > 0) readSectorChain(root.startSector, root.size) else ByteArray(0)
         }
 
+        fun hasStream(name: String): Boolean = entries.any { it.isStream && it.name.uppercase() == name }
+
         fun stream(name: String): ByteArray? {
             val entry = entries.firstOrNull { it.isStream && it.name.uppercase() == name } ?: return null
             return if (entry.size >= miniCutoff) readSectorChain(entry.startSector, entry.size)
@@ -109,12 +115,12 @@ internal object XlsWorkbookReader {
                 if (guard++ > fat.size + 1 || sector < 0 || sector >= fat.size) {
                     throw SpreadsheetFormatException("不是有效的 .xls 文件（分配表损坏）")
                 }
-                val offset = 512 + sector * sectorSize
+                val offset = 512L + sector.toLong() * sectorSize
                 if (offset + sectorSize > data.size) {
                     throw SpreadsheetFormatException("不是有效的 .xls 文件（流数据越界）")
                 }
                 val take = minOf(sectorSize.toLong(), remaining).toInt()
-                output.write(data, offset, take)
+                output.write(data, offset.toInt(), take)
                 remaining -= take
                 sector = fat[sector]
             }
@@ -153,10 +159,10 @@ internal object XlsWorkbookReader {
             var left = difatSectorCount
             var guard = 0
             while (sector != END_OF_CHAIN && left > 0) {
-                if (guard++ > 65536 || sector < 0 || 512L + sector * sectorSize + sectorSize > data.size) {
+                if (guard++ > 65536 || sector < 0 || 512L + sector.toLong() * sectorSize + sectorSize > data.size) {
                     throw SpreadsheetFormatException("不是有效的 .xls 文件（DIFAT 损坏）")
                 }
-                val offset = 512 + sector * sectorSize
+                val offset = (512L + sector.toLong() * sectorSize).toInt()
                 for (i in 0 until sectorSize / 4 - 1) {
                     val value = readU32(data, offset + 4 * i)
                     if (value != FREE_SECTOR && value != END_OF_CHAIN) difat += value
@@ -168,10 +174,10 @@ internal object XlsWorkbookReader {
             val entriesPerSector = sectorSize / 4
             val fat = IntArray(difat.size * entriesPerSector) { FREE_SECTOR }
             difat.forEachIndexed { index, fatSector ->
-                if (fatSector < 0 || 512L + fatSector * sectorSize + sectorSize > data.size) {
+                if (fatSector < 0 || 512L + fatSector.toLong() * sectorSize + sectorSize > data.size) {
                     throw SpreadsheetFormatException("不是有效的 .xls 文件（FAT 扇区越界）")
                 }
-                val offset = 512 + fatSector * sectorSize
+                val offset = (512L + fatSector.toLong() * sectorSize).toInt()
                 for (i in 0 until entriesPerSector) {
                     fat[index * entriesPerSector + i] = readU32(data, offset + 4 * i)
                 }
@@ -311,10 +317,7 @@ internal object XlsWorkbookReader {
                     RECORD_DATE_MODE -> if (payload.size >= 2) dateSystem1904 = readU16(payload, 0) == 1
                     RECORD_SST -> sstChunks = mutableListOf(payload)
                     RECORD_CONTINUE -> sstChunks?.add(payload)
-                    RECORD_BOUNDSHEET -> if (payload.size >= 8 && payload[6].toInt() == 0) {
-                        if (sheetPositions.size >= MAX_SHEETS) throw SpreadsheetInputTooLargeException()
-                        sheetPositions += readU32(payload, 0)
-                    }
+                    RECORD_BOUNDSHEET -> visibleSheetPosition(payload, sheetPositions.size)?.let { sheetPositions += it }
                     else -> {
                         if (sstChunks != null) {
                             sst += parseSst(sstChunks)
@@ -327,9 +330,21 @@ internal object XlsWorkbookReader {
         sstChunks?.let { sst += parseSst(it) }
 
         if (sheetsByStart.isEmpty()) throw SpreadsheetFormatException("Excel 文件没有可读取的工作表")
-        val ordered = sheetPositions.mapNotNull { sheetsByStart[it] }
-        val sheets = if (ordered.size == sheetsByStart.size) ordered else sheetsByStart.values.toList()
+        // 隐藏的工作表已从 sheetPositions 剔除；仅当流中没有任何 BOUNDSHEET 时才退回流解析顺序。
+        val ordered = sheetPositions.distinct().mapNotNull { sheetsByStart[it] }
+        val sheets = if (sheetPositions.isEmpty() || ordered.isEmpty()) sheetsByStart.values.toList() else ordered
         return XlsWorkbook(sheets.map { it.build() }, dateSystem1904)
+    }
+
+    /**
+     * 单条 BOUNDSHEET 记录 → 可见工作表在 Workbook 流中的偏移；隐藏/深度隐藏或记录不完整返回 null。
+     * grbit 的 bit0-1 是 hsState：0 可见、1 隐藏、2 深度隐藏（[MS-XLS] 2.5.191）。
+     */
+    internal fun visibleSheetPosition(payload: ByteArray, declaredSheets: Int): Int? {
+        if (payload.size < 8) return null
+        if (payload[4].toInt() and 0x03 != 0) return null
+        if (declaredSheets >= MAX_SHEETS) throw SpreadsheetInputTooLargeException()
+        return readU32(payload, 0)
     }
 
     private fun readSheetRecord(
@@ -409,7 +424,8 @@ internal object XlsWorkbookReader {
     }
 
     private fun sstGet(sst: List<String>, index: Int): String =
-        if (index in sst.indices) sst[index] else ""
+        if (index in sst.indices) sst[index]
+        else throw SpreadsheetFormatException("共享字符串索引超出范围（文件可能已损坏）")
 
     private fun parseSst(chunks: List<ByteArray>): List<String> {
         val reader = ChunkReader(chunks)

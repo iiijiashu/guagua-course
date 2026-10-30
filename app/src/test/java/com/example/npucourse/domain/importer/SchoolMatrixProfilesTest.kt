@@ -54,6 +54,24 @@ class SchoolMatrixProfilesTest {
         assertNull(parse(listOf(listOf("2025年春季学期本科课表"), listOf("课程", "星期一", "星期二"))))
     }
 
+    @Test fun pkuSundayColumnParsesLikeOtherDays() {
+        val headers = pkuHeaders.toMutableList().apply { add(indexOf("星期六") + 1, "星期日") }
+        fun row(tuesday: String, sunday: String) = MutableList(23) { "" }.apply {
+            this[1] = "BZ2425200135460_29242"; this[2] = "00135460"; this[3] = "数理统计"; this[4] = "1"
+            this[9] = "3"; this[10] = "1--16"; this[11] = "李秋月"
+            this[13] = tuesday; this[18] = sunday; this[19] = "二教525"
+        }
+        val result = parse(listOf(listOf("2025年春季学期本科课表"), headers, row("7--8 单周", "3--4")))!!
+        assertEquals("pku", result.sourceSchoolId)
+        assertEquals(2, result.courses.size)
+        val sunday = result.courses.first { it.weekday == 7 }
+        assertEquals(3, sunday.startSection)
+        assertEquals(4, sunday.endSection)
+        assertEquals((1..16).toSet(), sunday.customWeeks)
+        assertEquals("二教525", sunday.room)
+        assertEquals((1..16 step 2).toSet(), result.courses.first { it.weekday == 2 }.customWeeks)
+    }
+
     @Test fun mbaRecoversNumericDisplayDateFromSourceYearAndWeekdayAndUsesMergeSpan() {
         val rows = listOf(listOf("2025-2026第一学期MBA2024级集中班课表"), mbaHeader, mbaRow(date = "9.1999999999999993"),
             listOf("《能源金融》16课时 1学分 冯静"))

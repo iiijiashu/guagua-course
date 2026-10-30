@@ -56,7 +56,8 @@ object SchoolMatrixProfiles {
         val nameCol = col("课程名称")
         val weekCol = col("周数")
         val classCol = col("班号")
-        val days = (1..6).map { col("星期" + "一二三四五六"[it - 1]) to it }
+        // 星期日列存在时同样参与解析；表头识别仍要求星期一~星期六齐全，避免误判面扩大。
+        val days = (1..7).map { col("星期" + "一二三四五六日"[it - 1]) to it }
         val output = Output(semesterId)
         var requiresWeeks = false
         for (r in header + 1 until rows.size) {
@@ -79,7 +80,7 @@ object SchoolMatrixProfiles {
                 val time = value(row, c).trim()
                 if (time.isBlank()) continue
                 hasTime = true
-                val record = base.copy(classTime = "星期${"一二三四五六"[day - 1]} $time", weekday = day)
+                val record = base.copy(classTime = "星期${"一二三四五六日"[day - 1]} $time", weekday = day)
                 val range = Regex("^(\\d{1,2})\\s*-{1,2}\\s*(\\d{1,2})\\s*(单周|双周)?$").matchEntire(time)
                 if (range == null) { output.invalid(record, "星期列的节次无法识别，已保留原文。"); continue }
                 val first = range.groupValues[1].toInt()

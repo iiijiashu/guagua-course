@@ -65,9 +65,16 @@ object SchoolWebTableExtractor {
                 else -> "未找到课程名称和时间字段组成的明细表。请打开课程列表，或导出 Excel 后导入。"
             })
         }
-        val count = result.getInt("rowCount")
-        val csv = result.getString("csv")
-        require(count in 1..30_000 && csv.isNotBlank() && csv.length <= 800_000)
+        // WebView 返回的 JSON 缺字段或数值越界时，统一给出可操作的中文提示。
+        val count = runCatching { result.getInt("rowCount") }.getOrElse {
+            error("网页课表数据不完整，请刷新页面后重试")
+        }
+        val csv = runCatching { result.getString("csv") }.getOrElse {
+            error("网页课表数据不完整，请刷新页面后重试")
+        }
+        require(count in 1..30_000 && csv.isNotBlank() && csv.length <= 800_000) {
+            "网页课表数据不完整，请刷新页面后重试"
+        }
         val summary = if (result.optString("format") == "gmu-grid")
             "已读取学校 ${result.optString("term")} 课表：${result.optInt("scheduledCount")} 条排课、${result.optInt("unscheduledCount")} 条未安排时间记录。请核对目标学期、课程和作息后确认。"
         else "仅读取当前页面中的课程明细，未验证分页、未加载内容及全学期完整性。请核对后再确认替换。"

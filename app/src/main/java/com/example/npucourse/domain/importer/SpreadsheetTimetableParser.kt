@@ -48,7 +48,7 @@ data class SpreadsheetParseResult(
     val sourceSchoolId: String? = null
 )
 
-class SpreadsheetInputTooLargeException : IllegalArgumentException("Spreadsheet exceeds safety limits")
+class SpreadsheetInputTooLargeException : IllegalArgumentException("文件超过 8 MB 安全上限，请精简或拆分文件后再导入")
 class SpreadsheetFormatException(message: String) : IllegalArgumentException(message)
 
 /**
@@ -100,9 +100,24 @@ object SpreadsheetTimetableParser {
                 parseXlsxWorkbook(bytes, semesterId, totalWeeks, maxSection, selectedWeeks, worksheetNumber, options)
             isOle2Container(bytes) ->
                 parseXlsWorkbook(bytes, semesterId, totalWeeks, maxSection, selectedWeeks, worksheetNumber, options)
+            looksLikeMarkupSavedAsXls(bytes) ->
+                throw SpreadsheetFormatException("这个文件像是网页或 XML 表格另存的 .xls，请在 Excel/WPS 中打开后另存为真正的 Excel 工作簿（.xlsx）再导入")
             else -> parseGrid(readCsv(decodeCsv(bytes)), emptyList(), semesterId, totalWeeks, maxSection,
                 selectedWeeks, 1, options, false)
         }
+    }
+
+    /** 网页/XML 另存的伪 .xls 没有 PK/OLE2 头，会掉进 CSV 分支产生乱码预览；按内容显式拒绝。 */
+    private fun looksLikeMarkupSavedAsXls(bytes: ByteArray): Boolean {
+        var start = 0
+        if (bytes.size >= 3 && bytes[0] == 0xef.toByte() && bytes[1] == 0xbb.toByte() && bytes[2] == 0xbf.toByte()) start = 3
+        fun isBlankByte(value: Byte) = value == ' '.code.toByte() || value == '\t'.code.toByte() ||
+            value == '\r'.code.toByte() || value == '\n'.code.toByte()
+        while (start < bytes.size && isBlankByte(bytes[start])) start++
+        if (start >= bytes.size || bytes[start] != '<'.code.toByte()) return false
+        val head = String(bytes, start, minOf(bytes.size - start, 4096), StandardCharsets.US_ASCII)
+            .lowercase(Locale.ROOT)
+        return head.startsWith("<?xml") || head.contains("<html") || head.contains("<table")
     }
 
     private fun isOle2Container(bytes: ByteArray): Boolean = bytes.size >= 8 &&
@@ -794,42 +809,46 @@ object SpreadsheetTimetableParser {
     }
 
     private fun readCsv(text: String): List<List<String>> {
-        val rows = mutableListOf<MutableList<String>>()
+        val rows = mutableListOf<List<String>>()
         var row = mutableListOf<String>()
         val cell = StringBuilder()
         var quoted = false
+        var quoteLine = 1
+        var lineNumber = 1
         var index = 0
+        // 空行保留占位，sourceRowNumber/issue 行号与物理行一致（与 xlsx 的空行占位对齐）。
+        fun appendRow(current: List<String>) {
+            if (rows.size >= MAX_ROWS) throw SpreadsheetInputTooLargeException()
+            if (current.size > MAX_COLUMNS || current.any { it.length > MAX_CELL_CHARS }) {
+                throw SpreadsheetInputTooLargeException()
+            }
+            rows += current
+        }
         while (index < text.length) {
             val ch = text[index]
             when {
                 ch == '"' && quoted && index + 1 < text.length && text[index + 1] == '"' -> {
                     cell.append('"'); index++
                 }
-                ch == '"' -> quoted = !quoted
+                ch == '"' -> {
+                    quoted = !quoted
+                    if (quoted) quoteLine = lineNumber
+                }
                 ch == ',' && !quoted -> { row += cell.toString(); cell.setLength(0) }
                 ch == '\n' && !quoted -> {
                     row += cell.toString().trimEnd('\r'); cell.setLength(0)
-                    if (row.any(String::isNotBlank)) {
-                        if (rows.size >= MAX_ROWS) throw SpreadsheetInputTooLargeException()
-                        if (row.size > MAX_COLUMNS || row.any { it.length > MAX_CELL_CHARS }) {
-                            throw SpreadsheetInputTooLargeException()
-                        }
-                        rows += row
-                    }
+                    appendRow(row.toList())
                     row = mutableListOf()
+                    lineNumber++
                 }
                 else -> cell.append(ch)
             }
             index++
         }
+        if (quoted) throw SpreadsheetFormatException("第 $quoteLine 行引号未闭合")
         if (cell.isNotEmpty() || row.isNotEmpty()) {
             row += cell.toString().trimEnd('\r')
-            if (row.any(String::isNotBlank)) {
-                if (rows.size >= MAX_ROWS || row.size > MAX_COLUMNS || row.any { it.length > MAX_CELL_CHARS }) {
-                    throw SpreadsheetInputTooLargeException()
-                }
-                rows += row
-            }
+            appendRow(row)
         }
         return rows
     }

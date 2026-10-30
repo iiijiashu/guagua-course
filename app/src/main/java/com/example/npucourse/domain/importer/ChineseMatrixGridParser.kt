@@ -72,6 +72,8 @@ internal object ChineseMatrixGridParser {
                 val text = row.getOrNull(c).orEmpty().trim()
                 if (text.isBlank()) continue
                 for (line in text.lines().map(String::trim).filter(String::isNotEmpty)) {
+                    // 裸“单周/双周”是奇偶标注不是课程名，单独成行时没有可挂靠的课程，直接跳过。
+                    if (line in BARE_PARITY_WORDS) continue
                     val fields = line.split('/')
                     val periodIndex = fields.indexOfFirst { periodField.matchEntire(it.trim()) != null }
                     when {
@@ -142,23 +144,37 @@ internal object ChineseMatrixGridParser {
                 issue("节次无法识别或超出当前作息范围（$maxSection 节）")
                 continue
             }
-            val rule = meeting.weeksRaw?.let { raw ->
-                WeekRuleParser.parse(raw)?.takeIf {
+            // 与网格方言对齐：奇偶必须有周次范围才有确定语义；裸“单周/双周”挂起等待选周。
+            val parity = meeting.weeksRaw?.let(::bareParity)
+            val rule = if (meeting.weeksRaw != null && parity == null) {
+                WeekRuleParser.parse(meeting.weeksRaw)?.takeIf {
                     it.startWeek in 1..totalWeeks && it.endWeek in it.startWeek..totalWeeks
                 } ?: run {
-                    issue("“${meeting.name}”周次“$raw”无法识别或超出当前学期 $totalWeeks 周")
+                    issue("“${meeting.name}”周次“${meeting.weeksRaw}”无法识别或超出当前学期 $totalWeeks 周")
                     null
                 }
+            } else {
+                null
             }
-            if (meeting.weeksRaw != null && rule == null) continue
-            if (meeting.weeksRaw == null && selectedWeeks == null) {
+            if (meeting.weeksRaw != null && parity == null && rule == null) continue
+            if (rule == null && selectedWeeks == null) {
                 requiresWeeks = true
-                issue("未注明周次，请选择适用周次后重新预览")
+                issue(if (parity == null) "未注明周次，请选择适用周次后重新预览"
+                    else "只标注了“${meeting.weeksRaw}”，请选择适用周次后重新预览")
                 continue
             }
-            val weeks = rule
-                ?: WeekRuleParser.parse(WeekRuleParser.formatCustomWeeks(selectedWeeks.orEmpty()))
-                ?: continue
+            val weeks = when {
+                rule != null -> rule
+                parity != null -> {
+                    val parityWeeks = selectedWeeks.orEmpty().filter { it % 2 == parity }.toSet()
+                    if (parityWeeks.isEmpty()) {
+                        issue("所选周次与“${meeting.weeksRaw}”标注不匹配")
+                        continue
+                    }
+                    WeekRuleParser.parse(WeekRuleParser.formatCustomWeeks(parityWeeks))
+                }
+                else -> WeekRuleParser.parse(WeekRuleParser.formatCustomWeeks(selectedWeeks.orEmpty()))
+            } ?: continue
             courses += Course(
                 semesterId = semesterId,
                 name = meeting.name,
@@ -176,6 +192,15 @@ internal object ChineseMatrixGridParser {
             )
         }
         return SpreadsheetParseResult(courses, issues, requiresWeekSelection = requiresWeeks)
+    }
+
+    /** 网格方言认可的裸奇偶词：单周=奇数周，双周=偶数周。 */
+    private val BARE_PARITY_WORDS = setOf("单周", "双周")
+
+    private fun bareParity(raw: String): Int? = when (raw.trim()) {
+        "单周" -> 1
+        "双周" -> 0
+        else -> null
     }
 
     private fun headerRowIndex(rows: List<List<String>>): Int? =

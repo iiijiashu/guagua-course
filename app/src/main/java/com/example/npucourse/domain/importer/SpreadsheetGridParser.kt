@@ -8,7 +8,8 @@ internal object SpreadsheetGridParser {
     private data class Address(val row: Int, val col: Int)
     private data class Merge(val start: Address, val end: Address)
     private fun address(raw: String): Address? {
-        val match = Regex("([A-Z]{1,2})([1-9][0-9]{0,3})").matchEntire(raw) ?: return null
+        // 行号放宽到 6 位（与 MAX_ROWS=100_000 的单元格引用一致），避免 A10000 这类合法合并整表拒绝。
+        val match = Regex("([A-Z]{1,3})([1-9][0-9]{0,5})").matchEntire(raw) ?: return null
         val col = match.groupValues[1].fold(0) { n, ch -> n * 26 + ch.code - 'A'.code + 1 } - 1
         val row = match.groupValues[2].toInt() - 1
         return Address(row, col).takeIf {
