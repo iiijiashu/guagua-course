@@ -106,6 +106,10 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
               name: 'AZURE_CLIENT_ID'
               value: identity.properties.clientId
             }
+            {
+              name: 'TRUST_XFF'
+              value: '1'
+            }
           ]
           probes: [
             {

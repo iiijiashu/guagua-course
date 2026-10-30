@@ -1,5 +1,8 @@
 import {DatabaseSync} from 'node:sqlite';
 export const DEFAULT_LIMITS=Object.freeze({maxDevices:200,maxGroups:50,maxMembers:400,maxBusyIntervals:100000,maxStateBytes:8*1024*1024,maxCreations:1000,maxCreationsPerDevice:100});
+const ENV_LIMIT_KEYS={MAX_DEVICES:'maxDevices',MAX_GROUPS:'maxGroups',MAX_CREATIONS_PER_DEVICE:'maxCreationsPerDevice'};
+/** Operator env overrides for selected durable caps; missing or invalid values fall back to coded defaults. */
+export function envLimitOverrides(env=process.env){const overrides={};for(const [envName,key] of Object.entries(ENV_LIMIT_KEYS)){const value=Number.parseInt(env[envName]??'',10);if(Number.isSafeInteger(value)&&value>=1)overrides[key]=value;}return overrides;}
 export const emptyState=()=>({version:1,devices:[],groups:[],members:[],creations:[]});
 const uuid=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/.test(value);
 const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
