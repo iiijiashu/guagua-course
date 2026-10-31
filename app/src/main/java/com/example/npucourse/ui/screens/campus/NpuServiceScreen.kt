@@ -53,6 +53,7 @@ fun NpuServiceScreen(
     onBack: () -> Unit,
     onOpenBusSchedule: () -> Unit,
     onOpenBusBooking: () -> Unit,
+    onOpenIcSpace: () -> Unit = {},
     onOpenClassrooms: () -> Unit,
     onOpenExams: () -> Unit,
     onOpenCampusLife: () -> Unit,
@@ -131,6 +132,12 @@ fun NpuServiceScreen(
                         "校车预约",
                         "登录翱翔门户 · 查询班次余票 · 预约与取消",
                         onOpenBusBooking
+                    )
+                    ServiceRow(
+                        Icons.Outlined.MeetingRoom,
+                        "研修间预约",
+                        "图书馆研讨间 · 滑块验证 · 预约与取消",
+                        onOpenIcSpace
                     )
                     if (features.officialClassrooms) {
                         ServiceRow(

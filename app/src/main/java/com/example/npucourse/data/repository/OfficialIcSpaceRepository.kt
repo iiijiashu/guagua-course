@@ -1,0 +1,345 @@
+package com.example.npucourse.data.repository
+
+import android.webkit.WebView
+import com.example.npucourse.domain.campus.IcSpaceJson
+import java.nio.charset.Charset
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import javax.crypto.Cipher
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
+import kotlin.coroutines.resume
+
+/**
+ * 图书馆空间管理系统（ic.nwpu.edu.cn，研修间/座位预约）官方接口客户端。
+ *
+ * 与校车预约同一路数：站点 WAF（qLx64euN）由页面内 JS 钩子自动签名，
+ * 因此所有请求都在已加载 ic.nwpu.edu.cn 的 WebView 里执行 fetch。
+ * 额外需要的 `token` 头取自页面 Vuex（登录后由 /auth/userInfo 下发）。
+ *
+ * 预约提交（/reserve/bulkAdd）需要 AJ-Captcha 滑块验证：
+ *   1) POST /ic-web/captcha/get 拿底图+拼图（base64）与 secretKey/token；
+ *   2) 用户在原生界面上拖动拼图对准缺口（x 为 310 基准坐标，y 恒为 5）；
+ *   3) pointJson = AES-ECB(JSON {x,y}, secretKey)，POST /captcha/check；
+ *   4) captchaVerification = AES-ECB(token + "---" + pointJson, secretKey)，
+ *      作为 bulkAdd 的 captcha 字段提交。
+ * AES 密钥即 secretKey 的 UTF-8 字节（128 位），ECB/PKCS5Padding，输出 Base64。
+ */
+class OfficialIcSpaceRepository {
+
+    /** 页面 Vuex 里的登录 token（请求头）。 */
+    suspend fun pageToken(view: WebView): String? = withContext(Dispatchers.Main) {
+        val raw = evaluate(
+            view,
+            """
+            (()=>{
+              try{
+                const root=(()=>{let el=document.querySelector('#app');while(el&&!el.__vue__)el=el.parentElement;return el?el.__vue__:null;})();
+                const t=root&&root.${'$'}store&&root.${'$'}store.state&&root.${'$'}store.state.userInfo&&root.${'$'}store.state.userInfo.token;
+                if(t)return t;
+              }catch(e){}
+              try{
+                const v=JSON.parse(sessionStorage.getItem('vuex')||'null');
+                if(v&&v.userInfo&&v.userInfo.token)return v.userInfo.token;
+              }catch(e){}
+              return '';
+            })()
+            """.trimIndent()
+        )
+        raw.ifBlank { null }
+    }
+
+    suspend fun categories(view: WebView): List<IcSpaceJson.Category> =
+        IcSpaceJson.parseCategories(get(view, "roomMenu", emptyMap()))
+
+    /**
+     * 查询某分类在 [begin]..[end]（含）期间的房间与规则。
+     * 服务端按天返回开放时段；最早提前 earliestResvTime 分钟。
+     */
+    suspend fun rooms(
+        view: WebView,
+        kindId: Long,
+        begin: LocalDate,
+        end: LocalDate = begin,
+    ): List<IcSpaceJson.Room> = IcSpaceJson.parseRooms(
+        get(
+            view, "reserve",
+            mapOf(
+                "sysKind" to SYS_KIND.toString(),
+                "resvDates" to "${begin.format(API_DATE)},${end.format(API_DATE)}",
+                "kindIds" to kindId.toString(),
+            )
+        )
+    )
+
+    /** 我的预约：needStatus=6（未开始|已开始 两个状态位）。 */
+    suspend fun myReservations(
+        view: WebView,
+        begin: LocalDate,
+        end: LocalDate,
+    ): List<IcSpaceJson.Reservation> = IcSpaceJson.parseReservations(
+        get(
+            view, "reserve/resvInfo",
+            mapOf(
+                "beginDate" to begin.format(API_DAY),
+                "endDate" to end.format(API_DAY),
+                "needStatus" to "6",
+                "page" to "1",
+                "pageNum" to "50",
+                "orderKey" to "gmt_create",
+                "orderModel" to "desc",
+            )
+        )
+    )
+
+    /** 拉取滑块验证码。 */
+    suspend fun captcha(view: WebView): Captcha {
+        val body = JSONObject().put("captchaType", "blockPuzzle").put("clientUid", CLIENT_UID).put("ts", System.currentTimeMillis())
+        val raw = postJson(view, "captcha/get", body)
+        val root = JSONObject(raw)
+        check(root.optString("repCode") == "0000") { IcSpaceJson.IcSpaceException("验证码获取失败").message ?: "验证码获取失败" }
+        val data = root.optJSONObject("repData") ?: JSONObject()
+        return Captcha(
+            secretKey = data.optString("secretKey"),
+            token = data.optString("token"),
+            backgroundImageBase64 = data.optString("originalImageBase64"),
+            pieceImageBase64 = data.optString("jigsawImageBase64"),
+        )
+    }
+
+    /**
+     * 校验滑块位置并返回预约所需的 captchaVerification。
+     * [gapX] 为拼图缺口在 310px 基准底图上的左上角 x 坐标。
+     */
+    suspend fun verifyCaptcha(view: WebView, captcha: Captcha, gapX: Int): String {
+        val pointJson = JSONObject().put("x", gapX).put("y", 5).toString()
+        val encrypted = aesEcb(pointJson, captcha.secretKey)
+        val body = JSONObject()
+            .put("captchaType", "blockPuzzle")
+            .put("pointJson", encrypted)
+            .put("token", captcha.token)
+        val raw = postJson(view, "captcha/check", body)
+        val root = JSONObject(raw)
+        if (root.optString("repCode") != "0000") {
+            throw IcSpaceJson.IcSpaceException(root.optString("repMsg").ifBlank { "滑块验证失败，请重试" })
+        }
+        return aesEcb("${captcha.token}---$pointJson", captcha.secretKey)
+    }
+
+    /**
+     * 提交预约。房间人数不符、时间被占、未开放等情况会在结果里逐条给出 errorMsg。
+     * 返回全部成功或抛出第一条业务错误。
+     */
+    suspend fun book(
+        view: WebView,
+        room: IcSpaceJson.Room,
+        date: LocalDate,
+        beginTime: String, // "HH:mm"
+        endTime: String,   // "HH:mm"
+        theme: String,
+        memo: String,
+        captchaVerification: String,
+        accNo: Long,
+    ): IcSpaceJson.BookOutcome {
+        val item = JSONObject()
+            .put("sysKind", SYS_KIND)
+            .put("appAccNo", accNo)
+            .put("memberKind", 1)
+            .put("resvMember", JSONArray().put(accNo))
+            .put("resvBeginTime", "${date.format(API_DAY)} $beginTime:00")
+            .put("resvEndTime", "${date.format(API_DAY)} $endTime:00")
+            .put("testName", theme)
+            .put("resvKind", RESV_KIND_ROOM)
+            .put("resvProperty", 0)
+            .put("appUrl", "")
+            .put("resvDev", JSONArray().put(room.devId))
+            .put("memo", memo)
+            .put("captcha", captchaVerification)
+            .put("addServices", JSONArray())
+        val payload = JSONObject().put("reserveInfoList", JSONArray().put(item))
+        val outcomes = IcSpaceJson.parseBookOutcomes(postJson(view, "reserve/bulkAdd", payload))
+        val first = outcomes.firstOrNull() ?: throw IcSpaceJson.IcSpaceException("预约提交没有返回结果")
+        if (!first.success) {
+            throw IcSpaceJson.IcSpaceException(first.error ?: "预约失败")
+        }
+        return first
+    }
+
+    /** 取消预约。 */
+    suspend fun cancel(view: WebView, reservation: IcSpaceJson.Reservation): String =
+        IcSpaceJson.parseCancel(
+            postJson(
+                view, "reserve/delete",
+                JSONObject().put("uuid", reservation.uuid).put("resvId", reservation.resvId)
+            )
+        )
+
+    /** 从页面 Vuex 拿当前登录人的 accNo。 */
+    suspend fun accNo(view: WebView): Long? = withContext(Dispatchers.Main) {
+        val raw = evaluate(
+            view,
+            """
+            (()=>{
+              try{
+                const root=(()=>{let el=document.querySelector('#app');while(el&&!el.__vue__)el=el.parentElement;return el?el.__vue__:null;})();
+                const n=root&&root.${'$'}store&&root.${'$'}store.state&&root.${'$'}store.state.userInfo&&root.${'$'}store.state.userInfo.accNo;
+                if(n)return String(n);
+              }catch(e){}
+              try{
+                const v=JSON.parse(sessionStorage.getItem('vuex')||'null');
+                if(v&&v.userInfo&&v.userInfo.accNo)return String(v.userInfo.accNo);
+              }catch(e){}
+              return '';
+            })()
+            """.trimIndent()
+        )
+        raw.toLongOrNull()
+    }
+
+    /** WebView 是否已停在可调用接口的 ic 页面。 */
+    fun isReady(url: String?): Boolean = runCatching {
+        val uri = java.net.URI(url.orEmpty())
+        uri.scheme == "https" && uri.host == "ic.nwpu.edu.cn" &&
+            uri.port in listOf(-1, 443) && uri.userInfo == null
+    }.getOrDefault(false)
+
+    private suspend fun headers(view: WebView): JSONObject {
+        val h = JSONObject().put("X-Requested-With", "XMLHttpRequest")
+        pageToken(view)?.let { h.put("token", it) }
+        return h
+    }
+
+    private suspend fun get(view: WebView, path: String, params: Map<String, String>): String {
+        val query = params.entries.joinToString("&") {
+            java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8")
+        }
+        val key = slotKey()
+        val head = JSONObject.quote(headers(view).toString())
+        val start = evaluate(
+            view,
+            """
+            (()=>{
+              if(location.origin!=='https://ic.nwpu.edu.cn')return 'blocked';
+              const slot=window['$key']={result:null,controller:new AbortController()};
+              const timer=setTimeout(()=>slot.controller.abort(),20000);
+              fetch('/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
+                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
+                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+            })()
+            """.trimIndent()
+        )
+        return awaitSlot(view, key, start, "研修间服务")
+    }
+
+    private suspend fun postJson(view: WebView, path: String, body: JSONObject): String {
+        val key = slotKey()
+        val head = JSONObject.quote(headers(view).put("Content-Type", "application/json").toString())
+        val start = evaluate(
+            view,
+            """
+            (()=>{
+              if(location.origin!=='https://ic.nwpu.edu.cn')return 'blocked';
+              const slot=window['$key']={result:null,controller:new AbortController()};
+              const timer=setTimeout(()=>slot.controller.abort(),20000);
+              fetch('/ic-web/$path',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())},signal:slot.controller.signal})
+                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
+                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+            })()
+            """.trimIndent()
+        )
+        return awaitSlot(view, key, start, "研修间服务")
+    }
+
+    private suspend fun awaitSlot(view: WebView, key: String, start: String, what: String): String {
+        check(start == "started") { "$what 页面尚未就绪，请先在应用内打开研修间预约页完成登录" }
+        try {
+            return withTimeout(25_000) {
+                while (true) {
+                    val result = evaluate(view, "JSON.stringify(window['$key']?.result||null)")
+                    if (result != "null" && result.isNotBlank()) {
+                        val reply = JSONObject(result)
+                        val status = reply.getInt("status")
+                        check(status != 412) { "$what 需要安全验证（HTTP 412），请在应用内打开研修间预约页后重试" }
+                        check(status == 200) { "$what 暂时无法响应（HTTP $status）" }
+                        return@withTimeout reply.getString("raw")
+                    }
+                    delay(150)
+                }
+                @Suppress("UNREACHABLE_CODE") ""
+            }
+        } finally {
+            view.evaluateJavascript("window['$key']?.controller?.abort();delete window['$key'];", null)
+        }
+    }
+
+    private fun slotKey() = "__npuIc_" + java.util.UUID.randomUUID().toString().replace("-", "")
+
+    private suspend fun evaluate(view: WebView, script: String): String =
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine { continuation ->
+                view.evaluateJavascript(script) { raw ->
+                    if (continuation.isActive) {
+                        continuation.resume(
+                            runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
+                        )
+                    }
+                }
+            }
+        }
+
+    /** AES-ECB/PKCS5Padding，密钥为 secretKey 的 UTF-8 字节，输出 Base64。 */
+    private fun aesEcb(plaintext: String, key: String): String {
+        val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key.toByteArray(Charset.forName("UTF-8")), "AES"))
+        return java.util.Base64.getEncoder().encodeToString(cipher.doFinal(plaintext.toByteArray(Charset.forName("UTF-8"))))
+    }
+
+    /** 验证码会话（一次获取、一次校验）。 */
+    data class Captcha(
+        val secretKey: String,
+        val token: String,
+        val backgroundImageBase64: String,
+        val pieceImageBase64: String,
+    ) {
+        /** 底图 PNG（310×155）。 */
+        fun decodeBackground(): android.graphics.Bitmap =
+            decode(backgroundImageBase64)
+
+        /** 拼图块 PNG（47×155，含透明通道）。 */
+        fun decodePiece(): android.graphics.Bitmap =
+            decode(pieceImageBase64)
+
+        private fun decode(base64: String): android.graphics.Bitmap {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw IcSpaceJson.IcSpaceException("验证码图片解码失败")
+        }
+    }
+
+    companion object {
+        const val ENTRY_URL = "https://ic.nwpu.edu.cn/"
+
+        /** 研修间（space）业务类别，与官方页面一致。 */
+        const val SYS_KIND = 1
+
+        /** bulkAdd 的 resvKind=2 表示房间预约（官方页面对研修间固定传 2）。 */
+        const val RESV_KIND_ROOM = 2
+
+        /** 验证码 clientUid 前缀（官方用 slider-<uuid>，换新即可）。 */
+        const val CLIENT_UID = "slider-npucourse-android"
+
+        val API_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd")
+        val API_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+        /** resvStatus 位：未开始。 */
+        const val STATUS_UPCOMING = 2
+    }
+}

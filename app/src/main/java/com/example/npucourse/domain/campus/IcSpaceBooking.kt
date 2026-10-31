@@ -1,0 +1,167 @@
+package com.example.npucourse.domain.campus
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 图书馆空间管理系统（https://ic.nwpu.edu.cn，Information Commons）研修间预约的
+ * 接口数据模型与解析。接口返回统一信封 `{code, message, data}`（code=0 成功）。
+ *
+ * 已在官方页面上下文实测通过的接口：
+ * - GET  /ic-web/roomMenu                       房间分类（kindId/kindName）
+ * - GET  /ic-web/reserve?sysKind=1&resvDates=YYYYMMDD,YYYYMMDD&kindIds=<id>
+ *          按日期段返回房间列表（含 openTimes/resvRule/devId）
+ * - GET  /ic-web/reserve/resvInfo?beginDate=&endDate=&needStatus=&page=&pageNum=
+ *          我的预约（needStatus 为状态位掩码：2=未开始 4=已开始…）
+ * - POST /ic-web/captcha/get                    滑块验证码取图
+ * - POST /ic-web/captcha/check                  滑块验证码校验
+ * - POST /ic-web/reserve/bulkAdd                提交预约（body: {reserveInfoList:[…]}）
+ * - POST /ic-web/reserve/delete                 取消预约（body: {uuid, resvId}）
+ */
+object IcSpaceJson {
+
+    /** 房间分类（校区+类型）。 */
+    data class Category(val kindId: Long, val kindName: String)
+
+    /** 房间及预约规则。 */
+    data class Room(
+        val devId: Long,          // 设备/房间 id（预约提交 resvDev 用）
+        val name: String,         // devName 如“研修间1(南501)”
+        val kindId: Long,
+        val kindName: String,
+        val labName: String,      // 所在楼层/馆区
+        val minUsers: Int,        // resvRule? 最少人数（minUser）
+        val maxUsers: Int,        // 最多人数
+        val openStart: String,    // openTimes[0].openStartTime 如“08:30”
+        val openEnd: String,      // openTimes[0].openEndTime 如“22:00”
+        val minResvMinutes: Int,  // resvRule.minResvTime 最短预约分钟
+        val maxResvMinutes: Int,  // resvRule.maxResvTime 单次最长分钟
+        val earliestResvMinutes: Int, // resvRule.earliestResvTime 需提前多少分钟
+        val cancelMinutes: Int,   // resvRule.cancelTime 开始前多少分钟内不可取消
+    )
+
+    /** 我的预约列表项。 */
+    data class Reservation(
+        val uuid: String,         // 取消预约时使用
+        val resvId: Long,
+        val theme: String,        // testName 预约主题
+        val beginTimeMillis: Long, // resvBeginTime epoch 毫秒
+        val endTimeMillis: Long,
+        val roomName: String,     // resvDevInfoList[0].devName
+        val statusBits: Int,      // resvStatus 位掩码（2=未开始 4=已开始 16=违约 128=已结束…）
+        val memberCount: Int,     // resvMemberInfoList.length
+    ) {
+        /** 未开始且未过期才可取消（官方取消按钮只对“未开始”展示）。 */
+        val cancellable: Boolean get() = (statusBits and 2) != 0
+
+        /** 未开始状态（用于列表分组）。 */
+        val upcoming: Boolean get() = (statusBits and 2) != 0
+    }
+
+    /** bulkAdd 单条提交结果。 */
+    data class BookOutcome(
+        val roomName: String,
+        val beginTime: String,
+        val endTime: String,
+        val success: Boolean,     // successfullyInserted
+        val error: String?,       // errorMsg（成功时为 null）
+    )
+
+    class IcSpaceException(message: String) : Exception(message)
+
+    /** 校验 {code:0} 信封并返回 data。 */
+    private fun envelope(raw: String, what: String): JSONObject {
+        val root = runCatching { JSONObject(raw) }.getOrElse { throw IcSpaceException("$what 返回了无法解析的内容") }
+        if (root.optInt("code", -1) != 0) {
+            throw IcSpaceException(root.optString("message", "").ifBlank { "$what 失败" })
+        }
+        return root
+    }
+
+    fun parseCategories(raw: String): List<Category> {
+        val data = envelope(raw, "房间分类查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                add(Category(o.optLong("kindId"), o.optString("kindName")))
+            }
+        }
+    }
+
+    fun parseRooms(raw: String): List<Room> {
+        val data = envelope(raw, "房间查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                val rule = o.optJSONObject("resvRule") ?: JSONObject()
+                val open = o.optJSONArray("openTimes")?.optJSONObject(0) ?: JSONObject()
+                add(
+                    Room(
+                        devId = o.optLong("devId"),
+                        name = o.optString("devName"),
+                        kindId = o.optLong("kindId"),
+                        kindName = o.optString("kindName"),
+                        labName = o.optString("labName"),
+                        minUsers = o.optInt("minUser", 1),
+                        maxUsers = o.optInt("maxUser", 1),
+                        openStart = open.optString("openStartTime"),
+                        openEnd = open.optString("openEndTime"),
+                        minResvMinutes = rule.optInt("minResvTime", 30),
+                        maxResvMinutes = rule.optInt("maxResvTime", 180),
+                        earliestResvMinutes = rule.optInt("earliestResvTime", 0),
+                        cancelMinutes = rule.optInt("cancelTime", 0),
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseReservations(raw: String): List<Reservation> {
+        val data = envelope(raw, "我的预约查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                val dev = o.optJSONArray("resvDevInfoList")?.optJSONObject(0)
+                add(
+                    Reservation(
+                        uuid = o.optString("uuid"),
+                        resvId = o.optLong("resvId"),
+                        theme = o.optString("testName"),
+                        beginTimeMillis = o.optLong("resvBeginTime"),
+                        endTimeMillis = o.optLong("resvEndTime"),
+                        roomName = dev?.optString("devName").orEmpty(),
+                        statusBits = o.optInt("resvStatus", 0),
+                        memberCount = o.optJSONArray("resvMemberInfoList")?.length() ?: 0,
+                    )
+                )
+            }
+        }
+    }
+
+    /** bulkAdd 返回 data 数组，每项为一条提交结果。 */
+    fun parseBookOutcomes(raw: String): List<BookOutcome> {
+        val data = envelope(raw, "预约提交").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                add(
+                    BookOutcome(
+                        roomName = o.optString("devName"),
+                        beginTime = o.optString("beginTime"),
+                        endTime = o.optString("endTime"),
+                        success = o.optBoolean("successfullyInserted"),
+                        error = o.optString("errorMsg").ifBlank { null },
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseCancel(raw: String): String {
+        val root = runCatching { JSONObject(raw) }.getOrElse { throw IcSpaceException("取消预约返回了无法解析的内容") }
+        if (root.optInt("code", -1) != 0) {
+            throw IcSpaceException(root.optString("message", "").ifBlank { "取消预约失败" })
+        }
+        return root.optString("message", "取消成功")
+    }
+}
