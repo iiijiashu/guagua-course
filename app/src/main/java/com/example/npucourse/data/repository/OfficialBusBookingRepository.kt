@@ -32,10 +32,19 @@ class OfficialBusBookingRepository {
         return raw
     }
 
-    suspend fun myAppointments(view: WebView, studentNo: String): List<BusBookingJson.Appointment> =
-        BusBookingJson.parseAppointments(
-            call(view, "GetMyAppointment", mapOf("YYRGH" to studentNo, "YYZT" to STATUS_ACTIVE))
+    /**
+     * 我的预约：合并“待核验”（已支付，可取消）与“待支付”（未支付，
+     * 官方按 syzfsj 分钟倒计时自动作废）两种状态。
+     */
+    suspend fun myAppointments(view: WebView, studentNo: String): List<BusBookingJson.Appointment> {
+        val active = BusBookingJson.parseAppointments(
+            call(view, "GetMyAppointment", mapOf("YYRGH" to studentNo, "YYZT" to STATUS_ACTIVE, "no" to studentNo))
         )
+        val unpaid = BusBookingJson.parseAppointments(
+            call(view, "GetMyAppointment", mapOf("YYRGH" to studentNo, "YYZT" to STATUS_UNPAID, "no" to studentNo))
+        )
+        return active + unpaid
+    }
 
     suspend fun routes(view: WebView, studentNo: String): BusBookingJson.RouteQuery =
         BusBookingJson.parseRoutes(call(view, "GetRouteByType", mapOf("type" to VEHICLE_TYPE, "no" to studentNo)))
@@ -248,8 +257,11 @@ class OfficialBusBookingRepository {
         const val ENTRY_URL = "https://hq-bus.nwpu.edu.cn/bs"
         const val VEHICLE_TYPE = "通勤车"
 
-        /** 与官方 H5 一致的状态筛选：只看“待核验”的预约。 */
+        /** 与官方 H5 一致的状态筛选：只看“待核验”（已支付、可取消）的预约。 */
         const val STATUS_ACTIVE = "待核验"
+
+        /** “待支付”：下单后未支付，官方按倒计时自动作废。 */
+        const val STATUS_UNPAID = "待支付"
         val API_DATE: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("yyyy/M/d")
     }
 }

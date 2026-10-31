@@ -30,8 +30,11 @@ object BusBookingJson {
         val destination: String,   // zd 终点
         val boardingPoint: String, // fcdd 发车地点
         val fee: String,           // fy 费用
-        val status: String,        // ZT 状态，如“待核验”
-    )
+        val status: String,        // ZT 状态：“待核验”或“待支付”
+        val voidsInMinutes: Int,   // syzfsj 待支付剩余作废分钟数（其余状态为 0）
+    ) {
+        val cancellable: Boolean get() = status == "待核验"
+    }
 
     /** 校车线路。 */
     data class Route(
@@ -96,6 +99,7 @@ object BusBookingJson {
                 boardingPoint = o.optString("fcdd"),
                 fee = o.optString("fy"),
                 status = o.optString("ZT"),
+                voidsInMinutes = o.optInt("syzfsj", 0),
             )
         }
         return result

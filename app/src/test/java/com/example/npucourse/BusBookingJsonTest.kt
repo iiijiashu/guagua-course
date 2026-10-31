@@ -31,6 +31,23 @@ class BusBookingJsonTest {
         assertEquals("5.00", appointment.fee)
         assertEquals("长安校区-翱翔学生活动中心西侧校车乘车点", appointment.boardingPoint)
         assertEquals("2026-10-29 18:30:56", appointment.bookedAt)
+        assertEquals(true, appointment.cancellable)
+        assertEquals(0, appointment.voidsInMinutes)
+    }
+
+    @Test
+    fun `parses unpaid appointment with auto void countdown`() {
+        val raw = """
+            {"isSuccess":true,"data":{"list":[{"bclx":"通勤车","xl":"长安到友谊","fcsj":"明天 8:00-9:10",
+            "yyr":"郑锦辉","yysj":"2026-10-31T02:07:13","yydh":"5f5b2c72b4384cd2bf564ac2e238c4ce",
+            "yktyfddh":"","fy":"5.00","qd":"长安校区","zd":"友谊校区",
+            "fcdd":"长安校区-翱翔学生活动中心西侧校车乘车点","objid":"5013261031894bd261","TKFY":"0.00",
+            "ZT":"待支付","syzfsj":3,"panduan":false}],"isNeedServerTime":true},"IsOpenDialog":false}
+        """.trimIndent()
+        val appointment = BusBookingJson.parseAppointments(raw).single()
+        assertEquals("待支付", appointment.status)
+        assertEquals(false, appointment.cancellable)
+        assertEquals(3, appointment.voidsInMinutes)
     }
 
     @Test

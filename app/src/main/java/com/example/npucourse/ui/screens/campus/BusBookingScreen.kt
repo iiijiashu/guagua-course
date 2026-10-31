@@ -242,22 +242,35 @@ fun BusBookingScreen(onBack: () -> Unit) {
                             Text("我的预约", style = MaterialTheme.typography.titleMedium)
                             if (appointments.isEmpty()) {
                                 Text(
-                                    if (studentNo == null) "连接服务后显示" else "暂有待核验的预约",
+                                    if (studentNo == null) "连接服务后显示" else "暂无预约",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             appointments.forEach { appointment ->
+
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         "${appointment.origin} → ${appointment.destination}",
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text("${appointment.departText} · ${appointment.status} · 费用 ${appointment.fee} 元")
+                                    Text(
+                                        "${appointment.departText} · ${appointment.status} · 费用 ${appointment.fee} 元" +
+                                            if (!appointment.cancellable && appointment.voidsInMinutes > 0) {
+                                                "（剩余 ${appointment.voidsInMinutes} 分钟自动作废）"
+                                            } else ""
+                                    )
                                     Text(appointment.boardingPoint, style = MaterialTheme.typography.bodySmall)
                                     Row {
-                                        TextButton(onClick = { cancelTarget = appointment }, enabled = !busy) { Text("取消预约") }
+                                        if (appointment.cancellable) {
+                                            TextButton(onClick = { cancelTarget = appointment }, enabled = !busy) { Text("取消预约") }
+                                        } else {
+                                            TextButton(onClick = {
+                                                browserExpanded = true
+                                                browser?.loadUrl(OfficialBusBookingRepository.ENTRY_URL)
+                                            }) { Text("去支付") }
+                                        }
                                     }
                                 }
                             }
