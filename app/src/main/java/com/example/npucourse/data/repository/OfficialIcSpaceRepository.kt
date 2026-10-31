@@ -4,7 +4,7 @@ import android.webkit.WebView
 import com.example.npucourse.domain.campus.IcSpaceJson
 import java.nio.charset.Charset
 import java.time.LocalDate
-import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -58,11 +58,12 @@ class OfficialIcSpaceRepository {
     }
 
     suspend fun categories(view: WebView): List<IcSpaceJson.Category> =
-        IcSpaceJson.parseCategories(get(view, "roomMenu", emptyMap()))
+        IcSpaceJson.parseCategories(getWithRetry(view, "roomMenu", emptyMap()))
 
     /**
      * 查询某分类在 [begin]..[end]（含）期间的房间与规则。
      * 服务端按天返回开放时段；最早提前 earliestResvTime 分钟。
+     * resvInfo 同时返回日期段内每个房间的已占用时段。
      */
     suspend fun rooms(
         view: WebView,
@@ -70,7 +71,7 @@ class OfficialIcSpaceRepository {
         begin: LocalDate,
         end: LocalDate = begin,
     ): List<IcSpaceJson.Room> = IcSpaceJson.parseRooms(
-        get(
+        getWithRetry(
             view, "reserve",
             mapOf(
                 "sysKind" to SYS_KIND.toString(),
@@ -86,7 +87,7 @@ class OfficialIcSpaceRepository {
         begin: LocalDate,
         end: LocalDate,
     ): List<IcSpaceJson.Reservation> = IcSpaceJson.parseReservations(
-        get(
+        getWithRetry(
             view, "reserve/resvInfo",
             mapOf(
                 "beginDate" to begin.format(API_DAY),
@@ -137,6 +138,10 @@ class OfficialIcSpaceRepository {
     /**
      * 提交预约。房间人数不符、时间被占、未开放等情况会在结果里逐条给出 errorMsg。
      * 返回全部成功或抛出第一条业务错误。
+     *
+     * 提交前先做与官方页面一致的本地校验（开放时段/最短最长时长/时间粒度/
+     * 占用冲突/人数范围），把服务端必然拒绝的请求拦在本地，节省一次
+     * 验证码消耗（验证码一次获取只能校验一次，失败需换图重来）。
      */
     suspend fun book(
         view: WebView,
@@ -149,6 +154,7 @@ class OfficialIcSpaceRepository {
         captchaVerification: String,
         accNo: Long,
     ): IcSpaceJson.BookOutcome {
+        validateLocally(room, date, beginTime, endTime)
         val item = JSONObject()
             .put("sysKind", SYS_KIND)
             .put("appAccNo", accNo)
@@ -172,6 +178,44 @@ class OfficialIcSpaceRepository {
         }
         return first
     }
+
+    /** 与官方页面同一套规则检查；任何一条不满足直接抛错，不消耗验证码。 */
+    private fun validateLocally(room: IcSpaceJson.Room, date: LocalDate, beginTime: String, endTime: String) {
+        val begin = parseTime(beginTime) ?: throw IcSpaceJson.IcSpaceException("开始时间格式应为 HH:mm")
+        val end = parseTime(endTime) ?: throw IcSpaceJson.IcSpaceException("结束时间格式应为 HH:mm")
+        if (end <= begin) throw IcSpaceJson.IcSpaceException("结束时间必须晚于开始时间")
+        val openStart = parseTime(room.openStart)
+        val openEnd = parseTime(room.openEnd)
+        if (openStart != null && begin < openStart) {
+            throw IcSpaceJson.IcSpaceException("开始时间早于开放时间 ${room.openStart}")
+        }
+        if (openEnd != null && end > openEnd) {
+            throw IcSpaceJson.IcSpaceException("结束时间晚于关闭时间 ${room.openEnd}")
+        }
+        val duration = (end.toSecondOfDay() - begin.toSecondOfDay()) / 60
+        if (duration < room.minResvMinutes) {
+            throw IcSpaceJson.IcSpaceException("预约时长不足 ${room.minResvMinutes} 分钟")
+        }
+        if (duration > room.maxResvMinutes) {
+            throw IcSpaceJson.IcSpaceException("单次预约最长 ${room.maxResvMinutes} 分钟")
+        }
+        if (room.timeIntervalMinutes > 1) {
+            val step = room.timeIntervalMinutes
+            if (begin.minute % step != 0 || end.minute % step != 0) {
+                throw IcSpaceJson.IcSpaceException("时间需按 ${step} 分钟对齐（如 09:00、09:${step}）")
+            }
+        }
+        val dateText = date.format(API_DAY)
+        room.busySlots.firstOrNull { it.overlaps(dateText, beginTime, endTime) }?.let {
+            throw IcSpaceJson.IcSpaceException(
+                "与已有预约冲突：${it.start.take(16)}~${it.end.take(16)}" + (it.title?.let { t -> "（$t）" } ?: "")
+            )
+        }
+    }
+
+    private fun parseTime(text: String): LocalTime? = runCatching {
+        LocalTime.parse(text, DateTimeFormatter.ofPattern("HH:mm"))
+    }.getOrNull()
 
     /** 取消预约。 */
     suspend fun cancel(view: WebView, reservation: IcSpaceJson.Reservation): String =
@@ -237,6 +281,24 @@ class OfficialIcSpaceRepository {
             """.trimIndent()
         )
         return awaitSlot(view, key, start, "研修间服务")
+    }
+
+    /**
+     * 带限流退避的查询重试：服务端对同一接口按“短窗 2 次”限流
+     * （实测连发第 3 次起返回 code=1 “请求频繁,请稍后重试”，约 2 秒后恢复）。
+     * 只重试只读查询；提交类接口绝不自动重发，避免重复下单。
+     */
+    private suspend fun getWithRetry(view: WebView, path: String, params: Map<String, String>): String {
+        var last = ""
+        repeat(3) { attempt ->
+            last = get(view, path, params)
+            val throttled = runCatching {
+                JSONObject(last).optInt("code", 0) != 0 && JSONObject(last).optString("message").contains("频繁")
+            }.getOrDefault(false)
+            if (!throttled) return last
+            delay(2_000L * (attempt + 1))
+        }
+        return last
     }
 
     private suspend fun postJson(view: WebView, path: String, body: JSONObject): String {

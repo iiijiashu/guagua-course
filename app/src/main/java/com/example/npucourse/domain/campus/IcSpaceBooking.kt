@@ -38,7 +38,19 @@ object IcSpaceJson {
         val maxResvMinutes: Int,  // resvRule.maxResvTime 单次最长分钟
         val earliestResvMinutes: Int, // resvRule.earliestResvTime 需提前多少分钟
         val cancelMinutes: Int,   // resvRule.cancelTime 开始前多少分钟内不可取消
+        val timeIntervalMinutes: Int, // resvRule.timeInterval 起止时间粒度（分钟）
+        val busySlots: List<BusySlot>, // resvInfo：查询日期段内已被占用/停开的时段
     )
+
+    /** 已占用时段（他人预约或维护），时间为服务器格式 "yyyy-MM-dd HH:mm:ss"。 */
+    data class BusySlot(val start: String, val end: String, val title: String?) {
+        /** 与同一天 [date]（"yyyy-MM-dd"）的 [beginTime]/[endTime]（"HH:mm"）是否重叠。 */
+        fun overlaps(date: String, beginTime: String, endTime: String): Boolean {
+            val begin = "$date $beginTime:00"
+            val end = "$date $endTime:00"
+            return start < end && begin < this.end
+        }
+    }
 
     /** 我的预约列表项。 */
     data class Reservation(
@@ -95,6 +107,19 @@ object IcSpaceJson {
                 val o = data.optJSONObject(i) ?: continue
                 val rule = o.optJSONObject("resvRule") ?: JSONObject()
                 val open = o.optJSONArray("openTimes")?.optJSONObject(0) ?: JSONObject()
+                val busy = buildList {
+                    val arr = o.optJSONArray("resvInfo") ?: JSONArray()
+                    for (j in 0 until arr.length()) {
+                        val s = arr.optJSONObject(j) ?: continue
+                        add(
+                            BusySlot(
+                                start = s.optString("startTime"),
+                                end = s.optString("endTime"),
+                                title = s.optString("title").ifBlank { null },
+                            )
+                        )
+                    }
+                }
                 add(
                     Room(
                         devId = o.optLong("devId"),
@@ -110,6 +135,8 @@ object IcSpaceJson {
                         maxResvMinutes = rule.optInt("maxResvTime", 180),
                         earliestResvMinutes = rule.optInt("earliestResvTime", 0),
                         cancelMinutes = rule.optInt("cancelTime", 0),
+                        timeIntervalMinutes = rule.optInt("timeInterval", 5).coerceAtLeast(1),
+                        busySlots = busy,
                     )
                 )
             }

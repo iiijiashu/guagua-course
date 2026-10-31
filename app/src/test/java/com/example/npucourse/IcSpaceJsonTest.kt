@@ -127,4 +127,29 @@ class IcSpaceJsonTest {
         }
         assertEquals("预约已开始，不能取消", ex.message)
     }
+
+    @Test
+    fun `parses busy slots from reserve response`() {
+        val raw = """
+            {"code":0,"message":"查询成功","data":[
+              {"devId":770330,"devName":"研修间2(南503)","minUser":1,"maxUser":8,
+               "openTimes":[{"openStartTime":"08:30","openEndTime":"22:00","openLimit":1}],
+               "resvRule":{"minResvTime":30,"maxResvTime":180,"earliestResvTime":2880,"cancelTime":15,"timeInterval":5},
+               "resvInfo":[
+                 {"startTime":"2026-11-02 13:40:00","endTime":"2026-11-02 16:40:00","title":"个人面试","resvStatus":1027},
+                 {"startTime":"2026-11-02 19:30:00","endTime":"2026-11-02 22:00:00","title":null,"resvStatus":1027}
+               ]}
+            ]}
+        """.trimIndent()
+        val room = IcSpaceJson.parseRooms(raw)[0]
+        assertEquals(2, room.busySlots.size)
+        assertEquals("个人面试", room.busySlots[0].title)
+        assertEquals(5, room.timeIntervalMinutes)
+        // 重叠判断：与 14:00-15:00 冲突、与 17:00-18:00 不冲突、跨日期不冲突
+        assertTrue(room.busySlots[0].overlaps("2026-11-02", "14:00", "15:00"))
+        assertFalse(room.busySlots[0].overlaps("2026-11-02", "17:00", "18:00"))
+        assertFalse(room.busySlots[0].overlaps("2026-11-03", "14:00", "15:00"))
+        // 相邻但不重叠（16:40 结束 vs 16:40 开始）不算冲突
+        assertFalse(room.busySlots[0].overlaps("2026-11-02", "16:40", "17:40"))
+    }
 }

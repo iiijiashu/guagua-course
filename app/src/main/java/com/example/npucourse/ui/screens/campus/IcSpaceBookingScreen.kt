@@ -355,6 +355,21 @@ private fun IcBookingBody(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        val dayText = selectedDate.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                        val dayBusy = room.busySlots.filter { it.start.take(10) == dayText }.sortedBy { it.start }
+                        if (dayBusy.isEmpty()) {
+                            Text(
+                                "当日暂无占用",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Text(
+                                "已占用 " + dayBusy.joinToString("、") { "${it.start.take(16)}~${it.end.take(16)}" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                         Button(onClick = { onBook(room) }, modifier = Modifier.padding(top = 4.dp)) {
                             Text("预约")
                         }
@@ -391,6 +406,10 @@ private fun BookingDialog(
     var resultText by remember { mutableStateOf<String?>(null) }
     val bgBitmap = remember(captcha) { captcha?.decodeBackground() }
     val pieceBitmap = remember(captcha) { captcha?.decodePiece() }
+    // 实时冲突检测：与房间已占用时段重叠时禁止提交（本地校验兜底也会再拦一次）
+    val conflict = if (isValidTime(beginTime) && isValidTime(endTime)) {
+        room.busySlots.firstOrNull { it.overlaps(date.format(DateTimeFormatter.ofPattern("yyyy-MM-dd")), beginTime, endTime) }
+    } else null
 
     fun refreshCaptcha() {
         val view = webViewProvider() ?: return
@@ -457,6 +476,13 @@ private fun BookingDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (conflict != null) {
+                    Text(
+                        "⚠ 所选时段与已有预约冲突（${conflict.start.take(16)}~${conflict.end.take(16)}），提交会被拒绝",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 when {
                     captchaError != null -> {
                         Text(captchaError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -483,7 +509,7 @@ private fun BookingDialog(
         },
         confirmButton = {
             Button(
-                enabled = !submitting && captcha != null && accNo != null,
+                enabled = !submitting && captcha != null && accNo != null && conflict == null,
                 onClick = {
                     val view = webViewProvider() ?: return@Button
                     val cap = captcha ?: return@Button
@@ -694,17 +720,19 @@ private fun shortKindName(name: String): String = name
 
 private fun defaultBegin(room: IcSpaceJson.Room): String {
     val now = LocalTime.now()
-    val open = LocalTime.parse(room.openStart)
+    val open = runCatching { LocalTime.parse(room.openStart) }.getOrElse { return "09:00" }
+    val step = room.timeIntervalMinutes.coerceAtLeast(1)
     val start = if (now.isBefore(open)) open else now.plusMinutes(30).let {
-        LocalTime.of(it.hour, (it.minute / 30) * 30)
+        // 按 timeInterval 向下取整对齐（官方粒度默认 5 分钟）
+        LocalTime.of(it.hour, it.minute / step * step)
     }
     return start.format(DateTimeFormatter.ofPattern("HH:mm"))
 }
 
 private fun defaultEnd(room: IcSpaceJson.Room): String {
-    val begin = runCatching { LocalTime.parse(defaultBegin(room)) }.getOrElse { LocalTime.parse(room.openStart) }
+    val begin = runCatching { LocalTime.parse(defaultBegin(room)) }.getOrElse { return "10:00" }
     val end = begin.plusMinutes(room.maxResvMinutes.coerceAtMost(120).toLong())
-    val close = LocalTime.parse(room.openEnd)
+    val close = runCatching { LocalTime.parse(room.openEnd) }.getOrElse { return end.format(DateTimeFormatter.ofPattern("HH:mm")) }
     return (if (end.isAfter(close)) close else end).format(DateTimeFormatter.ofPattern("HH:mm"))
 }
 
