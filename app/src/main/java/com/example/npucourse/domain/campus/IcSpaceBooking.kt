@@ -79,6 +79,50 @@ object IcSpaceJson {
         val error: String?,       // errorMsg（成功时为 null）
     )
 
+    /** 座位区域（自修室/静音仓），来自 seatMenu 三级树。 */
+    data class SeatArea(
+        val areaId: Long,         // roomIds 参数用
+        val name: String,         // 如“502翱翔空间”“自修室（108室）”
+        val campus: String,
+        val floor: String,
+        val remain: Int,
+        val total: Int,
+    )
+
+    /** 单个座位（来自 GET /reserve?sysKind=8&roomIds=…，结构同 Room）。 */
+    data class Seat(
+        val devId: Long,
+        val name: String,         // 如“502-15”
+        val openStart: String,
+        val openEnd: String,
+        val minResvMinutes: Int,
+        val maxResvMinutes: Int,
+        val timeIntervalMinutes: Int,
+        val busySlots: List<BusySlot>,
+    ) {
+        /** [date]（yyyy-MM-dd）该日 [beginTime]~[endTime]（HH:mm）是否与占用冲突。 */
+        fun conflicts(date: String, beginTime: String, endTime: String): Boolean =
+            busySlots.any { it.overlaps(date, beginTime, endTime) }
+    }
+
+    /** 信用分账户概况（creditPunishRec/surPlus）。 */
+    data class CreditSummary(
+        val total: Int,           // 当前可用总信用分
+        val entries: Map<String, Int>, // 分项（"1"=预约类 上限200, "8"=使用类 上限500 …）
+    )
+
+    /** 信用分流水（creditRec/getOwn）。 */
+    data class CreditRecord(
+        val kind: String,         // creditKindName 如“预约不来”
+        val location: String,     // devName
+        val change: Int,          // thisUseScore（正数为扣减）
+        val atMillis: Long,       // gmtCreate
+        val memo: String,
+    )
+
+    /** 各类型研修间实时空闲聚合（home/page/room/idle）。 */
+    data class IdleSummary(val kindName: String, val idle: Int, val total: Int)
+
     class IcSpaceException(message: String) : Exception(message)
 
     /** 校验 {code:0} 信封并返回 data。 */
@@ -190,5 +234,122 @@ object IcSpaceJson {
             throw IcSpaceException(root.optString("message", "").ifBlank { "取消预约失败" })
         }
         return root.optString("message", "取消成功")
+    }
+
+    /** seatMenu 三级树（校区→楼层→区域）摊平为区域列表。 */
+    fun parseSeatAreas(raw: String): List<SeatArea> {
+        val data = envelope(raw, "座位区域查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val campus = data.optJSONObject(i) ?: continue
+                val campusName = campus.optString("name")
+                val floors = campus.optJSONArray("children") ?: continue
+                for (j in 0 until floors.length()) {
+                    val floor = floors.optJSONObject(j) ?: continue
+                    val floorName = floor.optString("name")
+                    val areas = floor.optJSONArray("children") ?: continue
+                    for (k in 0 until areas.length()) {
+                        val area = areas.optJSONObject(k) ?: continue
+                        add(
+                            SeatArea(
+                                areaId = area.optLong("id"),
+                                name = area.optString("name"),
+                                campus = campusName,
+                                floor = floorName,
+                                remain = area.optInt("remainCount", 0),
+                                total = area.optInt("totalCount", 0),
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 座位列表（GET /reserve?sysKind=8&roomIds=…，结构同房间但无人数限制语义）。 */
+    fun parseSeats(raw: String): List<Seat> {
+        val data = envelope(raw, "座位查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                val rule = o.optJSONObject("resvRule") ?: JSONObject()
+                val open = o.optJSONArray("openTimes")?.optJSONObject(0) ?: JSONObject()
+                val busy = buildList {
+                    val arr = o.optJSONArray("resvInfo") ?: JSONArray()
+                    for (j in 0 until arr.length()) {
+                        val s = arr.optJSONObject(j) ?: continue
+                        add(
+                            BusySlot(
+                                start = s.optString("startTime"),
+                                end = s.optString("endTime"),
+                                title = s.optString("title").ifBlank { null },
+                            )
+                        )
+                    }
+                }
+                add(
+                    Seat(
+                        devId = o.optLong("devId"),
+                        name = o.optString("devName"),
+                        openStart = open.optString("openStartTime"),
+                        openEnd = open.optString("openEndTime"),
+                        minResvMinutes = rule.optInt("minResvTime", 0),
+                        maxResvMinutes = rule.optInt("maxResvTime", 0),
+                        timeIntervalMinutes = rule.optInt("timeInterval", 5).coerceAtLeast(1),
+                        busySlots = busy,
+                    )
+                )
+            }
+        }
+    }
+
+    /** 信用分概况：data 形如 {"total8":500,"1":200,"8":500,"total1":300}，total* 为汇总。 */
+    fun parseCreditSummary(raw: String): CreditSummary {
+        val data = envelope(raw, "信用分查询").optJSONObject("data") ?: JSONObject()
+        val entries = buildMap {
+            val keys = data.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (!k.startsWith("total")) put(k, data.optInt(k))
+            }
+        }
+        val total = entries.entries.maxOfOrNull { it.value } ?: 0
+        return CreditSummary(total = total, entries = entries)
+    }
+
+    /** 信用分流水。 */
+    fun parseCreditRecords(raw: String): List<CreditRecord> {
+        val data = envelope(raw, "信用分流水查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                add(
+                    CreditRecord(
+                        kind = o.optString("creditKindName"),
+                        location = o.optString("devName"),
+                        change = o.optInt("thisUseScore"),
+                        atMillis = o.optLong("gmtCreate"),
+                        memo = o.optString("memo"),
+                    )
+                )
+            }
+        }
+    }
+
+    /** 各类型研修间实时空闲（home/page/room/idle）。 */
+    fun parseIdleSummary(raw: String): List<IdleSummary> {
+        val data = envelope(raw, "空闲查询").optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (i in 0 until data.length()) {
+                val o = data.optJSONObject(i) ?: continue
+                add(
+                    IdleSummary(
+                        kindName = o.optString("name"),
+                        idle = o.optInt("idelQuantity"),
+                        total = o.optInt("totalQuantity"),
+                    )
+                )
+            }
+        }
     }
 }

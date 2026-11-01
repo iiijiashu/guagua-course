@@ -324,6 +324,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
                                 onOpenBusBooking = { navController.navigate(Screen.BusBooking) },
                                 onOpenIcSpace = { navController.navigate(Screen.IcSpaceBooking) },
+                                onOpenIcSeat = { navController.navigate(Screen.IcSeatBooking) },
                                 onOpenClassrooms = { navController.navigate(Screen.EmptyClassroom) },
                                 onOpenExams = { navController.navigate(Screen.Exam) },
                                 onOpenCampusLife = { navController.navigate("campus-life") },
@@ -353,6 +354,13 @@ class MainActivity : ComponentActivity() {
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://ic-space" })
                         ) {
                             com.example.npucourse.ui.screens.campus.IcSpaceBookingScreen(onBack = { navController.popBackStack() })
+                        }
+
+                        // 9.3 自修室座位预约（同一系统 sysKind=8/32）
+                        composable<Screen.IcSeatBooking>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://ic-seat" })
+                        ) {
+                            com.example.npucourse.ui.screens.campus.IcSeatBookingScreen(onBack = { navController.popBackStack() })
                         }
 
                         composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {

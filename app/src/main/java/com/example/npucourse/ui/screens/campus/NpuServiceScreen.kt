@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Chair
 import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.MeetingRoom
@@ -54,6 +55,7 @@ fun NpuServiceScreen(
     onOpenBusSchedule: () -> Unit,
     onOpenBusBooking: () -> Unit,
     onOpenIcSpace: () -> Unit = {},
+    onOpenIcSeat: () -> Unit = {},
     onOpenClassrooms: () -> Unit,
     onOpenExams: () -> Unit,
     onOpenCampusLife: () -> Unit,
@@ -138,6 +140,12 @@ fun NpuServiceScreen(
                         "研修间预约",
                         "图书馆研讨间 · 滑块验证 · 预约与取消",
                         onOpenIcSpace
+                    )
+                    ServiceRow(
+                        Icons.Outlined.Chair,
+                        "座位预约",
+                        "自修室/静音仓余位 · 滑块验证 · 预约",
+                        onOpenIcSeat
                     )
                     if (features.officialClassrooms) {
                         ServiceRow(

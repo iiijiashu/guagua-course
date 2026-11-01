@@ -43,5 +43,8 @@ sealed interface Screen {
     data object IcSpaceBooking : Screen
 
     @Serializable
+    data object IcSeatBooking : Screen
+
+    @Serializable
     data class CourseEdit(val courseId: Long = 0, val semesterId: Long, val week: Int? = null) : Screen
 }

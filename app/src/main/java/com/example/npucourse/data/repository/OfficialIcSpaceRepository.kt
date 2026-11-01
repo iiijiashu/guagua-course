@@ -101,6 +101,131 @@ class OfficialIcSpaceRepository {
         )
     )
 
+    // ---------- 自修室座位预约（sysKind=8 查询 / 32 提交，与研修间同源） ----------
+
+    /** 座位区域树（校区→楼层→区域，含实时余位）。 */
+    suspend fun seatAreas(view: WebView): List<IcSpaceJson.SeatArea> =
+        IcSpaceJson.parseSeatAreas(getWithRetry(view, "seatMenu", emptyMap()))
+
+    /** 某区域的全部座位及所选日期的占用时段。 */
+    suspend fun seats(
+        view: WebView,
+        areaId: Long,
+        date: LocalDate,
+    ): List<IcSpaceJson.Seat> = IcSpaceJson.parseSeats(
+        getWithRetry(
+            view, "reserve",
+            mapOf(
+                "sysKind" to SEAT_QUERY_KIND.toString(),
+                "resvDates" to "${date.format(API_DATE)},${date.format(API_DATE)}",
+                "roomIds" to areaId.toString(),
+            )
+        )
+    )
+
+    /**
+     * 提交座位预约（POST /reserve/quickResv，参数走 query string，与官方 H5 一致）。
+     * 提交前做本地校验：开放时段、时长、粒度、占用冲突。
+     */
+    suspend fun bookSeat(
+        view: WebView,
+        seat: IcSpaceJson.Seat,
+        date: LocalDate,
+        beginTime: String,
+        endTime: String,
+        captchaVerification: String,
+        accNo: Long,
+    ): String {
+        validateSeatLocally(seat, date, beginTime, endTime)
+        val params = JSONObject()
+            .put("sysKind", SEAT_SUBMIT_KIND)
+            .put("appAccNo", accNo)
+            .put("memberKind", 1)
+            .put("resvMember", JSONArray().put(accNo))
+            .put("resvBeginTime", "${date.format(API_DAY)} $beginTime:00")
+            .put("resvEndTime", "${date.format(API_DAY)} $endTime:00")
+            .put("testName", "")
+            .put("captcha", captchaVerification)
+            .put("resvProperty", SEAT_SUBMIT_KIND)
+            .put("resvDev", JSONArray().put(seat.devId))
+            .put("memo", "")
+        val qs = StringBuilder()
+        val keyNames = params.keys()
+        while (keyNames.hasNext()) {
+            val k = keyNames.next()
+            if (qs.isNotEmpty()) qs.append('&')
+            qs.append(java.net.URLEncoder.encode(k, "UTF-8")).append('=').append(java.net.URLEncoder.encode(params.getString(k), "UTF-8"))
+        }
+        val key = slotKey()
+        val head = JSONObject.quote(headers(view).toString())
+        val start = evaluate(
+            view,
+            """
+            (()=>{
+              if(location.origin!=='https://ic.nwpu.edu.cn')return 'blocked';
+              const slot=window['$key']={result:null,controller:new AbortController()};
+              const timer=setTimeout(()=>slot.controller.abort(),20000);
+              fetch('/ic-web/reserve/quickResv?$qs',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
+                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
+                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+            })()
+            """.trimIndent()
+        )
+        val raw = awaitSlot(view, key, start, "座位预约")
+        val root = runCatching { JSONObject(raw) }.getOrElse { throw IcSpaceJson.IcSpaceException("座位预约返回了无法解析的内容") }
+        if (root.optInt("code", -1) != 0) {
+            throw IcSpaceJson.IcSpaceException(root.optString("message", "").ifBlank { "座位预约失败" })
+        }
+        return root.optString("message", "预约成功")
+    }
+
+    /** 座位的本地规则校验（与房间一致，但座位无人数语义）。 */
+    private fun validateSeatLocally(seat: IcSpaceJson.Seat, date: LocalDate, beginTime: String, endTime: String) {
+        val begin = parseTime(beginTime) ?: throw IcSpaceJson.IcSpaceException("开始时间格式应为 HH:mm")
+        val end = parseTime(endTime) ?: throw IcSpaceJson.IcSpaceException("结束时间格式应为 HH:mm")
+        if (end <= begin) throw IcSpaceJson.IcSpaceException("结束时间必须晚于开始时间")
+        val openStart = parseTime(seat.openStart)
+        val openEnd = parseTime(seat.openEnd)
+        if (openStart != null && begin < openStart) throw IcSpaceJson.IcSpaceException("开始时间早于开放时间 ${seat.openStart}")
+        if (openEnd != null && end > openEnd) throw IcSpaceJson.IcSpaceException("结束时间晚于关闭时间 ${seat.openEnd}")
+        val duration = (end.toSecondOfDay() - begin.toSecondOfDay()) / 60
+        if (seat.maxResvMinutes > 0 && duration > seat.maxResvMinutes) {
+            throw IcSpaceJson.IcSpaceException("单次预约最长 ${seat.maxResvMinutes} 分钟")
+        }
+        if (seat.minResvMinutes > 0 && duration < seat.minResvMinutes) {
+            throw IcSpaceJson.IcSpaceException("预约时长不足 ${seat.minResvMinutes} 分钟")
+        }
+        if (seat.timeIntervalMinutes > 1) {
+            val step = seat.timeIntervalMinutes
+            if (begin.minute % step != 0 || end.minute % step != 0) {
+                throw IcSpaceJson.IcSpaceException("时间需按 ${step} 分钟对齐")
+            }
+        }
+        val dateText = date.format(API_DAY)
+        if (seat.conflicts(dateText, beginTime, endTime)) {
+            throw IcSpaceJson.IcSpaceException("该座位在所选时段已被占用，请换一个座位或时段")
+        }
+    }
+
+    // ---------- 信用分 / 空闲聚合 ----------
+
+    /** 信用分概况（当前可用分与分项上限）。 */
+    suspend fun creditSummary(view: WebView): IcSpaceJson.CreditSummary =
+        IcSpaceJson.parseCreditSummary(getWithRetry(view, "creditPunishRec/surPlus", emptyMap()))
+
+    /** 信用分流水（违约/守约记录）。 */
+    suspend fun creditRecords(view: WebView): List<IcSpaceJson.CreditRecord> =
+        IcSpaceJson.parseCreditRecords(
+            getWithRetry(
+                view, "creditRec/getOwn",
+                mapOf("page" to "1", "pageNum" to "20")
+            )
+        )
+
+    /** 各类型研修间实时空闲（首页聚合，无需房间查询）。 */
+    suspend fun idleSummary(view: WebView): List<IcSpaceJson.IdleSummary> =
+        IcSpaceJson.parseIdleSummary(getWithRetry(view, "home/page/room/idle", emptyMap()))
+
     /** 拉取滑块验证码。 */
     suspend fun captcha(view: WebView): Captcha {
         val body = JSONObject().put("captchaType", "blockPuzzle").put("clientUid", CLIENT_UID).put("ts", System.currentTimeMillis())
@@ -394,6 +519,12 @@ class OfficialIcSpaceRepository {
 
         /** bulkAdd 的 resvKind=2 表示房间预约（官方页面对研修间固定传 2）。 */
         const val RESV_KIND_ROOM = 2
+
+        /** 座位查询用 sysKind=8（GET /reserve?roomIds=…），实测返回座位列表。 */
+        const val SEAT_QUERY_KIND = 8
+
+        /** 座位提交 quickResv 的 sysKind=resvProperty=32（官方页面硬编码）。 */
+        const val SEAT_SUBMIT_KIND = 32
 
         /** 验证码 clientUid 前缀（官方用 slider-<uuid>，换新即可）。 */
         const val CLIENT_UID = "slider-npucourse-android"

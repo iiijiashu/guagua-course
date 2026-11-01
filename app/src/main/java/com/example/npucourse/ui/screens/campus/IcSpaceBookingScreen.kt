@@ -101,6 +101,8 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     var bookingRoom by remember { mutableStateOf<IcSpaceJson.Room?>(null) }
     var cancelTarget by remember { mutableStateOf<IcSpaceJson.Reservation?>(null) }
     var accNo by remember { mutableStateOf<Long?>(null) }
+    var idleSummary by remember { mutableStateOf<List<IcSpaceJson.IdleSummary>>(emptyList()) }
+    var credit by remember { mutableStateOf<IcSpaceJson.CreditSummary?>(null) }
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
 
@@ -119,6 +121,8 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                     rooms = repository.rooms(view, kind, selectedDate)
                 }
                 reservations = runCatching { repository.myReservations(view, today, today.plusDays(7)) }.getOrDefault(emptyList())
+                idleSummary = runCatching { repository.idleSummary(view) }.getOrDefault(emptyList())
+                credit = runCatching { repository.creditSummary(view) }.getOrNull()
                 message = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -203,6 +207,8 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                     },
                     rooms = rooms,
                     reservations = reservations,
+                    idleSummary = idleSummary,
+                    credit = credit,
                     onBook = { bookingRoom = it },
                     onCancel = { cancelTarget = it },
                     onReload = { loadAll() },
@@ -270,6 +276,8 @@ private fun IcBookingBody(
     onSelectDate: (Int) -> Unit,
     rooms: List<IcSpaceJson.Room>?,
     reservations: List<IcSpaceJson.Reservation>,
+    idleSummary: List<IcSpaceJson.IdleSummary>,
+    credit: IcSpaceJson.CreditSummary?,
     onBook: (IcSpaceJson.Room) -> Unit,
     onCancel: (IcSpaceJson.Reservation) -> Unit,
     onReload: () -> Unit,
@@ -297,6 +305,31 @@ private fun IcBookingBody(
                         )
                         if (res.cancellable) {
                             TextButton(onClick = { onCancel(res) }) { Text("取消预约") }
+                        }
+                    }
+                }
+            }
+        }
+        if (idleSummary.isNotEmpty() || credit != null) {
+            item {
+                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (idleSummary.isNotEmpty()) {
+                            Text("现在哪里有空闲", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                idleSummary.joinToString("  ") { s ->
+                                    "${shortKindName(s.kindName)} ${s.idle}/${s.total}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (idleSummary.any { it.idle > 0 }) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (credit != null) {
+                            Text(
+                                "信用分 ${credit.total}" + (if (credit.total < 200) "（偏低，可能影响预约）" else ""),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (credit.total < 200) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -562,10 +595,10 @@ private fun BookingDialog(
 }
 
 /** 310 基准宽度的滑轨；拖动把拼图块水平移动，对准缺口后由上层提交校验。 */
-private const val SLIDER_TRACK_WIDTH = 310f
+internal const val SLIDER_TRACK_WIDTH = 310f
 
 @Composable
-private fun SliderCaptcha(
+internal fun SliderCaptcha(
     background: Bitmap,
     piece: Bitmap,
     offsetX: Float,
