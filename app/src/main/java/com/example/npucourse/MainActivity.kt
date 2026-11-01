@@ -368,7 +368,15 @@ class MainActivity : ComponentActivity() {
                                 UnsupportedSchoolFeature { navController.popBackStack() }
                                 return@composable
                             }
-                            com.example.npucourse.ui.screens.campuslife.CampusLifeScreen(onBack = { navController.popBackStack() })
+                            com.example.npucourse.ui.screens.campuslife.CampusLifeScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenRecharge = { navController.navigate(Screen.CardRecharge) }
+                            )
+                        }
+
+                        // 9.4 校园卡充值（门户 SSO 免密 → 一卡通聚合支付）
+                        composable<Screen.CardRecharge> {
+                            com.example.npucourse.ui.screens.campuslife.CardRechargeScreen(onBack = { navController.popBackStack() })
                         }
 
                         // 8. 锁屏壁纸生成与日历 ICS 导出

@@ -38,7 +38,7 @@ import org.json.JSONTokener
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CampusLifeScreen(onBack: () -> Unit) {
+fun CampusLifeScreen(onBack: () -> Unit, onOpenRecharge: () -> Unit = {}) {
     val context = LocalContext.current
     val repository = remember(context) { OfficialCampusLifeRepository(context) }
     var electricity by remember { mutableStateOf(repository.store.electricity) }
@@ -96,6 +96,15 @@ fun CampusLifeScreen(onBack: () -> Unit) {
                             TextButton(onClick = ::refresh, enabled = selection != null && !busy) { Text("刷新") }
                         }
                         TextButton(onClick = { login = true }) { Text("账号密码登录门户") }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("校园卡", style = MaterialTheme.typography.titleLarge)
+                        Text("经翱翔门户免密进入一卡通聚合支付，支付宝/微信充值无需卡密码。", style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = onOpenRecharge) { Text("去充值 / 查余额") }
                     }
                 }
             }
