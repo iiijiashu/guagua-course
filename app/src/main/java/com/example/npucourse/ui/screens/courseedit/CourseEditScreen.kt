@@ -7,6 +7,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -108,7 +109,14 @@ private fun CourseEditForm(
     onIntent: (CourseEditIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // 保存按钮在列表最底部，而校验错误横幅是第 0 项：
+    // 不自动滚回顶部的话，用户点"保存"屏幕毫无反应，会以为按钮坏了。
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.errorMessage) {
+        if (state.errorMessage != null) listState.animateScrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(16.dp)

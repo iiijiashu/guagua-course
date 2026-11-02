@@ -434,10 +434,9 @@ fun SettingsScreen(
 
             // 数据管理与导出
             item {
-                if (SchoolFeatures.forSchool(semester?.schoolId).campusLife) {
-                    SectionHeader("校园工具")
-                    SettingItem("校园生活", "宿舍电费、网费余额与低电费提醒", Icons.Outlined.Bolt, onNavigateToCampusLife)
-                }
+                // 校园工具不按学校能力隐藏：新装用户没建西工大课表时不应让入口消失
+                SectionHeader("校园工具")
+                SettingItem("校园生活", "宿舍电费、网费余额、校园卡充值", Icons.Outlined.Bolt, onNavigateToCampusLife)
                 SectionHeader("桌面组件")
                 WidgetSettings()
                 SectionHeader("菜鸟包裹")

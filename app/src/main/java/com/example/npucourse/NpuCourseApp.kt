@@ -106,6 +106,24 @@ class NpuCourseApp : Application(), Configuration.Provider {
             PeriodicWorkRequestBuilder<ReminderPatrolWorker>(30, TimeUnit.MINUTES).build()
         )
 
+        runInitialization()
+    }
+
+    /**
+     * 重新跑一次初始化：首屏"重试"按钮调用。
+     * 初始化跑在 Application 作用域，单纯 recreate() Activity 不会重跑，按钮就成了假出口。
+     */
+    fun retryInitialization() {
+        if (_databaseReady.value) return
+        _initializationError.value = null
+        runInitialization()
+    }
+
+    /** 防重入：onCreate 与"重试"按钮可能连续触发，重复初始化会重复插默认学期/重复起协调器。 */
+    private val initializing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun runInitialization() {
+        if (!initializing.compareAndSet(false, true)) return
         // Import the separate 2.0.1 database before any default data or alarms are created.
         applicationScope.launch {
             var upgradeStatus = LegacyUpgradeStatus()
@@ -169,7 +187,7 @@ class NpuCourseApp : Application(), Configuration.Provider {
                     Log.e(TAG, "Default initialization blocked by legacy migration failure")
                     _initializationError.value = "旧课表迁移未完成，请保留应用数据并检查迁移记录。"
                 }
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 Log.e(TAG, "Application data initialization failed", error)
                 _initializationError.value = "课表初始化失败，请重新打开应用；原数据已保留。"
                 _legacyUpgradeStatus.value = upgradeStatus.copy(
@@ -178,6 +196,9 @@ class NpuCourseApp : Application(), Configuration.Provider {
                         detail = "应用数据初始化失败"
                     )
                 )
+            } finally {
+                // 释放防重入锁：失败后允许用户点"重试"再跑一次
+                initializing.set(false)
             }
         }
     }

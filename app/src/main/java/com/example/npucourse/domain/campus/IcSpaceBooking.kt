@@ -68,6 +68,15 @@ object IcSpaceJson {
 
         /** 未开始状态（用于列表分组）。 */
         val upcoming: Boolean get() = (statusBits and 2) != 0
+
+        /** 违约：会记到信用分上，必须在界面上明确告诉用户（而不是显示"状态码 16"）。 */
+        val breached: Boolean get() = (statusBits and 16) != 0
+
+        /** 已结束。 */
+        val finished: Boolean get() = (statusBits and 128) != 0
+
+        /** 已开始但未结束。 */
+        val ongoing: Boolean get() = (statusBits and 4) != 0
     }
 
     /** bulkAdd 单条提交结果。 */

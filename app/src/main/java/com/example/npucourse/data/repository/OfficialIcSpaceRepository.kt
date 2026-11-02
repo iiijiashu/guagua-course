@@ -101,6 +101,17 @@ class OfficialIcSpaceRepository {
         )
     )
 
+    /** 拉取统一认证登录链：GET auth/address 返回 authcenter 登录页 URL
+     * （登录成功后回跳 ic 并写入 ic-cookie 登录态，持久生效）。
+     * WebView 检测到未登录时自动跳转此 URL。
+     */
+    suspend fun casLoginUrl(view: WebView): String {
+        val raw = getWithRetry(view, "auth/address", emptyMap())
+        val root = runCatching { JSONObject(raw) }.getOrElse { throw IcSpaceJson.IcSpaceException("登录链获取失败") }
+        if (root.optInt("code", -1) != 0) throw IcSpaceJson.IcSpaceException(root.optString("message", "登录链获取失败"))
+        return root.optString("data").ifBlank { throw IcSpaceJson.IcSpaceException("登录链为空") }
+    }
+
     // ---------- 自修室座位预约（sysKind=8 查询 / 32 提交，与研修间同源） ----------
 
     /** 座位区域树（校区→楼层→区域，含实时余位）。 */
@@ -157,15 +168,17 @@ class OfficialIcSpaceRepository {
             qs.append(java.net.URLEncoder.encode(k, "UTF-8")).append('=').append(java.net.URLEncoder.encode(params.getString(k), "UTF-8"))
         }
         val key = slotKey()
-        val head = JSONObject.quote(headers(view).toString())
+        // headers 必须以 JS 对象字面量嵌入（quote 会生成字符串字面量，fetch 直接抛 Request 构造错误）
+        val head = headers(view).toJsObject()
+        val origin = icOrigin(view)
         val start = evaluate(
             view,
             """
             (()=>{
-              if(location.origin!=='https://ic.nwpu.edu.cn')return 'blocked';
+              if(location.origin!=='$origin')return 'blocked';
               const slot=window['$key']={result:null,controller:new AbortController()};
               const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('/ic-web/reserve/quickResv?$qs',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
+              fetch('$origin/ic-web/reserve/quickResv?$qs',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
                 .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
                 .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
             })()
@@ -373,12 +386,25 @@ class OfficialIcSpaceRepository {
         raw.toLongOrNull()
     }
 
-    /** WebView 是否已停在可调用接口的 ic 页面。 */
+    /** WebView 是否已停在可调用接口的 ic 页面（直连或 WebVPN 包裹域名均可）。 */
     fun isReady(url: String?): Boolean = runCatching {
         val uri = java.net.URI(url.orEmpty())
-        uri.scheme == "https" && uri.host == "ic.nwpu.edu.cn" &&
-            uri.port in listOf(-1, 443) && uri.userInfo == null
+        uri.scheme == "https" && uri.port in listOf(-1, 443) && uri.userInfo == null &&
+            (uri.host == "ic.nwpu.edu.cn" ||
+                // 学校 WebVPN 对 ic 的包裹域名：校外/移动网络下经 WebVPN 代理访问
+                (uri.host.endsWith(".webvpn.nwpu.edu.cn") && uri.host.startsWith("https-ic-nwpu-edu-cn")))
     }.getOrDefault(false)
+
+    /** 当前 WebView 的 ic 接口 origin：直连域名或 WebVPN 包裹域名（相对路径 fetch 的基准）。 */
+    private suspend fun icOrigin(view: WebView): String = withContext(Dispatchers.Main) {
+        val url = view.url.orEmpty()
+        if (url.contains(".webvpn.nwpu.edu.cn")) {
+            // WebVPN 包裹域名：https-ic-nwpu-edu-cn-443.webvpn.nwpu.edu.cn
+            "https://" + java.net.URI(url).host
+        } else {
+            "https://ic.nwpu.edu.cn"
+        }
+    }
 
     private suspend fun headers(view: WebView): JSONObject {
         val h = JSONObject().put("X-Requested-With", "XMLHttpRequest")
@@ -391,15 +417,16 @@ class OfficialIcSpaceRepository {
             java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8")
         }
         val key = slotKey()
-        val head = JSONObject.quote(headers(view).toString())
+        val head = headers(view).toJsObject()
+        val origin = icOrigin(view)
         val start = evaluate(
             view,
             """
             (()=>{
-              if(location.origin!=='https://ic.nwpu.edu.cn')return 'blocked';
+              if(location.origin!=='$origin')return 'blocked';
               const slot=window['$key']={result:null,controller:new AbortController()};
               const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
+              fetch('$origin/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
                 .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
                 .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
             })()
@@ -428,15 +455,16 @@ class OfficialIcSpaceRepository {
 
     private suspend fun postJson(view: WebView, path: String, body: JSONObject): String {
         val key = slotKey()
-        val head = JSONObject.quote(headers(view).put("Content-Type", "application/json").toString())
+        val head = headers(view).put("Content-Type", "application/json").toJsObject()
+        val origin = icOrigin(view)
         val start = evaluate(
             view,
             """
             (()=>{
-              if(location.origin!=='https://ic.nwpu.edu.cn')return 'blocked';
+              if(location.origin!=='$origin')return 'blocked';
               const slot=window['$key']={result:null,controller:new AbortController()};
               const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('/ic-web/$path',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())},signal:slot.controller.signal})
+              fetch('$origin/ic-web/$path',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())},signal:slot.controller.signal})
                 .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
                 .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
             })()
@@ -468,6 +496,17 @@ class OfficialIcSpaceRepository {
     }
 
     private fun slotKey() = "__npuIc_" + java.util.UUID.randomUUID().toString().replace("-", "")
+
+    /** JSONObject → JS 对象字面量（值统一 JSON 字符串化，键为合法标识符）。 */
+    private fun JSONObject.toJsObject(): String {
+        val fields = mutableListOf<String>()
+        val names = keys()
+        while (names.hasNext()) {
+            val k = names.next()
+            fields.add(JSONObject.quote(k) + ":" + JSONObject.quote(getString(k)))
+        }
+        return "{" + fields.joinToString(",") + "}"
+    }
 
     private suspend fun evaluate(view: WebView, script: String): String =
         withContext(Dispatchers.Main) {
@@ -509,10 +548,60 @@ class OfficialIcSpaceRepository {
             return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw IcSpaceJson.IcSpaceException("验证码图片解码失败")
         }
+
+        /**
+         * 自动检测缺口左上角 x（310 基准坐标），返回按对比度降序的候选（最多 3 个）。
+         * 算法（已对线上验证码实测通过 captcha/check）：缺口阴影矩形(47 列宽)的列亮度
+         * 显著低于两侧背景，在拼图块内容所在的 y 条带里取"窗内均值 vs 窗外均值"对比度
+         * 最大的窗口；次优候选用于首次校验失败后的自动重试。
+         */
+        fun detectGapCandidates(): List<Int> {
+            val bg = decodeBackground()
+            val w = bg.width
+            val h = bg.height
+            val colMean = FloatArray(w)
+            val pixels = IntArray(w * h)
+            bg.getPixels(pixels, 0, w, 0, 0, w, h)
+            bg.recycle()
+            for (x in 0 until w) {
+                var sum = 0f
+                var n = 0
+                for (y in 25 until 65 step 2) {
+                    val p = pixels[y * w + x]
+                    sum += 0.299f * (p shr 16 and 0xFF) + 0.587f * (p shr 8 and 0xFF) + 0.114f * (p and 0xFF)
+                    n++
+                }
+                colMean[x] = sum / n
+            }
+            data class Cand(val x: Int, val contrast: Float)
+            val cands = mutableListOf<Cand>()
+            for (x0 in 5..(w - 47 - 5)) {
+                var inSum = 0f
+                var outSum = 0f
+                var outN = 0
+                for (x in x0 until x0 + 47) inSum += colMean[x]
+                for (x in maxOf(0, x0 - 40) until x0) { outSum += colMean[x]; outN++ }
+                for (x in x0 + 47 until minOf(w, x0 + 87)) { outSum += colMean[x]; outN++ }
+                cands.add(Cand(x0, outSum / outN - inSum / 47))
+            }
+            // 非极大值抑制：相邻窗口高度重叠时只留对比度最高者
+            val picked = mutableListOf<Cand>()
+            for (c in cands.sortedByDescending { it.contrast }) {
+                if (picked.none { p -> Math.abs(p.x - c.x) < 40 }) picked.add(c)
+                if (picked.size >= 3) break
+            }
+            return picked.map { it.x }
+        }
+
+        /** 最优缺口候选。 */
+        fun detectGapX(): Int = detectGapCandidates().firstOrNull() ?: 155
     }
 
     companion object {
         const val ENTRY_URL = "https://ic.nwpu.edu.cn/"
+
+        /** 学校 WebVPN 对 ic 的包裹入口：校外/移动网络被校园网网关拦截时自动切换到此域名。 */
+        const val WEBVPN_ENTRY_URL = "https://https-ic-nwpu-edu-cn-443.webvpn.nwpu.edu.cn/"
 
         /** 研修间（space）业务类别，与官方页面一致。 */
         const val SYS_KIND = 1

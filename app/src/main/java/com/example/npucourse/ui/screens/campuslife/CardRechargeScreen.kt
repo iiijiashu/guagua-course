@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -44,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.data.repository.OfficialCardAccountRepository
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.campuslife.ECardAccount
@@ -69,8 +71,14 @@ fun CardRechargeScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     fun loadAccount() {
-        val view = portalView ?: return
-        if (!repository.isPortalReady(view.url)) return
+        val view = portalView
+        // 页面还没到门户域时不要把 loading 挂在 true 上：
+        // 之前这里直接 return，界面就永远停在"正在获取校园卡信息…"，也没有登录入口。
+        if (view == null || !repository.isPortalReady(view.url)) {
+            loading = false
+            message = "请先在下方用学号登录翱翔门户，登录后会自动读取校园卡余额"
+            return
+        }
         loading = true
         scope.launch {
             try {
@@ -105,7 +113,7 @@ fun CardRechargeScreen(onBack: () -> Unit) {
                 },
                 actions = {
                     TextButton(onClick = { browserExpanded = !browserExpanded }) {
-                        Text(if (browserExpanded) "收起页面" else "打开页面")
+                        Text(if (browserExpanded) "收起登录页" else "登录页")
                     }
                     TextButton(onClick = { loadAccount() }) { Text("刷新") }
                 }
@@ -193,17 +201,24 @@ private fun CardRechargeHeader(
                 }
                 message != null -> {
                     Text(message!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Text("请先在下方页面登录翱翔门户，然后点右上角“刷新”。", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "登录成功后这里会自动显示卡号与余额；也可以点右上角“刷新”手动重试。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 else -> {
-                    Text("正在获取校园卡信息…", style = MaterialTheme.typography.bodySmall)
+                    // 只有真的在请求时才显示"正在获取"，否则永远停在这句会让人以为卡死
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text("  正在读取校园卡信息…", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun CardRechargeBrowser(
     repository: OfficialCardAccountRepository,
@@ -218,24 +233,16 @@ private fun CardRechargeBrowser(
             .fillMaxWidth()
             .height(if (expanded) 360.dp else 1.dp)
     ) {
+        // 常驻 WebView 池：门户登录态跨进程存活，充值/余额查询不再重复登录
         AndroidView(
             factory = {
-                WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.javaScriptCanOpenWindowsAutomatically = true
-                    settings.setSupportMultipleWindows(true)
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.allowFileAccess = false
-                    settings.allowContentAccess = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    settings.saveFormData = false
-                    CookieManager.getInstance().setAcceptCookie(true)
-                    webViewClient = object : WebViewClient() {
+                val reused = NwpuWebViewPool.peek(SERVICE_KEY_PORTAL) != null
+                NwpuWebViewPool.obtain(context, SERVICE_KEY_PORTAL, OfficialCardAccountRepository.PORTAL_URL).also { view ->
+                    view.webViewClient = object : WebViewClient() {
                         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
 
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                            request.isForMainFrame && !NwpuAuthPolicy.isOfficialPage(request.url.toString())
+                            NwpuWebViewPool.shouldInterceptNavigation(view, request)
 
                         override fun onPageFinished(view: WebView, url: String) {
                             if (view.url != url) return
@@ -243,6 +250,8 @@ private fun CardRechargeBrowser(
                                 val guard = context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() }
                                 view.evaluateJavascript(guard, null)
                             }
+                            // 本屏幕覆盖了池自带的 client，登录态落盘要自己 flush（否则进程回收后要重登）
+                            CookieManager.getInstance().flush()
                             onNavigated(url)
                             if (repository.isPortalReady(url)) onReady()
                         }
@@ -255,17 +264,25 @@ private fun CardRechargeBrowser(
                             handler.cancel()
                         }
                     }
-                    loadUrl(OfficialCardAccountRepository.PORTAL_URL)
-                    onWebView(this)
+                    onWebView(view)
+                    // 复用缓存实例时不会再有 onPageFinished：主动探一次，避免余额永远不刷新
+                    if (reused) {
+                        view.post {
+                            val current = view.url.orEmpty()
+                            onNavigated(current)
+                            if (repository.isPortalReady(current)) {
+                                onReady()
+                            } else {
+                                onReady() // 未就绪也要触发一次，让界面提示"请先登录"
+                            }
+                        }
+                    }
                 }
             },
             update = { },
             modifier = Modifier.fillMaxSize(),
-            onRelease = { view ->
-                view.stopLoading()
-                view.webViewClient = WebViewClient()
-                view.destroy()
-            },
         )
     }
 }
+
+private const val SERVICE_KEY_PORTAL = "portal"

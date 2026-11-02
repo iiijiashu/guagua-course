@@ -3,6 +3,8 @@ package com.example.npucourse.ui.screens.campus
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -167,6 +169,7 @@ private fun describeGap(now: LocalDateTime, departure: LocalDateTime): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimetableCard(now: LocalDateTime, dayType: BusDayType) {
     Card(Modifier.fillMaxWidth()) {
@@ -182,9 +185,12 @@ private fun TimetableCard(now: LocalDateTime, dayType: BusDayType) {
                     val nextTimes = NpuBusSchedule.nextDepartures(now, direction, 32) { date ->
                         if (date == now.toLocalDate()) dayType else NpuBusSchedule.defaultDayTypeOf(date)
                     }.filter { it.day == now.toLocalDate() }.map { it.time }.toSet()
-                    Row(
+                    // 一天最多 17 班：必须换行，否则晚班被屏幕边缘裁掉且无法滑动，
+                    // 用户会误以为末班车在下午。
+                    FlowRow(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         NpuBusSchedule.departures(dayType, direction).forEach { time ->
                             val upcoming = nextTimes.contains(time)

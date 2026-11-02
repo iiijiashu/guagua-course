@@ -224,6 +224,9 @@ fun TimetableScreen(
                                     onNavigateToGroupFreeTime()
                                 }
                             )
+                            // 校园服务不按"是否已建西工大课表"隐藏：新装用户还没建课表时，
+                            // 这里一旦隐藏，校车/图书馆/校园卡在界面上就完全不存在（用户找不到，
+                            // 也不知道要先建课表）。服务本身会在进入后用学校账号登录校验。
                             if (com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).officialClassrooms) DropdownMenuItem(
                                 text = { Text("空教室") },
                                 leadingIcon = { Icon(Icons.Outlined.MeetingRoom, contentDescription = null) },
@@ -232,8 +235,8 @@ fun TimetableScreen(
                                     onNavigateToClassroom()
                                 }
                             )
-                            if (com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).nwpuServices) DropdownMenuItem(
-                                text = { Text("西工大服务") },
+                            DropdownMenuItem(
+                                text = { Text("校园服务") },
                                 leadingIcon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
                                 onClick = {
                                     moreMenuExpanded = false

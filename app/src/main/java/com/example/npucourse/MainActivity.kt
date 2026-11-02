@@ -131,9 +131,36 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     if (!databaseReady) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (initializationError == null) CircularProgressIndicator()
-                            else Text(initializationError.orEmpty())
+                        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                            if (initializationError == null) {
+                                // 首屏要有一句话：纯转圈用户分不清"在加载"还是"卡死了"
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator()
+                                    Spacer(Modifier.height(12.dp))
+                                    Text("正在准备课表…", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Text(
+                                        "启动没有完成",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        initializationError.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    // 真的重跑初始化（recreate() 只是重建 Activity，初始化在 Application 作用域）
+                                    Button(onClick = { (application as NpuCourseApp).retryInitialization() }) {
+                                        Text("重试")
+                                    }
+                                }
+                            }
                         }
                         return@Surface
                     }
@@ -171,7 +198,9 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToSettings = { navController.navigate(Screen.Settings) },
                                 onNavigateToToday = { navController.navigate(Screen.Today) },
                                 onNavigateToServices = {
-                                    if (schoolFeatures.nwpuServices) navController.navigate(Screen.NpuService)
+                                    // 不再按学校能力静默拦截：点了就要有反应，
+                                    // 否则用户看到的是"点了没反应"（等于功能不存在）
+                                    navController.navigate(Screen.NpuService)
                                 },
                                 onEditCourse = { courseId, semesterId, week ->
                                     navController.navigate(Screen.CourseEdit(courseId, semesterId, week))
@@ -292,7 +321,8 @@ class MainActivity : ComponentActivity() {
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() },
                                 onNavigateToShare = { navController.navigate(Screen.ShareExport) },
-                                onNavigateToCampusLife = { if (schoolFeatures.campusLife) navController.navigate("campus-life") },
+                                // 设置页的"校园生活"已无条件显示，这里不能再静默拦截（否则是死点击）
+                                onNavigateToCampusLife = { navController.navigate("campus-life") },
                                 onNavigateToCainiao = { navController.navigate(Screen.CainiaoParcels) }
                             )
                         }
@@ -310,14 +340,12 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        // 8. 西工大服务面板（校车时刻 / 空教室 / 校园生活等聚合入口）
+                        // 8. 校园服务面板（校车时刻 / 图书馆 / 校园卡等聚合入口）
                         composable<Screen.NpuService>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://services" })
                         ) {
-                            if (!schoolFeatures.nwpuServices) {
-                                UnsupportedSchoolFeature { navController.popBackStack() }
-                                return@composable
-                            }
+                            // 不再按学校能力拦截整个页面：入口既然对所有人可见，
+                            // 点进来就必须有东西看（各服务内部会自己要求学校账号登录）
                             NpuServiceScreen(
                                 features = schoolFeatures,
                                 onBack = { navController.popBackStack() },
@@ -364,10 +392,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {
-                            if (!schoolFeatures.campusLife) {
-                                UnsupportedSchoolFeature { navController.popBackStack() }
-                                return@composable
-                            }
+                            // 入口已无条件显示，这里不能再拦（否则是"点了看到暂不支持"的死路）
                             com.example.npucourse.ui.screens.campuslife.CampusLifeScreen(
                                 onBack = { navController.popBackStack() },
                                 onOpenRecharge = { navController.navigate(Screen.CardRecharge) }

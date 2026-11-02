@@ -72,7 +72,7 @@ fun NpuServiceScreen(
     Scaffold(
         topBar = {
             androidx.compose.material3.TopAppBar(
-                title = { Text("西工大服务") },
+                title = { Text("校园服务") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
                 }
@@ -132,19 +132,19 @@ fun NpuServiceScreen(
                     ServiceRow(
                         Icons.Outlined.DirectionsBus,
                         "校车预约",
-                        "登录翱翔门户 · 查询班次余票 · 预约与取消",
+                        "查班次余票、订票、取消，登录一次即可",
                         onOpenBusBooking
                     )
                     ServiceRow(
                         Icons.Outlined.MeetingRoom,
                         "研修间预约",
-                        "图书馆研讨间 · 滑块验证 · 预约与取消",
+                        "图书馆研讨间，可约 1-4 人或 4-8 人，支持取消",
                         onOpenIcSpace
                     )
                     ServiceRow(
                         Icons.Outlined.Chair,
                         "座位预约",
-                        "自修室/静音仓余位 · 滑块验证 · 预约",
+                        "自修室、静音仓空位，选时段直接约",
                         onOpenIcSeat
                     )
                     if (features.officialClassrooms) {
@@ -161,14 +161,13 @@ fun NpuServiceScreen(
                         "期末考程与座位号",
                         onOpenExams
                     )
-                    if (features.campusLife) {
-                        ServiceRow(
-                            Icons.Outlined.Bolt,
-                            "校园生活",
-                            "宿舍电费 / 网费余额",
-                            onOpenCampusLife
-                        )
-                    }
+                    // 与设置页的"校园生活"保持一致：入口既然存在就不能被隐藏（否则是死入口）
+                    ServiceRow(
+                        Icons.Outlined.Bolt,
+                        "校园生活",
+                        "宿舍电费、网费、校园卡充值",
+                        onOpenCampusLife
+                    )
                     ServiceRow(
                         Icons.Outlined.LocalShipping,
                         "菜鸟裹裹",
