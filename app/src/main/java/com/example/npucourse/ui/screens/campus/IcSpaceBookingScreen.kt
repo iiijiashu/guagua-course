@@ -120,6 +120,8 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     var loginSubmittedAt by remember { mutableStateOf(0L) }
     // 我的预约是否成功加载过（false 时不能显示"暂无预约"，那是假话）
     var reservationsOk by remember { mutableStateOf(true) }
+    // 预约记录最近一次成功刷新的时间（失败保留旧数据时用户必须能看出来）
+    var updatedAt by remember { mutableStateOf(java.time.LocalDateTime.now()) }
     var bookingRoom by remember { mutableStateOf<IcSpaceJson.Room?>(null) }
     var cancelTarget by remember { mutableStateOf<IcSpaceJson.Reservation?>(null) }
     // 信用分明细弹窗
@@ -178,7 +180,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 // 之前用 getOrDefault(emptyList())，限流一次就会把"我的预约"显示成"暂无预约"，
                 // 学生会以为没约上 → 重复预约 → 违约扣信用分。
                 runCatching { repository.myReservations(view, today, today.plusDays(7)) }
-                    .onSuccess { reservations = it; reservationsOk = true }
+                    .onSuccess { reservations = it; reservationsOk = true; updatedAt = java.time.LocalDateTime.now() }
                     .onFailure { reservationsOk = false }
                 busy = false
                 // ic 对同一接口"短窗 2 次"就限流。首屏只保留预约记录（与安全相关），
@@ -381,6 +383,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                     today = today,
                     loadFailed = message != null,
                     reservationsOk = reservationsOk,
+                    updatedAt = updatedAt,
                 )
             }
         }
@@ -519,10 +522,21 @@ private fun IcBookingBody(
     today: LocalDate,
     loadFailed: Boolean,
     reservationsOk: Boolean,
+    updatedAt: java.time.LocalDateTime,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
-            Text("我的预约（本周）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("我的预约（本周）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (reservationsOk) {
+                    // 用户需要知道数据是"刚才刷的"还是"上次的"（尤其失败保留旧数据之后）
+                    Text(
+                        "更新于 " + updatedAt.format(DateTimeFormatter.ofPattern("HH:mm")),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         if (reservations.isEmpty()) {
             item {
