@@ -180,10 +180,15 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 runCatching { repository.myReservations(view, today, today.plusDays(7)) }
                     .onSuccess { reservations = it; reservationsOk = true }
                     .onFailure { reservationsOk = false }
-                runCatching { repository.idleSummary(view) }
-                    .onSuccess { idleSummary = it }
-                runCatching { repository.creditSummary(view) }
-                    .onSuccess { credit = it }
+                busy = false
+                // ic 对同一接口"短窗 2 次"就限流。首屏只保留预约记录（与安全相关），
+                // 空闲概览/信用分属于锦上添花，错开 3 秒再取，失败完全不影响主流程。
+                scope.launch {
+                    delay(3_000)
+                    runCatching { repository.idleSummary(view) }.onSuccess { idleSummary = it }
+                    delay(1_200)
+                    runCatching { repository.creditSummary(view) }.onSuccess { credit = it }
+                }
                 // 成功提示（预约成功/取消成功）保留在屏幕上；只有加载类错误才被新一次成功清除
                 if (noticeKind != NoticeKind.SUCCESS) message = null
             } catch (cancelled: CancellationException) {
@@ -763,14 +768,21 @@ private fun BookingDialog(
                 // 本表单只能按 1 人提交，所以人数下限 >1 的房间在这里直接拦下，避免用户白交违约金
                 if (room.maxUsers > 0) {
                     Text(
-                        if (room.minUsers > 1) {
-                            "该房间需 ${room.minUsers}-${room.maxUsers} 人同时预约，本应用暂不支持多人预约，" +
-                                "请用下方“登录页”进入学校官网预约"
-                        } else {
-                            "该房间限 ${room.minUsers}-${room.maxUsers} 人，本表单按 1 人提交"
+                        when {
+                            !room.rulesKnown ->
+                                "学校没有返回这个房间的人数规则（可能接口已调整），为避免违约请到学校官网预约"
+                            room.minUsers > 1 ->
+                                "该房间需 ${room.minUsers}-${room.maxUsers} 人同时预约，本应用暂不支持多人预约，" +
+                                    "请用下方“登录页”进入学校官网预约"
+                            else ->
+                                "该房间限 ${room.minUsers}-${room.maxUsers} 人，本表单按 1 人提交"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (room.minUsers > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (room.minUsers > 1 || !room.rulesKnown) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 OutlinedTextField(
@@ -846,8 +858,9 @@ private fun BookingDialog(
         },
         confirmButton = {
             Button(
-                // minUsers>1 的房间必须多人，本表单只能提交 1 人 → 直接禁用，避免被判违约
-                enabled = !submitting && captcha != null && accNo != null && conflict == null && room.minUsers <= 1,
+                // minUsers>1 的房间必须多人；规则未知（学校改接口）时也不能放行 —— 两者都可能造成违约
+                enabled = !submitting && captcha != null && accNo != null && conflict == null &&
+                    room.minUsers <= 1 && room.rulesKnown,
                 onClick = {
                     val view = webViewProvider() ?: return@Button
                     val cap = captcha ?: return@Button

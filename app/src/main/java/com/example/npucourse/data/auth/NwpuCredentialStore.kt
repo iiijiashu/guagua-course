@@ -18,7 +18,9 @@ class NwpuCredentialStore(context: Context, private val service: String = "cas")
     data class Credentials(val username: String, val password: String)
     var rememberEnabled: Boolean
         get() = com.example.npucourse.domain.auth.NwpuAuthPolicy.remembersCredentials(
-            if (preferences.contains("remember_$service")) preferences.getBoolean("remember_$service", true) else null)
+            // 默认关闭：记住的是全校 SSO 密码，共用设备/二手转卖的风险太大，
+            // 必须让用户主动勾选，而不是默认替他做决定
+            if (preferences.contains("remember_$service")) preferences.getBoolean("remember_$service", false) else false)
         set(value) {
             val edit = preferences.edit().putBoolean("remember_$service", value)
             if (!value) edit.remove("credentials_$service")

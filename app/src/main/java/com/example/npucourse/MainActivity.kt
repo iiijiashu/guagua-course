@@ -98,6 +98,14 @@ class MainActivity : ComponentActivity() {
             (application as NpuCourseApp).reminderCoordinator.requestReconcile()
         }
 
+    // 网页里的文件选择（门户上传材料等）：launcher 必须在 Activity 生命周期上注册
+    private val webFileChooserLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            com.example.npucourse.data.auth.NwpuWebViewPool.chooserLauncher = null
+            // 结果回传给发起选择的 WebView 由 FileChooserParams 处理，这里仅转发
+            com.example.npucourse.data.auth.NwpuWebViewPool.onFileChooserResult(result.resultCode, result.data)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

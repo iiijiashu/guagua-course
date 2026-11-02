@@ -48,6 +48,25 @@ class IcSpaceJsonTest {
         assertEquals(180, room.maxResvMinutes)
         assertEquals(2880, room.earliestResvMinutes)
         assertEquals(15, room.cancelMinutes)
+        assertTrue("规则字段齐全时应标记 rulesKnown=true", room.rulesKnown)
+    }
+
+    @Test
+    fun `missing user rule fields marks room as rules unknown`() {
+        // 回归：学校改字段名（minUser/maxUser 消失）时，缺省 1 人会让"多人间禁止单人预约"
+        // 的拦截静默失效，学生单人约 4-8 人间 → 违约扣信用分。此时必须标记 rulesKnown=false，
+        // 由 UI 禁止提交并说明原因。
+        val raw = """
+            {"code":0,"message":"查询成功","data":[
+              {"devId":770326,"devSn":770326,"devName":"研修间1(南501)",
+               "kindId":770320,"kindName":"友谊校区研修间","labName":"友谊校区图书馆东馆五层",
+               "openStart":"08:30","openEnd":"22:00",
+               "openTimes":[{"openStartTime":"08:30","openEndTime":"22:00","openLimit":1}],
+               "resvRule":{"minResvTime":30,"maxResvTime":180}}
+            ]}
+        """.trimIndent()
+        val room = IcSpaceJson.parseRooms(raw)[0]
+        assertFalse("规则字段缺失时必须标记 rulesKnown=false", room.rulesKnown)
     }
 
     @Test

@@ -40,6 +40,8 @@ object IcSpaceJson {
         val cancelMinutes: Int,   // resvRule.cancelTime 开始前多少分钟内不可取消
         val timeIntervalMinutes: Int, // resvRule.timeInterval 起止时间粒度（分钟）
         val busySlots: List<BusySlot>, // resvInfo：查询日期段内已被占用/停开的时段
+        /** 学校是否下发了人数规则（minUser/maxUser 字段）。缺失时提交端必须拦下，防违约。 */
+        val rulesKnown: Boolean = true,
     )
 
     /** 已占用时段（他人预约或维护），时间为服务器格式 "yyyy-MM-dd HH:mm:ss"。 */
@@ -190,6 +192,9 @@ object IcSpaceJson {
                         cancelMinutes = rule.optInt("cancelTime", 0),
                         timeIntervalMinutes = rule.optInt("timeInterval", 5).coerceAtLeast(1),
                         busySlots = busy,
+                        // 学校改字段名时 minUser/maxUser 会静默消失 → 默认 1 人 →
+                        // 学生单人约多人间被判违约。规则缺失时标记出来，由 UI 拦下。
+                        rulesKnown = o.has("minUser") && o.has("maxUser"),
                     )
                 )
             }

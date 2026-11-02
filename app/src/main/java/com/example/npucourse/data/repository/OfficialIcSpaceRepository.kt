@@ -441,18 +441,23 @@ class OfficialIcSpaceRepository {
      * 带限流退避的查询重试：服务端对同一接口按“短窗 2 次”限流
      * （实测连发第 3 次起返回 code=1 “请求频繁,请稍后重试”，约 2 秒后恢复）。
      * 只重试只读查询；提交类接口绝不自动重发，避免重复下单。
+     *
+     * 限流预算：最多 2 次重试、总预算 ~6 秒。之前是 3 次 × 2/4/6 秒退避且
+     * **末次返回限流响应原样交给解析器**，一次进页面最坏 36 秒全在 sleep。
+     * 现在重试耗尽直接抛"服务繁忙"，绝不能把限流体当数据返回。
      */
     private suspend fun getWithRetry(view: WebView, path: String, params: Map<String, String>): String {
         var last = ""
-        repeat(3) { attempt ->
+        for (attempt in 0 until 3) {
             last = get(view, path, params)
             val throttled = runCatching {
                 JSONObject(last).optInt("code", 0) != 0 && JSONObject(last).optString("message").contains("频繁")
             }.getOrDefault(false)
             if (!throttled) return last
-            delay(2_000L * (attempt + 1))
+            if (attempt == 2) throw IcSpaceJson.IcSpaceException("学校服务器正忙（请求过于频繁），请等 30 秒左右再刷新")
+            delay(1_500L * (attempt + 1))
         }
-        return last
+        throw IcSpaceJson.IcSpaceException("学校服务器正忙（请求过于频繁），请等 30 秒左右再刷新")
     }
 
     private suspend fun postJson(view: WebView, path: String, body: JSONObject): String {
@@ -495,7 +500,11 @@ class OfficialIcSpaceRepository {
                         val status = reply.getInt("status")
                         check(status != 412) { "$what 需要安全验证，请在应用内打开该页面后重试" }
                         check(status == 200) {
-                            if (status == 0) "$what 没有响应：可能是网络问题或手机浏览器内核版本过低" else "$what 暂时无法响应（状态 $status）"
+                            when (status) {
+                                0 -> "$what 没有响应：可能登录已过期或网络中断，请点「重试」；多次失败请退出校园账号后重新登录"
+                                401, 403 -> "$what 登录已过期，请退出校园账号后重新登录"
+                                else -> "$what 暂时无法响应（状态 $status），请稍后重试"
+                            }
                         }
                         return@withTimeout reply.getString("raw")
                     }

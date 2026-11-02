@@ -12,8 +12,11 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.JsResult
+import android.webkit.WebChromeClient
 import android.webkit.WebViewClient
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 
@@ -34,6 +37,31 @@ import com.example.npucourse.domain.auth.NwpuAuthPolicy
 object NwpuWebViewPool {
 
     private val webViews = mutableMapOf<String, WebView>()
+
+    /**
+     * 文件选择启动器：由 MainActivity 用 ActivityResultContracts 注册后塞进来。
+     * （ActivityResult launcher 必须挂在 Activity 生命周期上，池是单例拿不到。）
+     * 未注册时 onShowFileChooser 返回 false —— 页面的文件选择不可用，但不崩。
+     */
+    @Volatile
+    var chooserLauncher: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
+
+    /** 网页文件选择的回调（等系统文件选择器返回后回传）。 */
+    @Volatile
+    private var fileChooserCallback: ValueCallback<Array<android.net.Uri>>? = null
+
+    /** 系统文件选择器返回结果时，由 MainActivity 调用。 */
+    fun onFileChooserResult(resultCode: Int, data: android.content.Intent?) {
+        val callback = fileChooserCallback
+        fileChooserCallback = null
+        val uris: Array<android.net.Uri>? =
+            if (resultCode == android.app.Activity.RESULT_OK && data?.data != null) {
+                arrayOf(data.data!!)
+            } else {
+                null // 用户取消也必须回传 null，否则网页侧永远在等
+            }
+        callback?.onReceiveValue(uris)
+    }
 
     /**
      * 取出（或创建）一个常驻 WebView。
@@ -166,6 +194,56 @@ object NwpuWebViewPool {
                 return true
             }
         }
+        // WebChromeClient 必须有：没有它时网页里的 alert/confirm 一律按"取消"处理 ——
+        // 收银台"确认支付?"点确定等于取消，用户会以为支付失败了；文件选择/下载也全哑。
+        webChromeClient = object : WebChromeClient() {
+            override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                android.app.AlertDialog.Builder(context)
+                    .setMessage(message)
+                    .setPositiveButton("知道了") { _, _ -> result.confirm() }
+                    .setOnCancelListener { result.cancel() }
+                    .show()
+                return true
+            }
+
+            override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+                android.app.AlertDialog.Builder(context)
+                    .setMessage(message)
+                    .setPositiveButton("确定") { _, _ -> result.confirm() }
+                    .setNegativeButton("取消") { _, _ -> result.cancel() }
+                    .setOnCancelListener { result.cancel() }
+                    .show()
+                return true
+            }
+
+            override fun onShowFileChooser(
+                view: WebView,
+                filePathCallback: ValueCallback<Array<android.net.Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                val launcher = chooserLauncher ?: return false
+                return runCatching {
+                    fileChooserCallback = filePathCallback
+                    launcher.launch(fileChooserParams.createIntent())
+                    true
+                }.getOrElse {
+                    fileChooserCallback = null
+                    false
+                }
+            }
+        }
+        // 门户里导出发票/成绩单等下载请求交给系统下载管理器（之前点了毫无反应）
+        setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            runCatching {
+                val request = android.app.DownloadManager.Request(android.net.Uri.parse(url)).apply {
+                    addRequestHeader("User-Agent", userAgent)
+                    setMimeType(mimeType)
+                    setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                }
+                val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+                manager.enqueue(request)
+            }
+        }
         loadUrl(homeUrl)
     }
 
@@ -183,6 +261,25 @@ object NwpuWebViewPool {
     /** 清理全部服务会话（用于"退出登录"或内存紧张时释放渲染进程）。 */
     fun clearAll() {
         webViews.keys.toList().forEach { clearService(it) }
+    }
+
+    /**
+     * 完整退出校园账号：清 WebView 会话 + 清全部 cookie + 清记住的账密。
+     *
+     * 之前没有这个动作：手机借给别人/二手转卖后，下一个打开 App 的人
+     * 直接就能看到上一个学生的预约、余额和订单。
+     */
+    fun logoutAll(context: Context) {
+        val cookies = CookieManager.getInstance()
+        runCatching {
+            cookies.removeAllCookies(null)
+            cookies.flush()
+        }
+        runCatching {
+            com.example.npucourse.data.auth.NwpuCredentialStore(context, "cas").clear()
+            com.example.npucourse.data.auth.NwpuCredentialStore(context, "network").clear()
+        }
+        clearAll()
     }
 
     /**

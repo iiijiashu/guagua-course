@@ -180,6 +180,7 @@ fun SettingsScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
     var showReminderDetails by remember { mutableStateOf(false) }
     var showBackgroundHelp by remember { mutableStateOf(false) }
     var liveNotificationAllowed by remember { mutableStateOf(LiveCourseNotifier.canShowNotifications(context)) }
@@ -437,6 +438,13 @@ fun SettingsScreen(
                 // 校园工具不按学校能力隐藏：新装用户没建西工大课表时不应让入口消失
                 SectionHeader("校园工具")
                 SettingItem("校园生活", "宿舍电费、网费余额、校园卡充值", Icons.Outlined.Bolt, onNavigateToCampusLife)
+                // 共用设备/转卖前必须能一键清干净：会话 + cookie + 记住的账密
+                SettingItem(
+                    title = "退出校园账号登录",
+                    subtitle = "清除所有学校会话、Cookie 与本机记住的密码",
+                    icon = Icons.Outlined.Logout,
+                    onClick = { confirmLogout = true }
+                )
                 SectionHeader("桌面组件")
                 WidgetSettings()
                 SectionHeader("菜鸟包裹")
@@ -520,6 +528,22 @@ fun SettingsScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text("取消") } }
+        )
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("退出校园账号登录？") },
+            text = { Text("将清除所有学校会话、Cookie 和本机记住的密码。课表数据不受影响；下次使用校园服务时需要重新登录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLogout = false
+                    com.example.npucourse.data.auth.NwpuWebViewPool.logoutAll(context)
+                    android.widget.Toast.makeText(context, "已退出校园账号登录", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("确认退出") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } }
         )
     }
 
