@@ -10,6 +10,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -452,7 +453,20 @@ private fun BusBookingBrowser(
     onLoaded: (WebView) -> Unit,
 ) {
     val height = if (expanded) 420.dp else 1.dp
-    AndroidView(
+    Column(Modifier.fillMaxWidth()) {
+        // 展开的官方页对新手就是"一张挤在一起的网页"：说清它是什么、要做什么
+        if (expanded) {
+            Text(
+                "这里是学校官方页面：请用学号+密码完成登录，登录成功后本页会自动收起",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+        AndroidView(
         factory = { context ->
             // 常驻 WebView 池：校车 CAS 会话跨进程存活，避免重复登录
             val reused = NwpuWebViewPool.peek(SERVICE_KEY_BUS) != null
@@ -489,9 +503,10 @@ private fun BusBookingBrowser(
                     }
                 }
             }
-        },
-        modifier = Modifier.fillMaxWidth().height(height).heightIn(min = 1.dp),
-    )
+            },
+            modifier = Modifier.fillMaxWidth().height(height).heightIn(min = 1.dp),
+        )
+    }
 }
 
 private const val SERVICE_KEY_BUS = "bus"

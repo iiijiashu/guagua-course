@@ -657,7 +657,7 @@ fun EduImportScreen(
                                                         }
                                                     }
                                                     else -> {
-                                                        browserError = "已拦截未知的外部跳转：${uri.scheme ?: "unknown"}"
+                                                        browserError = "页面上有个外部链接需要跳转到其它应用，这里打不开；请直接用浏览器访问教务处。"
                                                     }
                                                 }
                                                 popupView?.let {
@@ -708,7 +708,7 @@ fun EduImportScreen(
                                             }
                                         }
                                         if (request.isForMainFrame) {
-                                            browserError = "已拦截未经允许的登录跳转：${uri.host ?: uri.scheme ?: "unknown"}"
+                                            browserError = "登录页跳到了不认识的地址，已阻止。请关闭后重新打开统一身份认证。"
                                         }
                                         return true
                                     }
@@ -771,9 +771,11 @@ fun EduImportScreen(
                                             contextWait?.cancel()
                                             loginPageLoading = false
                                             browserError = if (errorResponse?.statusCode == 412) {
-                                                "教务主页返回 HTTP 412。请从统一身份认证入口登录后再回跳教务，不要直接刷新教务主页。"
+                                                // 412 = 学校的防盗链/安全校验拦住了：用户只需要"重新登录一次"
+                                                "教务页面需要重新登录：请点上方的统一身份认证入口，登录后再回来。"
                                             } else {
-                                                "教务登录页面返回 HTTP ${errorResponse?.statusCode ?: "错误"}，可重新打开统一身份认证页再试。"
+                                                "教务页面打不开（服务器返回 ${errorResponse?.statusCode ?: "未知错误"}），" +
+                                                    "请重新打开统一身份认证页再试。"
                                             }
                                         }
                                     }

@@ -320,7 +320,16 @@ private fun OfficialServiceBrowser(url: String, modifier: Modifier, onBrowser: (
                     CookieManager.getInstance().flush(); onLoaded(view)
                 }
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                    if (request.isForMainFrame) onError("学校服务返回 HTTP ${response.statusCode}；请完成验证后重试，上次余额保持不变")
+                    // 不直接抛状态码：对用户来说"412"没有任何可执行信息
+                    if (request.isForMainFrame) {
+                        onError(
+                            when (response.statusCode) {
+                                403, 412 -> "学校服务需要重新登录，请在下方完成验证后再试；上次余额保持不变"
+                                in 500..599 -> "学校服务器暂时故障，请稍后再试；上次余额保持不变"
+                                else -> "学校服务没有正常返回（${response.statusCode}），请重试；上次余额保持不变"
+                            }
+                        )
+                    }
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) { onLoading(false); onError("学校服务加载失败，请检查网络") }
