@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,6 +70,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.npucourse.data.auth.NwpuWebViewPool
+import com.example.npucourse.ui.screens.importer.NwpuNativeLoginPanel
 import com.example.npucourse.data.repository.OfficialIcSpaceRepository
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.campus.IcSpaceJson
@@ -110,6 +113,13 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     var loadStarted by remember { mutableStateOf(false) }
     // 自动跳 CAS 的次数上限：accNo 读取受 Vue 初始化时序影响，不能无限重试
     var autoLoginAttempts by remember { mutableStateOf(0) }
+    // 隐藏的 WebView 里是否已经加载过官方登录页（避免每次刷新都重跳 CAS）
+    var casLoaded by remember { mutableStateOf(false) }
+    // 原生表单提交登录的时刻：15 秒还没回跳到 ic 域就转失败态，
+    // 绝不能把"已提交"一直显示成绿色成功（用户会以为登录成功、只是没数据）
+    var loginSubmittedAt by remember { mutableStateOf(0L) }
+    // 我的预约是否成功加载过（false 时不能显示"暂无预约"，那是假话）
+    var reservationsOk by remember { mutableStateOf(true) }
     var bookingRoom by remember { mutableStateOf<IcSpaceJson.Room?>(null) }
     var cancelTarget by remember { mutableStateOf<IcSpaceJson.Reservation?>(null) }
     // 信用分明细弹窗
@@ -120,7 +130,16 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     var idleSummary by remember { mutableStateOf<List<IcSpaceJson.IdleSummary>>(emptyList()) }
     var credit by remember { mutableStateOf<IcSpaceJson.CreditSummary?>(null) }
     val scope = rememberCoroutineScope()
-    val today = remember { LocalDate.now() }
+    // 预约日期固定按学校所在时区算：手机时区/时间被改过时，"明天"会错一天
+    val today = remember { LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current
+    val webCapability = remember { NwpuWebViewPool.probe(appContext) }
+
+    // 网页组件不可用/内核过老时，所有在线服务都会静默失败 —— 提前拦住并说清楚
+    if (webCapability !is NwpuWebViewPool.WebCapability.Ready) {
+        WebCapabilityBlocker(capability = webCapability, onBack = onBack)
+        return
+    }
 
     fun loadAll() {
         val view = browser ?: return
@@ -139,29 +158,32 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 }
                 needsLogin = accNo == null
                 if (accNo == null) {
-                    if (autoLoginAttempts >= 2) {
-                        // 已自动跳两次仍拿不到登录态：收起官方页，让"去登录"按钮真的出现在屏幕上
-                        // （否则文案让用户点按钮，而按钮被展开的网页挡住/隐藏 = 死路）
-                        browserExpanded = false
-                        message = "登录没成功。请点下方按钮重新登录；登录后本页会自动刷新。"
-                        noticeKind = NoticeKind.ERROR
-                        return@launch
+                    // 未登录：把官方登录页加载到**隐藏的** WebView 里（只作会话载体），
+                    // 界面上给原生账号密码表单，用户不必在官方页面里打字。
+                    if (!casLoaded) {
+                        casLoaded = true
+                        runCatching { repository.casLoginUrl(view) }.onSuccess { view.loadUrl(it) }
                     }
-                    autoLoginAttempts++
-                    // 未登录：自动展开官方页并跳统一认证，用户登录一次后回跳自动收起
-                    browserExpanded = true
-                    runCatching { repository.casLoginUrl(view) }.onSuccess { view.loadUrl(it) }
                     return@launch
                 }
+                casLoaded = false
                 autoLoginAttempts = 0
+                loginSubmittedAt = 0L
                 val kind = selectedKind ?: cats.firstOrNull()?.kindId
                 if (kind != null) {
                     if (selectedKind == null) selectedKind = kind
                     rooms = repository.rooms(view, kind, selectedDate)
                 }
-                reservations = runCatching { repository.myReservations(view, today, today.plusDays(7)) }.getOrDefault(emptyList())
-                idleSummary = runCatching { repository.idleSummary(view) }.getOrDefault(emptyList())
-                credit = runCatching { repository.creditSummary(view) }.getOrNull()
+                // 查询失败时**保留旧数据**并记下失败标记：
+                // 之前用 getOrDefault(emptyList())，限流一次就会把"我的预约"显示成"暂无预约"，
+                // 学生会以为没约上 → 重复预约 → 违约扣信用分。
+                runCatching { repository.myReservations(view, today, today.plusDays(7)) }
+                    .onSuccess { reservations = it; reservationsOk = true }
+                    .onFailure { reservationsOk = false }
+                runCatching { repository.idleSummary(view) }
+                    .onSuccess { idleSummary = it }
+                runCatching { repository.creditSummary(view) }
+                    .onSuccess { credit = it }
                 // 成功提示（预约成功/取消成功）保留在屏幕上；只有加载类错误才被新一次成功清除
                 if (noticeKind != NoticeKind.SUCCESS) message = null
             } catch (cancelled: CancellationException) {
@@ -188,6 +210,19 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
             } catch (failure: Exception) {
                 creditDetailError = failure.message ?: "信用分记录加载失败"
             }
+        }
+    }
+
+    // 提交登录后的兜底计时：15 秒还没拿到 accNo 就明确告诉用户"没成功"，
+    // 并指向官方页（密码错误/验证码/账号锁定只有学校页面会说清楚）
+    LaunchedEffect(needsLogin, loginSubmittedAt) {
+        if (!needsLogin || loginSubmittedAt == 0L) return@LaunchedEffect
+        delay(15_000)
+        if (needsLogin) {
+            message = "登录没有成功：可能密码不对、需要验证码，或学校服务暂时不可用。" +
+                "请点下方「需要验证码？」打开学校页面看具体提示，然后再回来。"
+            noticeKind = NoticeKind.ERROR
+            loginSubmittedAt = 0L
         }
     }
 
@@ -260,16 +295,17 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 ) {
                     Text(
                         (if (noticeKind == NoticeKind.SUCCESS) "✓ " else "") + message!!,
-                        color = if (noticeKind == NoticeKind.SUCCESS) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
+                        // 三种语气：成功=主色、进行中=次要色（不要伪装成成功）、失败=错误色
+                        color = when (noticeKind) {
+                            NoticeKind.SUCCESS -> MaterialTheme.colorScheme.primary
+                            NoticeKind.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+                            NoticeKind.ERROR -> MaterialTheme.colorScheme.error
                         },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = if (noticeKind == NoticeKind.SUCCESS) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier.weight(1f),
                     )
-                    if (noticeKind != NoticeKind.SUCCESS && !busy) {
+                    if (noticeKind == NoticeKind.ERROR && !busy) {
                         TextButton(onClick = { autoLoginAttempts = 0; loadAll() }) { Text("重试") }
                     }
                 }
@@ -279,25 +315,41 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
             }
             if (!browserExpanded) {
                 if (needsLogin) {
-                    // 未登录卡片：点按钮 → WebView 跳 authcenter CAS，登录一次后回跳并自动重载
+                    // 登录卡片：账号密码在本应用里填，注入学校官方登录页提交；
+                    // 官方页只作为隐藏的会话载体，用户不必在网页里打字。
                     Card(
                         Modifier.fillMaxWidth().padding(16.dp),
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("尚未登录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("登录学校账号后即可预约", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "点击下方按钮将打开学校统一身份认证，登录一次后本机长期保持登录状态。",
-                                style = MaterialTheme.typography.bodySmall,
+                                "账号密码只会提交到学校官方登录页，本应用不保存明文；登录一次后本机长期保持。",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Button(onClick = {
-                                val view = browser ?: return@Button
+                            NwpuNativeLoginPanel(
+                                browser = browser,
+                                loading = false,
+                                onSubmitted = {
+                                    loginSubmittedAt = System.currentTimeMillis()
+                                    message = "已提交登录，最多等 15 秒…"
+                                    noticeKind = NoticeKind.PENDING
+                                },
+                                onError = {
+                                    message = it
+                                    noticeKind = NoticeKind.ERROR
+                                },
+                                onLoginStarted = {},
+                            )
+                            TextButton(onClick = {
+                                // 需要图形验证码 / 双因素 / 换账号时，把官方页展开手动处理
+                                val view = browser ?: return@TextButton
                                 browserExpanded = true
                                 scope.launch {
                                     runCatching { repository.casLoginUrl(view) }.onSuccess { view.loadUrl(it) }
                                         .onFailure { message = it.message ?: "登录页打开失败"; noticeKind = NoticeKind.ERROR }
                                 }
-                            }) { Text("去登录（统一身份认证）") }
+                            }) { Text("需要验证码？打开学校登录页手动登录") }
                         }
                     }
                 }
@@ -323,6 +375,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                     onOpenCreditDetail = { creditDetailOpen = true; loadCreditRecords() },
                     today = today,
                     loadFailed = message != null,
+                    reservationsOk = reservationsOk,
                 )
             }
         }
@@ -460,13 +513,25 @@ private fun IcBookingBody(
     onOpenCreditDetail: () -> Unit,
     today: LocalDate,
     loadFailed: Boolean,
+    reservationsOk: Boolean,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
             Text("我的预约（本周）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
         }
         if (reservations.isEmpty()) {
-            item { Text("暂无预约", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item {
+                Text(
+                    if (reservationsOk) {
+                        "暂无预约"
+                    } else {
+                        // 查询失败不等于没有预约：说清楚，避免用户重复预约被判违约
+                        "预约记录这次没加载出来（不代表没有预约），请点上方「重试」"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (reservationsOk) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                )
+            }
         } else {
             items(reservations, key = { it.resvId }) { res ->
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -680,7 +745,14 @@ private fun BookingDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         title = { Text("预约 ${room.name}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 大字体/小屏/横屏下内容会超出对话框高度：必须可滚动，否则滑块和"提交预约"
+            // 会被裁到屏幕外，用户根本提交不了
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     "${date.format(DateTimeFormatter.ofPattern("M月d日"))} · 开放 ${room.openStart}~${room.openEnd} · " +
                         "最短 ${room.minResvMinutes} 分钟 / 最长 ${formatDuration(room.maxResvMinutes)}",
@@ -1055,7 +1127,7 @@ private fun IcBookingWebViewPane(
 internal const val SERVICE_KEY_IC = "ic"
 
 /** 提示语气：成功用主色、失败用错误色（零基础用户把红色等同于出错）。 */
-internal enum class NoticeKind { SUCCESS, ERROR }
+internal enum class NoticeKind { SUCCESS, PENDING, ERROR }
 internal const val SERVICE_KEY_SEAT = "ic-seat"
 
 /** 把内部状态位翻成人话：违约必须显眼，而不是"状态码 16"。 */
@@ -1068,8 +1140,7 @@ private fun statusLabel(res: IcSpaceJson.Reservation): String = when {
 }
 
 /** 占用时段只显示"时:分~时:分"，日期重复两遍反而难对。 */
-internal fun slotText(start: String, end: String): String {
-    fun hhmm(s: String): String = if (s.length >= 16) s.substring(11, 16) else s
+internal fun slotText(start: String, end: String): String {    fun hhmm(s: String): String = if (s.length >= 16) s.substring(11, 16) else s
     return "${hhmm(start)}~${hhmm(end)}"
 }
 
@@ -1124,4 +1195,50 @@ private fun isValidTime(text: String): Boolean {
     val h = parts[0].toIntOrNull() ?: return false
     val m = parts[1].toIntOrNull() ?: return false
     return h in 0..23 && m in 0..59
+}
+
+/**
+ * 网页组件不可用时的整页提示。
+ *
+ * 为什么需要：所有在线服务都依赖内嵌网页；内核过老或组件被停用时，
+ * 之前的表现是"转圈 25 秒后什么也不发生"或直接闪退，用户会认为功能是假的。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WebCapabilityBlocker(capability: NwpuWebViewPool.WebCapability, onBack: () -> Unit) {
+    val title: String
+    val detail: String
+    when (capability) {
+        is NwpuWebViewPool.WebCapability.TooOld -> {
+            title = "手机网页内核版本过低"
+            detail = "当前版本 " + capability.version + "（需要 80 以上）。学校页面和登录都依赖它，" +
+                "请到应用商店更新「Android System WebView」或「Chrome」后再试。"
+        }
+        else -> {
+            title = "本机网页组件不可用"
+            detail = "系统里的 Android System WebView 被停用或缺失。" +
+                "请到 设置 → 应用 → 显示系统应用 → Android System WebView 中启用后再试。"
+        }
+    }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("校园服务") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = onBack) { Text("返回") }
+        }
+    }
 }

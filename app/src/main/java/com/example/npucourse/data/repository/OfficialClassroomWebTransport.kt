@@ -118,28 +118,20 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
             .put("credentials", "same-origin").put("mode", "same-origin").put("redirect", "error")
         if (body != null) options.put("headers", JSONObject().put("Content-Type", "application/json;charset=UTF-8")).put("body", body)
         evaluate(view, """
-            (() => {
+            (function() {
               if (location.origin !== '$ORIGIN' || location.pathname !== '$PAGE') return '';
-              const slot = window['$key'] = {result:null, controller:new AbortController()};
-              const options = $options; options.signal = slot.controller.signal;
-              const timer = setTimeout(() => slot.controller.abort(), 18000);
-              (async () => {
-                try {
-                  const r = await fetch(${JSONObject.quote(path)}, options);
-                  if (r.status !== 200) { slot.result = {status:r.status}; return; }
-                  const reader = r.body.getReader(); const decoder = new TextDecoder('utf-8');
-                  let size = 0, text = '';
-                  while (true) {
-                    const part = await reader.read(); if (part.done) break;
-                    size += part.value.byteLength;
-                    if (size > 2000000) { await reader.cancel(); throw new Error('size'); }
-                    text += decoder.decode(part.value, {stream:true});
-                  }
-                  text += decoder.decode();
-                  slot.result = {status:200, text};
-                } catch (_) { slot.result = {status:0}; }
-                finally { clearTimeout(timer); }
-              })();
+              var slot = window['$key'] = {result:null};
+              var options = $options;
+              var timer = setTimeout(function(){ if (!slot.result) slot.result = {status:0, timeout:true}; }, 18000);
+              fetch(${JSONObject.quote(path)}, options)
+                .then(function(r){
+                  r.text().then(function(t){
+                    if (t && t.length > 2000000) t = t.substring(0, 2000000);
+                    slot.result = (r.status === 200) ? {status:200, text:t} : {status:r.status};
+                    clearTimeout(timer);
+                  });
+                })
+                .catch(function(){ slot.result = {status:0}; clearTimeout(timer); });
               return 'started';
             })()
         """.trimIndent()).also { check(it == "started") { "请重新登录教务后查询" } }
@@ -148,7 +140,7 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
                 while (true) {
                     check(!closed.get()) { "查询已关闭" }
                     check(!navigationRejected && allowedPage(Uri.parse(view.url.orEmpty()))) { "请重新登录教务后查询" }
-                    val raw = evaluate(view, "JSON.stringify(window['$key']?.result || null)")
+                    val raw = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null) || null)")
                     if (raw != "null" && raw.isNotBlank()) {
                         require(raw.length <= 12_000_000) { "教务响应过大" }
                         val result = JSONObject(raw)
@@ -167,7 +159,7 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
             }
         } finally {
             // No suspended cleanup: the enclosing error path destroys the view if cancelled.
-            if (!closed.get() && browser === view) view.evaluateJavascript("window['$key']?.controller.abort(); delete window['$key'];", null)
+            if (!closed.get() && browser === view) view.evaluateJavascript("delete window['$key'];", null)
         }
     }
 

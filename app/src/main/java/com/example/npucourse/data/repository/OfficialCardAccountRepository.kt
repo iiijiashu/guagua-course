@@ -66,38 +66,49 @@ class OfficialCardAccountRepository {
         val start = evaluate(
             view,
             """
-            (()=>{
+            (function(){
               if(location.origin!=='https://ecampus.nwpu.edu.cn')return 'blocked';
-              let token='';
-              try{const v=JSON.parse(localStorage.getItem('vuex')||'{}');token=(v.user&&v.user.token)||'';}catch(e){}
+              var token='';
+              try{var v=JSON.parse(localStorage.getItem('vuex')||'{}');token=(v.user&&v.user.token)||'';}catch(e){}
               if(!token)return 'no-token';
-              const slot=window['$key']={result:null,controller:new AbortController()};
-              const timer=setTimeout(()=>slot.controller.abort(),20000);
+              var slot=window['$key']={result:null};
+              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
               fetch('/portal-api/v2/$path',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',
-                headers:{'X-Requested-With':'XMLHttpRequest','X-Id-Token':token,'X-Device-Info':'PC','X-Terminal-Info':'PC'},signal:slot.controller.signal})
-                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
-                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+                headers:{'X-Requested-With':'XMLHttpRequest','X-Id-Token':token,'X-Device-Info':'PC','X-Terminal-Info':'PC'}})
+                .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
+                .catch(function(){slot.result={status:0};clearTimeout(timer);});
+              return 'started';
             })()
             """.trimIndent()
         )
+        // no-token 要先判，否则会先抛"尚未就绪"（两条 check 顺序反了）
+        check(start != "no-token") { "门户登录已失效，请重新登录翱翔门户" }
         check(start == "started") { "门户页面尚未就绪，请先打开翱翔门户完成登录" }
-        check(start != "no-token") { "门户登录态已失效，请重新打开翱翔门户登录" }
         try {
-            return withTimeout(25_000) {
+            return withTimeout(12_000) {
                 while (true) {
-                    val result = evaluate(view, "JSON.stringify(window['$key']?.result||null)")
+                    // ES5：老版本 WebView 不支持可选链
+                    val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
                     if (result != "null" && result.isNotBlank()) {
                         val reply = JSONObject(result)
                         val status = reply.getInt("status")
-                        check(status == 200) { "门户服务暂时无法响应（HTTP $status）" }
+                        check(status == 200) {
+                            when (status) {
+                                0 -> "门户没有响应：可能登录已过期，请重新登录翱翔门户"
+                                401, 403 -> "门户登录已过期，请重新登录翱翔门户"
+                                else -> "门户服务暂时无法响应（状态 $status）"
+                            }
+                        }
                         return@withTimeout reply.getString("raw")
                     }
-                    delay(150)
+                    delay(120)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException("门户响应超时，请检查网络后重试")
         } finally {
-            view.evaluateJavascript("window['$key']?.controller?.abort();delete window['$key'];", null)
+            view.evaluateJavascript("delete window['$key'];", null)
         }
     }
 

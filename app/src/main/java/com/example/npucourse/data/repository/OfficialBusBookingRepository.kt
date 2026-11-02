@@ -194,38 +194,50 @@ class OfficialBusBookingRepository {
         val start = evaluate(
             view,
             """
-            (()=>{
+            (function(){
               if(location.origin!=='https://hq-bus.nwpu.edu.cn')return 'blocked';
-              const slot=window['$key']={result:null,controller:new AbortController()};
-              const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('/api/$endpoint',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:${JSONObject.quote(body)},signal:slot.controller.signal})
-                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const reader=r.body.getReader();let n=0,raw='';const decoder=new TextDecoder();while(true){const p=await reader.read();if(p.done)break;n+=p.value.byteLength;if(n>1000000){await reader.cancel();throw Error('size');}raw+=decoder.decode(p.value,{stream:true});}raw+=decoder.decode();slot.result={status:200,raw};})
-                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+              var slot=window['$key']={result:null};
+              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
+              fetch('/api/$endpoint',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:${JSONObject.quote(body)}})
+                .then(function(r){
+                  r.text().then(function(t){
+                    if(t&&t.length>1000000)t=t.substring(0,1000000);
+                    slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};
+                    clearTimeout(timer);
+                  });
+                })
+                .catch(function(){slot.result={status:0};clearTimeout(timer);});
+              return 'started';
             })()
             """.trimIndent()
         )
         check(start == "started") { "校车预约页尚未就绪" }
         try {
-            return withTimeout(25_000) {
+            return withTimeout(12_000) {
                 while (true) {
-                    val result = evaluate(view, "JSON.stringify(window['$key']?.result||null)")
+                    // ES5：老版本 WebView（Chrome<80）不支持可选链
+                    val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
                     if (result != "null" && result.isNotBlank()) {
                         val reply = JSONObject(result)
                         checkStatus(reply.getInt("status"))
                         return@withTimeout reply.getString("raw")
                     }
-                    delay(150)
+                    delay(120)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException("校车服务响应超时，请检查网络后重试")
         } finally {
-            view.evaluateJavascript("window['$key']?.controller.abort();delete window['$key'];", null)
+            view.evaluateJavascript("delete window['$key'];", null)
         }
     }
 
     private fun checkStatus(code: Int) {
-        check(code != 412) { "校车服务需要安全验证（HTTP 412），请在应用内打开校车预约页后重试" }
-        check(code == 200) { "校车服务暂时无法响应（HTTP $code）" }
+        check(code != 412) { "校车服务需要安全验证，请在应用内打开校车预约页后重试" }
+        check(code == 200) {
+            if (code == 0) "校车服务没有响应：可能登录已过期或网络中断，请重新打开校车预约页" else "校车服务暂时无法响应（状态 $code）"
+        }
     }
 
     private suspend fun evaluate(view: WebView, script: String): String =

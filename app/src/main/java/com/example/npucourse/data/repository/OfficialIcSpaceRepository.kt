@@ -174,13 +174,14 @@ class OfficialIcSpaceRepository {
         val start = evaluate(
             view,
             """
-            (()=>{
+            (function(){
               if(location.origin!=='$origin')return 'blocked';
-              const slot=window['$key']={result:null,controller:new AbortController()};
-              const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('$origin/ic-web/reserve/quickResv?$qs',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
-                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
-                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+              var slot=window['$key']={result:null};
+              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
+              fetch('$origin/ic-web/reserve/quickResv?$qs',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head})
+                .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
+                .catch(function(){slot.result={status:0};clearTimeout(timer);});
+              return 'started';
             })()
             """.trimIndent()
         )
@@ -422,13 +423,14 @@ class OfficialIcSpaceRepository {
         val start = evaluate(
             view,
             """
-            (()=>{
+            (function(){
               if(location.origin!=='$origin')return 'blocked';
-              const slot=window['$key']={result:null,controller:new AbortController()};
-              const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('$origin/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,signal:slot.controller.signal})
-                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
-                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+              var slot=window['$key']={result:null};
+              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
+              fetch('$origin/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head})
+                .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
+                .catch(function(){slot.result={status:0};clearTimeout(timer);});
+              return 'started';
             })()
             """.trimIndent()
         )
@@ -460,38 +462,51 @@ class OfficialIcSpaceRepository {
         val start = evaluate(
             view,
             """
-            (()=>{
+            (function(){
               if(location.origin!=='$origin')return 'blocked';
-              const slot=window['$key']={result:null,controller:new AbortController()};
-              const timer=setTimeout(()=>slot.controller.abort(),20000);
-              fetch('$origin/ic-web/$path',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())},signal:slot.controller.signal})
-                .then(async r=>{if(r.status!==200){slot.result={status:r.status};return;}const t=await r.text();slot.result={status:200,raw:t};})
-                .catch(()=>{slot.result={status:0};}).finally(()=>clearTimeout(timer));return 'started';
+              var slot=window['$key']={result:null};
+              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
+              fetch('$origin/ic-web/$path',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())}})
+                .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
+                .catch(function(){slot.result={status:0};clearTimeout(timer);});
+              return 'started';
             })()
             """.trimIndent()
         )
         return awaitSlot(view, key, start, "研修间服务")
     }
 
+    /**
+     * 轮询页面里 JS 写入的结果槽。
+     *
+     * 注意：超时（[TimeoutCancellationException]）是 CancellationException 的子类，
+     * 必须在这里单独转成业务异常 —— 否则调用方 `catch (CancellationException) { throw }`
+     * 会把它当"用户离开页面"重新抛出，界面表现为转圈 25 秒然后什么都不发生。
+     */
     private suspend fun awaitSlot(view: WebView, key: String, start: String, what: String): String {
-        check(start == "started") { "$what 页面尚未就绪，请先在应用内打开研修间预约页完成登录" }
+        check(start == "started") { "$what 页面尚未就绪，请在应用内打开该页面完成登录" }
         try {
-            return withTimeout(25_000) {
+            return withTimeout(12_000) {
                 while (true) {
-                    val result = evaluate(view, "JSON.stringify(window['$key']?.result||null)")
+                    // ES5：老版本 WebView（Chrome<80）不支持可选链，脚本会语法错误导致永久静默
+                    val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
                     if (result != "null" && result.isNotBlank()) {
                         val reply = JSONObject(result)
                         val status = reply.getInt("status")
-                        check(status != 412) { "$what 需要安全验证（HTTP 412），请在应用内打开研修间预约页后重试" }
-                        check(status == 200) { "$what 暂时无法响应（HTTP $status）" }
+                        check(status != 412) { "$what 需要安全验证，请在应用内打开该页面后重试" }
+                        check(status == 200) {
+                            if (status == 0) "$what 没有响应：可能是网络问题或手机浏览器内核版本过低" else "$what 暂时无法响应（状态 $status）"
+                        }
                         return@withTimeout reply.getString("raw")
                     }
-                    delay(150)
+                    delay(120)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             }
+        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IcSpaceJson.IcSpaceException("$what 响应超时，请检查网络后重试")
         } finally {
-            view.evaluateJavascript("window['$key']?.controller?.abort();delete window['$key'];", null)
+            view.evaluateJavascript("delete window['$key'];", null)
         }
     }
 

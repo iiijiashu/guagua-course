@@ -13,6 +13,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebViewClient
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 
@@ -117,14 +118,15 @@ object NwpuWebViewPool {
         settings.textZoom = 100
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
+        applyDarkModePolicy(this)
         // 桌面 UA 只给 ic（图书馆系统）：它的移动版在 Android WebView 上有 fetch 兼容 bug。
         // 校车支付页 / 校园卡支付 H5 对桌面 UA 敏感，必须保持手机默认 UA。
         if (desktopUserAgent) {
-            settings.userAgentString =
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            settings.userAgentString = desktopUserAgent(context)
         }
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        // 学校门户/认证中心大量使用 iframe 做静默登录，禁止第三方 cookie 会让会话读不到（401）
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
 
@@ -151,6 +153,18 @@ object NwpuWebViewPool {
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
                 handler.cancel()
             }
+
+            // 渲染进程被系统回收时，默认行为是"连宿主进程一起杀掉"（用户看到闪退）。
+            // 这里返回 true 表示我们自己处理：丢掉这个实例，下次进入自然重建。
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                val keys = webViews.filterValues { it === view }.keys.toList()
+                keys.forEach { webViews.remove(it) }
+                runCatching {
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view.destroy()
+                }
+                return true
+            }
         }
         loadUrl(homeUrl)
     }
@@ -163,6 +177,73 @@ object NwpuWebViewPool {
         webViews.remove(serviceKey)?.let { view ->
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
+        }
+    }
+
+    /** 清理全部服务会话（用于"退出登录"或内存紧张时释放渲染进程）。 */
+    fun clearAll() {
+        webViews.keys.toList().forEach { clearService(it) }
+    }
+
+    /**
+     * 网页组件是否可用 + 版本是否够用。
+     *
+     * 老内核（Chrome<80）不支持可选链，注入脚本会直接语法错误 → 所有接口静默超时；
+     * 被 MDM/系统设置停用时 `WebView(context)` 会抛异常 → 直接闪退。
+     * 两种情况都必须在这里挡住并给出人话提示，而不是让用户面对"转圈然后没反应"。
+     */
+    fun probe(context: Context): WebCapability {
+        capability?.let { return it }
+        val created = runCatching { WebView(context.applicationContext).apply { destroy() } }
+        if (created.isFailure) {
+            return WebCapability.Unavailable.also { capability = it }
+        }
+        val version = runCatching {
+            context.packageManager.getPackageInfo(WebView.getCurrentWebViewPackage()?.packageName ?: "", 0)
+                .versionName
+        }.getOrNull()
+        val major = version?.substringBefore('.')?.toIntOrNull() ?: 0
+        val result = if (major in 1 until MIN_CHROMIUM_MAJOR) {
+            WebCapability.TooOld(version ?: major.toString())
+        } else {
+            WebCapability.Ready
+        }
+        capability = result
+        return result
+    }
+
+    private var capability: WebCapability? = null
+
+    /** 网页组件能力判定结果。 */
+    sealed interface WebCapability {
+        data object Ready : WebCapability
+        data object Unavailable : WebCapability
+        data class TooOld(val version: String) : WebCapability
+    }
+
+    /** 注入脚本只用 ES5 语法，但如果内核低于此版本，学校页面本身也会崩，直接拦。 */
+    private const val MIN_CHROMIUM_MAJOR = 80
+
+    /**
+     * 桌面 UA：从设备真实 UA 里抠出 Chrome/版本号再拼桌面串。
+     * 写死一个 "Chrome/120" 会让老内核收到它跑不动的现代代码，也容易触发风控。
+     */
+    private fun desktopUserAgent(context: Context): String {
+        val deviceUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrDefault("")
+        val chrome = Regex("Chrome/(\\d+(?:\\.\\d+)*)").find(deviceUa)?.groupValues?.getOrNull(1)
+        val chromeToken = if (chrome != null) "Chrome/$chrome" else "Chrome/80.0.0.0"
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "$chromeToken Safari/537.36"
+    }
+
+    /** 关闭网页的暗色算法：学校页面（尤其 CAS 二维码）被反色后无法使用。 */
+    private fun applyDarkModePolicy(view: WebView) {
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                view.settings.isAlgorithmicDarkeningAllowed = false
+            } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                view.settings.forceDark = WebSettings.FORCE_DARK_OFF
+            }
         }
     }
 }

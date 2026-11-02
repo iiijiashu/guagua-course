@@ -22,12 +22,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -66,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.npucourse.data.auth.NwpuWebViewPool
+import com.example.npucourse.ui.screens.importer.NwpuNativeLoginPanel
 import com.example.npucourse.data.repository.OfficialIcSpaceRepository
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.campus.IcSpaceJson
@@ -103,10 +106,32 @@ fun IcSeatBookingScreen(onBack: () -> Unit) {
     var loadStarted by remember { mutableStateOf(false) }
     // 自动跳 CAS 的次数上限：accNo 读取受 Vue 初始化时序影响，不能无限重试
     var autoLoginAttempts by remember { mutableStateOf(0) }
+    // 隐藏 WebView 里是否已加载过官方登录页
+    var casLoaded by remember { mutableStateOf(false) }
     var bookingSeat by remember { mutableStateOf<IcSpaceJson.Seat?>(null) }
     var accNo by remember { mutableStateOf<Long?>(null) }
+    // 原生表单提交登录的时刻：15 秒没回跳就转失败态，不把"已提交"当成功
+    var loginSubmittedAt by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
-    val today = remember { LocalDate.now() }
+    val today = remember { LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) }
+    val appContext = LocalContext.current
+    val webCapability = remember { NwpuWebViewPool.probe(appContext) }
+
+    if (webCapability !is NwpuWebViewPool.WebCapability.Ready) {
+        WebCapabilityBlocker(capability = webCapability, onBack = onBack)
+        return
+    }
+
+    LaunchedEffect(needsLogin, loginSubmittedAt) {
+        if (!needsLogin || loginSubmittedAt == 0L) return@LaunchedEffect
+        delay(15_000)
+        if (needsLogin) {
+            message = "登录没有成功：可能密码不对、需要验证码，或学校服务暂时不可用。" +
+                "请点下方「需要验证码？」打开学校页面看具体提示，然后再回来。"
+            noticeKind = NoticeKind.ERROR
+            loginSubmittedAt = 0L
+        }
+    }
 
     fun loadAreas() {
         val view = browser ?: return
@@ -124,20 +149,17 @@ fun IcSeatBookingScreen(onBack: () -> Unit) {
                 }
                 needsLogin = accNo == null
                 if (accNo == null) {
-                    if (autoLoginAttempts >= 2) {
-                        // 收起官方页，让"去登录"按钮真的出现在屏幕上（否则文案让用户点按钮却看不到它）
-                        browserExpanded = false
-                        message = "登录没成功。请点下方按钮重新登录；登录后本页会自动刷新。"
-                        noticeKind = NoticeKind.ERROR
-                        return@launch
+                    // 未登录：官方登录页只加载到隐藏的 WebView 里（会话载体），
+                    // 界面上给原生账号密码表单，用户不必在网页里打字。
+                    if (!casLoaded) {
+                        casLoaded = true
+                        runCatching { repository.casLoginUrl(view) }.onSuccess { view.loadUrl(it) }
                     }
-                    autoLoginAttempts++
-                    // 未登录：自动展开官方页并跳统一认证，登录一次后回跳自动收起
-                    browserExpanded = true
-                    runCatching { repository.casLoginUrl(view) }.onSuccess { view.loadUrl(it) }
                     return@launch
                 }
+                casLoaded = false
                 autoLoginAttempts = 0
+                loginSubmittedAt = 0L
                 if (selectedArea == null) selectedArea = areas.firstOrNull { it.remain > 0 } ?: areas.firstOrNull()
                 selectedArea?.let { area -> seats = repository.seats(view, area.areaId, selectedDate) }
                 // 成功提示保留；只有非成功提示才被新的成功加载清掉
@@ -246,21 +268,35 @@ fun IcSeatBookingScreen(onBack: () -> Unit) {
                     Card(
                         Modifier.fillMaxWidth().padding(16.dp),
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("尚未登录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("登录学校账号后即可预约", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "点击下方按钮将打开学校统一身份认证，登录一次后本机长期保持登录状态。",
-                                style = MaterialTheme.typography.bodySmall,
+                                "账号密码只会提交到学校官方登录页，本应用不保存明文；登录一次后本机长期保持。",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Button(onClick = {
-                                val view = browser ?: return@Button
+                            NwpuNativeLoginPanel(
+                                browser = browser,
+                                loading = false,
+                                onSubmitted = {
+                                    loginSubmittedAt = System.currentTimeMillis()
+                                    message = "已提交登录，最多等 15 秒…"
+                                    noticeKind = NoticeKind.PENDING
+                                },
+                                onError = {
+                                    message = it
+                                    noticeKind = NoticeKind.ERROR
+                                },
+                                onLoginStarted = {},
+                            )
+                            TextButton(onClick = {
+                                val view = browser ?: return@TextButton
                                 browserExpanded = true
                                 scope.launch {
                                     runCatching { repository.casLoginUrl(view) }.onSuccess { view.loadUrl(it) }
                                         .onFailure { message = it.message ?: "登录页打开失败"; noticeKind = NoticeKind.ERROR }
                                 }
-                            }) { Text("去登录（统一身份认证）") }
+                            }) { Text("需要验证码？打开学校登录页手动登录") }
                         }
                     }
                 }
@@ -444,7 +480,13 @@ private fun SeatBookingDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
         title = { Text("预约座位 ${seat.name}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 大字体/小屏/横屏下必须可滚动，否则滑块和"提交预约"会被裁到屏幕外
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     "${date.format(DateTimeFormatter.ofPattern("M月d日"))} · 开放 ${seat.openStart}~${seat.openEnd}" +
                         (if (seat.maxResvMinutes > 0) " · 最长 ${formatSeatDuration(seat.maxResvMinutes)}" else ""),

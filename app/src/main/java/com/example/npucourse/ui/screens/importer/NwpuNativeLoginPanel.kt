@@ -84,5 +84,13 @@ fun NwpuNativeLoginPanel(browser: WebView?, loading: Boolean, onSubmitted: () ->
             }) { Text(if (submitting) "提交中" else "登录") }
         }
         Text(if (network) "网络账户可能使用独立密码；请在下方填写学校验证码后点登录，验证成功后读取余额。" else "安全验证在下方学校页面完成，验证成功后自动读取课表。", style = MaterialTheme.typography.bodySmall)
+        // 按钮为什么是灰的必须说出来：之前用户密码都打完了按钮还是灰的，只会以为 App 坏了
+        if (!ready) {
+            Text(
+                "正在准备学校登录页…（需要图形验证码或双因素时，请打开登录页手动完成）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

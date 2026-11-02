@@ -5,7 +5,7 @@
   // Keep the official forms, QR and MFA handlers, but bring that panel into view.
   var panel = document.querySelector('.sw-login-main');
   if (panel && panel.parentElement) {
-    panel.parentElement.style.cssText = 'position:absolute;top:8px;left:50%;transform:translateX(-50%);width:min(360px, calc(100vw - 16px));height:auto;overflow:visible;z-index:5';
+    panel.parentElement.style.cssText = 'position:absolute;top:8px;left:50%;transform:translateX(-50%);width:78vw;max-width:360px;height:auto;overflow:visible;z-index:5';
     panel.style.cssText = 'position:relative;top:0;left:0;transform:none;width:100%;margin:0';
   }
   var form = document.getElementById('fm1');
@@ -53,15 +53,15 @@
     });
   }
   blocked();
-  var controller = new AbortController();
   var expired = false;
+  // 不用 AbortController（Chrome 66 才有）：老内核上它一抛异常，整个守卫就永远停在 loading，
+  // 表现为"登录按钮永远是灰的"。这里改成纯计时器 + expired 标记。
   var timeout = setTimeout(function () {
     expired = true;
-    controller.abort();
     guard.state = 'failed';
     blocked();
   }, 12000);
-  fetch('/cas/jwt/publicKey', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+  fetch('/cas/jwt/publicKey', { credentials: 'same-origin', cache: 'no-store' })
     .then(function (response) {
       if (!response.ok) throw new Error('key-request-failed');
       return response.text();
