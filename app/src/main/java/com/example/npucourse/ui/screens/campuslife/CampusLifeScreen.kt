@@ -51,6 +51,10 @@ fun CampusLifeScreen(onBack: () -> Unit, onOpenRecharge: () -> Unit = {}) {
     var yuanThreshold by remember { mutableStateOf(repository.store.yuanThreshold) }
     var kwhThreshold by remember { mutableStateOf(repository.store.kwhThreshold) }
     var message by remember { mutableStateOf(repository.store.lastElectricityError) }
+    // 阈值保存的提示要显示在阈值卡片里：之前塞进第一张卡，用户在页面底部点保存，
+    // 结果出现在头顶屏幕外，只会觉得"没反应"
+    var thresholdNotice by remember { mutableStateOf<String?>(null) }
+    var thresholdNoticeIsError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var notificationAllowed by remember { mutableStateOf(Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> notificationAllowed = granted }
@@ -136,12 +140,21 @@ fun CampusLifeScreen(onBack: () -> Unit, onOpenRecharge: () -> Unit = {}) {
                         TextButton(onClick = {
                             val yuan = yuanThreshold.toBigDecimalOrNull(); val kwh = kwhThreshold.toBigDecimalOrNull()
                             if (yuan == null || kwh == null || yuan.signum() <= 0 || kwh.signum() <= 0 || yuan > java.math.BigDecimal("100000") || kwh > java.math.BigDecimal("100000")) {
-                                message = "提醒阈值需为大于 0 且不超过 100000 的数字"
+                                thresholdNotice = "提醒阈值需为大于 0 且不超过 100000 的数字"
+                                thresholdNoticeIsError = true
                             } else {
                                 repository.store.yuanThreshold = yuan.toPlainString(); repository.store.kwhThreshold = kwh.toPlainString()
-                                message = "提醒阈值已保存"
+                                thresholdNotice = "提醒阈值已保存"
+                                thresholdNoticeIsError = false
                             }
                         }) { Text("保存阈值") }
+                        thresholdNotice?.let {
+                            Text(
+                                (if (thresholdNoticeIsError) "" else "✓ ") + it,
+                                color = if (thresholdNoticeIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         Text("后台每 6 小时尝试查询，受手机后台调度影响；持续低余额每天最多提醒一次。查询失败保留旧结果，不按零余额提醒。请允许通知。", style = MaterialTheme.typography.bodySmall)
                     }
                 }

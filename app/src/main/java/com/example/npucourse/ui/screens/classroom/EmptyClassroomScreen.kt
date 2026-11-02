@@ -104,7 +104,7 @@ fun EmptyClassroomScreen(viewModel: EmptyClassroomViewModel, onBack: () -> Unit,
                         TextButton(onClick = viewModel::cancel) { Text("取消") }
                     }
                 }
-                state.message?.let { Text(it, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall) }
+                state.message?.let { Text(it, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 if (state.loginSuggested && !state.busy) TextButton(onClick = ::login) { Text("登录教务") }
             }
             if (snapshot != null) {

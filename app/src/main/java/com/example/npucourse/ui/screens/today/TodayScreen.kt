@@ -250,8 +250,9 @@ fun TodayScreen(
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Button(onClick = onNavigateToTimetable) { Text("去课表页") }
                                 } else {
+                                    // 全中文界面里突然出现英文大标题（NO COURSE）只会让人愣一下
                                     Text(
-                                        "NO COURSE",
+                                        "今天没有课",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold

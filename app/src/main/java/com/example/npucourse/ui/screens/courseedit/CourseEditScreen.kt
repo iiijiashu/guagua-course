@@ -40,10 +40,15 @@ fun CourseEditScreen(
     onSaved: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    // 保存成功后页面会立刻退出，什么都不说用户只能靠"课表上多了一格"自己推断
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(state.isSaved) {
         if (state.isSaved) {
             viewModel.consumeSaved()
+            android.widget.Toast
+                .makeText(context, "课程已保存", android.widget.Toast.LENGTH_SHORT)
+                .show()
             onSaved()
         }
     }
@@ -83,6 +88,12 @@ private fun LoadingEditor(modifier: Modifier = Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         CircularProgressIndicator()
+        androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
+        Text(
+            "正在准备编辑器…",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

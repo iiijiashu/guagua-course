@@ -141,7 +141,19 @@ fun EduImportScreen(
     }
 
     LaunchedEffect(state.importSuccess) {
-        if (state.importSuccess) onBack()
+        if (state.importSuccess) {
+            // 导入成功会直接退出页面：给一句确认，否则用户只能靠课表变化自己猜
+            val diff = state.importDiff
+            val summary = when {
+                diff == null -> "导入完成"
+                diff.addedCount > 0 && diff.updatedCount > 0 -> "已导入 ${diff.addedCount} 门课程，更新 ${diff.updatedCount} 门"
+                diff.addedCount > 0 -> "已导入 ${diff.addedCount} 门课程"
+                diff.updatedCount > 0 -> "已更新 ${diff.updatedCount} 门课程"
+                else -> "导入完成（课表已是最新）"
+            }
+            android.widget.Toast.makeText(context, summary, android.widget.Toast.LENGTH_SHORT).show()
+            onBack()
+        }
     }
     ImportSelectionDialogs(state, viewModel)
     if (showRecords) ImportRecordsDialog(state.records, onDismiss = { showRecords = false })

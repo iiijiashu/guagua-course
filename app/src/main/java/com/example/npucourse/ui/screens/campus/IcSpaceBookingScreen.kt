@@ -112,6 +112,10 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     var autoLoginAttempts by remember { mutableStateOf(0) }
     var bookingRoom by remember { mutableStateOf<IcSpaceJson.Room?>(null) }
     var cancelTarget by remember { mutableStateOf<IcSpaceJson.Reservation?>(null) }
+    // 信用分明细弹窗
+    var creditDetailOpen by remember { mutableStateOf(false) }
+    var creditRecords by remember { mutableStateOf<List<IcSpaceJson.CreditRecord>?>(null) }
+    var creditDetailError by remember { mutableStateOf<String?>(null) }
     var accNo by remember { mutableStateOf<Long?>(null) }
     var idleSummary by remember { mutableStateOf<List<IcSpaceJson.IdleSummary>>(emptyList()) }
     var credit by remember { mutableStateOf<IcSpaceJson.CreditSummary?>(null) }
@@ -168,6 +172,21 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 // 不把 rooms 落成空列表：那会让列表同时显示错误和"没有可用房间"（自相矛盾）
             } finally {
                 busy = false
+            }
+        }
+    }
+
+    fun loadCreditRecords() {
+        val view = browser ?: return
+        creditRecords = null
+        creditDetailError = null
+        scope.launch {
+            try {
+                creditRecords = repository.creditRecords(view)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                creditDetailError = failure.message ?: "信用分记录加载失败"
             }
         }
     }
@@ -301,6 +320,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                     onBook = { bookingRoom = it },
                     onCancel = { cancelTarget = it },
                     onReload = { loadAll() },
+                    onOpenCreditDetail = { creditDetailOpen = true; loadCreditRecords() },
                     today = today,
                     loadFailed = message != null,
                 )
@@ -360,6 +380,67 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text("保留预约") } },
         )
     }
+
+    // 信用分明细：只有分数没有明细，用户无法知道自己为什么被扣分、怎么恢复
+    if (creditDetailOpen) {
+        AlertDialog(
+            onDismissRequest = { creditDetailOpen = false },
+            title = { Text("信用分明细") },
+            text = {
+                Column {
+                    Text(
+                        "满分 500。预约未签到（违约）、超时未签离等会扣分；扣分过多会被限制预约。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    when {
+                        creditDetailError != null -> {
+                            Text(creditDetailError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        creditRecords == null -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("  正在读取记录…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        creditRecords!!.isEmpty() -> {
+                            Text("暂无扣分记录，保持得好 👍", style = MaterialTheme.typography.bodySmall)
+                        }
+                        else -> {
+                            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                                items(creditRecords!!) { rec ->
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                        Text(
+                                            "${rec.kind}　-${rec.change} 分",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                        Text(
+                                            "${formatCreditTime(rec.atMillis)}" +
+                                                if (rec.location.isNotBlank()) " · ${rec.location}" else "" +
+                                                    if (rec.memo.isNotBlank()) " · ${rec.memo}" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    if (creditDetailError != null) {
+                        TextButton(onClick = { loadCreditRecords() }) { Text("重试") }
+                    }
+                    TextButton(onClick = { creditDetailOpen = false }) { Text("知道了") }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -376,6 +457,7 @@ private fun IcBookingBody(
     onBook: (IcSpaceJson.Room) -> Unit,
     onCancel: (IcSpaceJson.Reservation) -> Unit,
     onReload: () -> Unit,
+    onOpenCreditDetail: () -> Unit,
     today: LocalDate,
     loadFailed: Boolean,
 ) {
@@ -423,12 +505,17 @@ private fun IcBookingBody(
                             )
                         }
                         if (credit != null) {
-                            Text(
-                                "信用分 ${credit.total} / 500" +
-                                    if (credit.total < 200) "（偏低：违约、爽约会扣分，可能被限制预约）" else "",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (credit.total < 200) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "信用分 ${credit.total} / 500" +
+                                        if (credit.total < 200) "（偏低：违约、爽约会扣分，可能被限制预约）" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (credit.total < 200) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                // 光有一个数字用户无法自查：给一个明细入口
+                                TextButton(onClick = onOpenCreditDetail) { Text("明细") }
+                            }
                         }
                     }
                 }
@@ -986,6 +1073,15 @@ internal fun slotText(start: String, end: String): String {
     return "${hhmm(start)}~${hhmm(end)}"
 }
 
+/** 信用分记录的日期：M月d日 HH:mm。 */
+private fun formatCreditTime(millis: Long): String {
+    if (millis <= 0L) return ""
+    val time = java.time.LocalDateTime.ofInstant(
+        java.time.Instant.ofEpochMilli(millis),
+        java.time.ZoneId.systemDefault(),
+    )
+    return time.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+}
 private fun formatRange(beginMillis: Long, endMillis: Long): String {
     val zone = ZoneId.systemDefault()
     val begin = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(beginMillis), zone)

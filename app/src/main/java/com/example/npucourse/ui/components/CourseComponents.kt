@@ -214,7 +214,7 @@ fun CourseDetailBottomSheet(
                 ) {
                     Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("删除整学期")
+                    Text("删除这门课全部周次")
                 }
                 Button(
                     onClick = { onEdit(course); onDismiss() },
@@ -233,7 +233,7 @@ fun CourseDetailBottomSheet(
     if (showDeleteConfirmation) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmation = false },
-            title = { Text("删除整学期课程？") },
+            title = { Text("删除这门课的全部周次？") },
             text = {
                 Text("这会删除“${course.name}”的全部周次。单周调课或停课请使用课程编辑功能。")
             },

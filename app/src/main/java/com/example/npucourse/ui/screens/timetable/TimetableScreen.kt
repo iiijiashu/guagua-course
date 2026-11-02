@@ -332,7 +332,15 @@ fun TimetableScreen(
                             .padding(bottom = 96.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator()
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Text(
+                                "正在加载课表…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 10.dp),
+                            )
+                        }
                     }
                 } else if (state.courses.isEmpty()) {
                     // 当前浏览的学期一门课都没有时，给出导入 / 手动添加引导；
