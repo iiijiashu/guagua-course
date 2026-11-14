@@ -31,6 +31,7 @@ class SchoolFeaturesTest {
     @Test fun `online import is enabled only for an implemented embedded reader`() {
         assertTrue(SchoolFeatures.forSchool("gmu").academicBrowser)
         assertTrue(SchoolFeatures.forSchool("nwpu").academicBrowser)
+        assertTrue(SchoolFeatures.forSchool("wdu").academicBrowser)
         for (id in listOf("xust", "pku", "lnu", "custom", null)) {
             assertFalse(SchoolFeatures.forSchool(id).academicBrowser)
         }

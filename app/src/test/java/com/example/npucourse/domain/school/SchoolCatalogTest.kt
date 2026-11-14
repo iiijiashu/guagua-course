@@ -86,13 +86,27 @@ class SchoolCatalogTest {
     }
 
     @Test fun sourceListDoesNotClaimUnverifiedSchoolsAreCompatible() {
-        assertEquals(10, SchoolCatalog.schools.size)
-        assertEquals(10, SchoolCatalog.schools.map { it.id }.toSet().size)
+        assertEquals(11, SchoolCatalog.schools.size)
+        assertEquals(11, SchoolCatalog.schools.map { it.id }.toSet().size)
         assertTrue(SchoolCatalog.schools.all { it.evidenceUrls.isNotEmpty() })
         assertEquals(SchoolOnlineStatus.ONLINE_IMPLEMENTED, SchoolCatalog.find("nwpu")!!.onlineStatus)
         assertTrue(SchoolCatalog.find("xust")!!.externalOnly)
         assertEquals(setOf("nwpu", "gmu", "shupl", "pku", "ecust", "cdmc", "lnu", "ncepu"),
             SchoolCatalog.schools.filter { it.fileStatus == SchoolFileStatus.SAMPLE_VERIFIED }.map { it.id }.toSet())
         assertEquals(SchoolFileStatus.UNVERIFIED, SchoolCatalog.find("xust")!!.fileStatus)
+    }
+
+    @Test fun wduOfficialEntryDoesNotGrantPortalOrUnprovenCourseReads() {
+        val school = requireNotNull(SchoolCatalog.find("wdu"))
+        assertEquals("武汉东湖学院", school.name)
+        assertEquals(WduLogin.PORTAL_URL, school.loginUrl)
+        assertEquals(SchoolOnlineStatus.DOM_UNVERIFIED, school.onlineStatus)
+        assertEquals(SchoolFileStatus.UNVERIFIED, school.fileStatus)
+        school.loginMethods.forEach { assertTrue(school.allowsNavigation(it.url)) }
+        assertTrue(school.allowsNavigation("https://zfjw.wdu.edu.cn/jwglxt/xtgl/index_initMenu.html"))
+        listOf(school.loginUrl, "https://cas.wdu.edu.cn/cas/login", "https://zfjw.wdu.edu.cn/jwglxt/kbcx/table")
+            .forEach { assertFalse(it, school.allowsTimetableRead(it)) }
+        assertFalse(school.allowsNavigation("http://zfjw.wdu.edu.cn/jwglxt/ticketlogin"))
+        assertFalse(school.allowsNavigation("https://portal.wdu.edu.cn.evil.test/"))
     }
 }

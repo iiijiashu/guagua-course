@@ -41,7 +41,8 @@ object SchoolTimetableNavigation {
         Result.success(withContext(Dispatchers.Main) {
             val school = requireNotNull(SchoolCatalog.find(schoolId))
             val expectedUrl = webView.url
-            require(school.allowsTimetableNavigation(expectedUrl)) { "请先进入学校教务，再查找课表；学习通个人空间不是教务课表页。" }
+            require(if (schoolId == "wdu") WduAcademicBridge.academicOrigin(webView) != null
+                else school.allowsTimetableNavigation(expectedUrl)) { "请先通过学校官方入口进入教务，再查找课表。" }
             val raw = withTimeoutOrNull(5_000L) {
                 suspendCancellableCoroutine<String> { continuation ->
                     webView.evaluateJavascript(SCRIPT) { value ->
@@ -57,7 +58,8 @@ object SchoolTimetableNavigation {
             (0 until minOf(links.length(), 8)).map { index ->
                 val link = links.getJSONObject(index)
                 SchoolTimetableLink(link.getString("label"), link.getString("url"))
-            }.filter { school.allowsTimetableRead(it.url) }.distinctBy { it.url }
+            }.filter { if (schoolId == "wdu") WduAcademicBridge.allowsTimetableRead(webView, it.url)
+                else school.allowsTimetableRead(it.url) }.distinctBy { it.url }
         })
     } catch (cancelled: CancellationException) {
         throw cancelled

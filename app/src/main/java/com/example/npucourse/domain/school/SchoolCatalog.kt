@@ -32,8 +32,8 @@ data class SchoolDescriptor(
     val loginPathPrefixes: Set<String> = emptySet(),
     val loginPaths: Set<String> = emptySet()
 ) {
-    fun allowsNavigation(url: String?): Boolean = secureUri(url)?.host?.lowercase()
-        ?.let { it in allowedHosts || it in authenticationHosts } == true
+    fun allowsNavigation(url: String?): Boolean = if (id == "wdu") WduLogin.isOfficialNavigation(url)
+        else secureUri(url)?.host?.lowercase()?.let { it in allowedHosts || it in authenticationHosts } == true
 
     /** Menu discovery may run on a portal root, but never on a separate account host. */
     fun allowsTimetableNavigation(url: String?): Boolean = secureUri(url)?.host?.lowercase()
@@ -51,6 +51,8 @@ data class SchoolDescriptor(
 
     /** Exact HTTPS hosts only; neither suffix matches nor embedded credentials are allowed. */
     fun allowsExtraction(url: String?): Boolean {
+        // WDU course access additionally requires the live portal card's per-WebView provenance.
+        if (id == "wdu") return false
         val uri = secureUri(url) ?: return false
         val path = uri.normalize().path.orEmpty().lowercase()
         return uri.host?.lowercase() in allowedHosts && path.substringBefore(';').trimEnd('/') !in loginPaths && loginPathPrefixes.none { prefix ->
@@ -81,6 +83,16 @@ object SchoolCatalog {
             listOf("https://jwc.xust.edu.cn/", "https://jwc.xust.edu.cn/info/1051/4732.htm"),
             "官方教务入口目前链接至 HTTP，HTTPS 访问尚未验证。可在系统浏览器进入，导出课表后导入；尚未验证本人课程在线读取。",
             externalOnly = true
+        ),
+        SchoolDescriptor(
+            "wdu", "武汉东湖学院", "https://www.wdu.edu.cn/", WduLogin.PORTAL_URL,
+            emptySet(), SchoolOnlineStatus.DOM_UNVERIFIED, SchoolFileStatus.UNVERIFIED,
+            listOf("https://portal.wdu.edu.cn/main.html", "https://cas.wdu.edu.cn/cas/login"),
+            "使用学校统一身份账号登录，应用通过智慧校园的“教务系统”进入教务。打开本人课表明细后可读取并预览；在线课表完整性仍需本人核对。未激活账号或忘记密码时请使用学校官方入口。",
+            authenticationHosts = setOf("portal.wdu.edu.cn", "cas.wdu.edu.cn", "authx-service.wdu.edu.cn"),
+            loginMethods = listOf(SchoolLoginMethod("智慧校园登录", WduLogin.PORTAL_URL),
+                SchoolLoginMethod("激活学校账号", WduLogin.ACTIVATION_URL),
+                SchoolLoginMethod("找回学校密码", WduLogin.PASSWORD_RESET_URL))
         ),
         SchoolDescriptor(
             "gmu", "赣南医科大学", "https://www.gmu.cn/", ChaoxingAccountLogin.ENTRY_URL,

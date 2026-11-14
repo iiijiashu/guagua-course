@@ -4,9 +4,11 @@ import android.webkit.WebView
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 import kotlin.coroutines.resume
@@ -23,27 +25,90 @@ object NwpuExamWebExtractor {
             uri.userInfo == null && uri.rawPath == uri.path && examPath.matches(uri.path)
     }.getOrDefault(false)
 
+    private const val OFFICIAL_PAGE = """
+        function official(win) {
+            return win.location.origin === 'https://jwxt.nwpu.edu.cn' &&
+                /^\/student\/for-std\/exam-arrange(?:\/info\/[A-Za-z0-9_-]{1,128})?\/?${'$'}/.test(win.location.pathname);
+        }
+    """
+
+    private const val VISIBLE_ELEMENT = """
+        function visible(el) {
+            if(!el || !el.getClientRects().length) return false;
+            var win = el.ownerDocument.defaultView, current = el, depth = 0;
+            while(current && current.nodeType === 1) {
+                if(++depth > 80) throw new Error('size');
+                var style = win.getComputedStyle(current);
+                if(current.hidden || current.getAttribute('aria-hidden') === 'true' ||
+                    style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
+                    style.opacity === '0' || current.classList.contains('hide')) return false;
+                current = current.parentElement;
+            }
+            return true;
+        }
+    """
+
+    // The route alone can show a login/error page or a shell that has yet to render the table.
+    internal const val READY_SCRIPT = """
+        (function() {
+            $OFFICIAL_PAGE
+            $VISIBLE_ELEMENT
+            function usable(doc, depth) {
+                if(doc.querySelector('input[type="password"],form[action*="cas/login"]')) return false;
+                var exam = doc.querySelector('#exams.exam-table');
+                if(visible(exam) && exam.rows.length <= 500 &&
+                    Array.from(exam.rows).some(function(row) {
+                        if(!visible(row)) return false;
+                        if(row.getAttribute('data-finished') === 'false') return true;
+                        var marker = row.querySelector('.no-data-text');
+                        return row.matches('.tr-empty') && visible(marker) &&
+                            marker.innerText.replace(/\s+/g,'') === '暂无"未结束"的考试安排';
+                    })) return true;
+                var tables = doc.querySelectorAll('table');
+                if(tables.length > 30) return false;
+                if(Array.from(tables).some(function(table) {
+                    if(table === exam || !visible(table) || table.rows.length > 500) return false;
+                    var headings = Array.from(table.rows).filter(visible).slice(0,5).map(function(row) { return row.innerText; }).join(' ');
+                    return /考试/.test(headings) && /课程/.test(headings);
+                })) return true;
+                if(depth >= 2) return false;
+                var frames = doc.querySelectorAll('iframe');
+                if(frames.length > 20) return false;
+                return Array.from(frames).some(function(frame) {
+                    try {
+                        return visible(frame) && frame.contentDocument &&
+                            official(frame.contentWindow) && usable(frame.contentDocument, depth + 1);
+                    } catch(e) { return false; }
+                });
+            }
+            return official(window) && document.readyState !== 'loading' && usable(document, 0);
+        })();
+    """
+
+    suspend fun awaitReady(webView: WebView, url: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (!isOfficialStudentPage(url)) return@withContext false
+        withTimeoutOrNull(8_000) {
+            while (webView.url == url) {
+                val ready = withTimeoutOrNull(750) {
+                    suspendCancellableCoroutine<Boolean> { continuation ->
+                        webView.evaluateJavascript(READY_SCRIPT) { value ->
+                            if (continuation.isActive) continuation.resume(value == "true")
+                        }
+                    }
+                }
+                if (ready == true) return@withTimeoutOrNull webView.url == url
+                delay(250)
+            }
+            false
+        } ?: false
+    }
+
     internal const val SCRIPT = """
         (function() {
-            function official(win) {
-                return win.location.origin === 'https://jwxt.nwpu.edu.cn' &&
-                    /^\/student\/for-std\/exam-arrange(?:\/info\/[A-Za-z0-9_-]{1,128})?\/?${'$'}/.test(win.location.pathname);
-            }
+            $OFFICIAL_PAGE
+            $VISIBLE_ELEMENT
             if(!official(window)) return JSON.stringify({error:'请打开官方教务系统中的考试安排页面'});
             var tables = [], officialTables = [], count = 0;
-            function visible(el) {
-                if(!el || !el.getClientRects().length) return false;
-                var win = el.ownerDocument.defaultView, current = el, depth = 0;
-                while(current && current.nodeType === 1) {
-                    if(++depth > 80) throw new Error('size');
-                    var style = win.getComputedStyle(current);
-                    if(current.hidden || current.getAttribute('aria-hidden') === 'true' ||
-                        style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
-                        style.opacity === '0' || current.classList.contains('hide')) return false;
-                    current = current.parentElement;
-                }
-                return true;
-            }
             function text(el) {
                 var value = (el && el.innerText || '').trim();
                 count += value.length;

@@ -14,7 +14,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
@@ -26,6 +25,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.npucourse.data.auth.NwpuWebViewClient
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.domain.school.SchoolCatalog
 import com.example.npucourse.domain.school.SchoolOnlineStatus
 import com.example.npucourse.ui.components.ImportActionBar
@@ -33,7 +34,11 @@ import com.example.npucourse.domain.importer.SchoolTimetableNavigation
 import com.example.npucourse.domain.importer.SchoolTimetableLink
 import com.example.npucourse.domain.importer.GmuAcademicBridge
 import com.example.npucourse.domain.school.GmuAcademicSession
+import com.example.npucourse.domain.importer.WduAcademicBridge
+import com.example.npucourse.domain.school.WduAcademicSession
+import com.example.npucourse.domain.school.WduLogin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -44,6 +49,10 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
     val context = LocalContext.current
     val school = SchoolCatalog.find(schoolId)
     var browser by remember(schoolId) { mutableStateOf<WebView?>(null) }
+    var rendererGeneration by remember(schoolId) { mutableIntStateOf(0) }
+    var rendererExits by remember(schoolId) { mutableIntStateOf(0) }
+    var linksJob by remember(schoolId) { mutableStateOf<Job?>(null) }
+    var bridgeJob by remember(schoolId) { mutableStateOf<Job?>(null) }
     var message by remember(schoolId) { mutableStateOf<String?>(null) }
     var currentUrl by remember(schoolId) { mutableStateOf<String?>(null) }
     var loading by remember(schoolId) { mutableStateOf(true) }
@@ -56,23 +65,41 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
     var findingLinks by remember(schoolId) { mutableStateOf(false) }
     var timetableLinks by remember(schoolId) { mutableStateOf(emptyList<SchoolTimetableLink>()) }
     val academicSession = remember(schoolId) { GmuAcademicSession() }
+    val wduSession = remember(schoolId) { WduAcademicSession() }
+    var showWduVerification by remember(schoolId) { mutableStateOf(false) }
+    var wduRequestTimetable by remember(schoolId) { mutableStateOf(true) }
     var sessionGeneration by remember(schoolId) { mutableIntStateOf(0) }
     var sessionNotice by remember(schoolId) { mutableStateOf<String?>(null) }
     var bridgingAccount by remember(schoolId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val mobileUserAgent = remember(context) { WebSettings.getDefaultUserAgent(context) }
     val embedded = school != null && !school.externalOnly && school.onlineStatus != SchoolOnlineStatus.UNVERIFIED
+    fun allowsNavigation(url: String?): Boolean = if (schoolId == "wdu") wduSession.allowsNavigation(url)
+        else school?.allowsNavigation(url) == true
+    fun allowsTimetableRead(url: String?): Boolean = if (schoolId == "wdu") wduSession.allowsTimetableRead(url)
+        else school?.allowsTimetableRead(url) == true
+    fun allowsTimetableNavigation(url: String?): Boolean = if (schoolId == "wdu") allowsTimetableRead(url)
+        else school?.allowsTimetableNavigation(url) == true
     fun cancelAcademicSession() {
         academicSession.cancel()
+        wduSession.cancel()
         sessionGeneration++
         sessionNotice = null
         bridgingAccount = false
     }
     fun navigate(url: String, resetLoginEntry: Boolean = false, continueSession: Boolean = false) {
-        if (school?.allowsNavigation(url) != true || busy || findingLinks) return
+        if (!allowsNavigation(url) || busy || findingLinks) return
         if (!continueSession) cancelAcademicSession()
+        rendererExits = 0
         onNavigate()
-        if (resetLoginEntry) selectedEntryUrl = url
+        if (resetLoginEntry) {
+            selectedEntryUrl = url
+            if (schoolId == "wdu") {
+                wduSession.clear()
+                wduSession.start(null)
+                showWduVerification = false
+            }
+        }
         resetEntryHistory = resetLoginEntry
         message = null
         pageFailed = false
@@ -89,15 +116,16 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
         if (busy || findingLinks || loading || pageFailed) return
         findingLinks = true
         message = null
-        scope.launch {
+        linksJob = scope.launch {
             try {
                 val result = SchoolTimetableNavigation.findLinks(view, schoolId)
                 if (browser !== view || view.url != pageUrl) return@launch
                 result.onSuccess { links ->
                     timetableLinks = links
-                    if (links.isEmpty()) message = "当前页面没有提供可直接打开的课表入口。请查看网页中的教务菜单；选课期间若学校暂未开放课表查询，可在学习通 App 的“上课啦”查看课表，或稍后重试。已有本地课表和课程提醒不受影响。"
+                    if (links.isEmpty()) message = if (schoolId == "wdu") "当前页面没有提供直接课表链接。请点“打开课表”，或使用教务网页中的“个人课表查询”菜单。"
+                        else "当前页面没有提供可直接打开的课表入口。请查看网页中的教务菜单；选课期间若学校暂未开放课表查询，可在学习通 App 的“上课啦”查看课表，或稍后重试。已有本地课表和课程提醒不受影响。"
                 }.onFailure { message = it.message ?: "查找失败，请稍后重试。" }
-            } finally { findingLinks = false }
+            } finally { if (browser === view) findingLinks = false }
         }
     }
     fun applyAcademicAction(action: GmuAcademicSession.Action) {
@@ -114,7 +142,7 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                 val generation = sessionGeneration
                 bridgingAccount = true
                 sessionNotice = "正在通过学习通的“教务系统”进入学校…"
-                scope.launch {
+                bridgeJob = scope.launch {
                     try {
                         val result = GmuAcademicBridge.followCard(view)
                         if (browser !== view || generation != sessionGeneration) return@launch
@@ -163,6 +191,95 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
         message = null
         applyAcademicAction(academicSession.start(target, browser?.url))
     }
+    fun applyWduAction(action: WduAcademicSession.Action) {
+        when (action) {
+            is WduAcademicSession.Action.Navigate -> {
+                sessionNotice = "正在打开学校智慧校园…"
+                navigate(action.url, continueSession = true)
+            }
+            WduAcademicSession.Action.AwaitLogin -> sessionNotice = "请完成学校统一身份登录，完成后会通过“教务系统”进入课表。"
+            WduAcademicSession.Action.FollowPortalCard -> {
+                val view = browser ?: return
+                val generation = sessionGeneration
+                bridgingAccount = true
+                sessionNotice = "正在通过学校门户的“教务系统”进入教务…"
+                scope.launch {
+                    try {
+                        var result = "missing"
+                        // The authenticated portal renders its service cards after onPageFinished.
+                        for (attempt in 0 until 20) {
+                            if (browser !== view || generation != sessionGeneration || !wduSession.active) return@launch
+                            result = WduAcademicBridge.followCard(view)
+                            if (result != "missing") break
+                            delay(400)
+                        }
+                        if (browser !== view || generation != sessionGeneration) return@launch
+                        when (result) {
+                            "clicked" -> {
+                                delay(20_000)
+                                if (browser === view && generation == sessionGeneration && wduSession.active) {
+                                    cancelAcademicSession()
+                                    message = "学校教务尚未完成跳转，请查看当前网页提示后重新进入教务。"
+                                }
+                            }
+                            "login-clicked", "navigated" -> Unit
+                            else -> {
+                                cancelAcademicSession()
+                                message = when (result) {
+                                    "insecure-target", "untrusted" -> "学校教务入口未能通过安全地址核对，已停止自动跳转。请保留当前页面并反馈，或导出课表文件后导入。"
+                                    "ambiguous" -> "学校门户提供了多个“教务系统”，请先在网页中选择正确入口，再重新读取。"
+                                    else -> "未能自动打开学校的“教务系统”。请在当前门户点击该卡片，或重新进入教务。"
+                                }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (browser === view && generation == sessionGeneration) {
+                            cancelAcademicSession()
+                            message = "学校门户未完成跳转，请查看网页提示后重试。"
+                        }
+                    } finally { if (generation == sessionGeneration) bridgingAccount = false }
+                }
+            }
+            WduAcademicSession.Action.Complete -> {
+                bridgingAccount = false
+                sessionNotice = null
+                CookieManager.getInstance().flush()
+                if (wduRequestTimetable) {
+                    val view = browser ?: return
+                    val generation = sessionGeneration
+                    bridgingAccount = true
+                    scope.launch {
+                        try {
+                            val result = WduAcademicBridge.openTimetable(view)
+                            if (browser !== view || generation != sessionGeneration) return@launch
+                            sessionNotice = if (result in setOf("clicked", "opened")) "请选择需要的学年学期，显示本人课表后点“读取课表”。"
+                                else "请在教务网页中打开“个人课表查询”，选择学年学期后点“读取课表”。"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            if (browser === view && generation == sessionGeneration)
+                                message = "课表菜单尚未响应，请在教务网页中打开“个人课表查询”后读取。"
+                        } finally { if (generation == sessionGeneration) bridgingAccount = false }
+                    }
+                }
+            }
+            WduAcademicSession.Action.Failed -> {
+                cancelAcademicSession()
+                message = "学校登录未能建立已核对的教务会话，请从智慧校园重新进入。"
+            }
+            WduAcademicSession.Action.None -> Unit
+        }
+    }
+    fun openWduAcademic(timetable: Boolean) {
+        if (busy || findingLinks || loading || bridgingAccount) return
+        cancelAcademicSession()
+        onNavigate()
+        message = null
+        wduRequestTimetable = timetable
+        applyWduAction(wduSession.start(browser?.url))
+    }
     fun openBrowser(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             .onFailure { message = "无法打开系统浏览器" }
@@ -170,12 +287,12 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
     DisposableEffect(schoolId) {
         onDispose {
             academicSession.cancel()
+            linksJob?.cancel()
+            bridgeJob?.cancel()
+            wduSession.clear()
             val oldBrowser = browser
             browser = null
-            oldBrowser?.apply {
-                stopLoading(); webViewClient = WebViewClient(); webChromeClient = null
-                clearFormData(); removeAllViews(); destroy()
-            }
+            oldBrowser?.let { WduAcademicBridge.detach(it); NwpuWebViewPool.discard(it) }
         }
     }
     BackHandler(enabled = embedded && canGoBack && !busy) { cancelAcademicSession(); browser?.goBack() }
@@ -212,6 +329,10 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                         Text("打开课表")
                     }
                     Spacer(Modifier.weight(1f))
+                } else if (schoolId == "wdu") {
+                    TextButton(onClick = { openWduAcademic(false) }, enabled = !busy && !findingLinks && !loading && !bridgingAccount) { Text("进入教务") }
+                    TextButton(onClick = { openWduAcademic(true) }, enabled = !busy && !findingLinks && !loading && !bridgingAccount) { Text("打开课表") }
+                    Spacer(Modifier.weight(1f))
                 } else {
                     Text(selectedMethod?.label ?: "学校教务", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 }
@@ -232,13 +353,18 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
             message?.let {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodySmall)
+                    Column(Modifier.padding(12.dp)) {
+                        Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                        if (schoolId == "wdu") TextButton(
+                            onClick = { navigate(selectedEntryUrl, resetLoginEntry = true) },
+                            enabled = !busy && !findingLinks
+                        ) { Text("重新打开登录页") }
+                    }
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                key(selectedSchool.id) {
+                key(selectedSchool.id, rendererGeneration) {
                     AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx ->
                         WebView(ctx).apply {
                             // WebView treats WRAP_CONTENT as content-sized even inside a measured
@@ -257,7 +383,29 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                             settings.displayZoomControls = false
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, selectedSchool.authenticationHosts.isNotEmpty())
                             webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
+                            webViewClient = object : NwpuWebViewClient() {
+                                override fun onRendererGone(view: WebView) {
+                                    if (browser !== view) return
+                                    linksJob?.cancel()
+                                    bridgeJob?.cancel()
+                                    cancelAcademicSession()
+                                    wduSession.clear()
+                                    WduAcademicBridge.detach(view)
+                                    showWduVerification = false
+                                    onNavigate()
+                                    browser = null
+                                    findingLinks = false
+                                    timetableLinks = emptyList()
+                                    canGoBack = false
+                                    currentUrl = null
+                                    resetEntryHistory = true
+                                    pageFailed = true
+                                    loading = false
+                                    message = "学校网页已停止，请重新打开登录页。"
+                                    rendererExits++
+                                    rendererGeneration++
+                                }
+
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     if (!request.isForMainFrame) return false
                                     if (schoolId == "gmu") {
@@ -268,7 +416,14 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                                             return true
                                         }
                                     }
-                                    return if (selectedSchool.allowsNavigation(request.url.toString())) {
+                                    if (schoolId == "wdu") {
+                                        val secureAcademic = WduLogin.secureAcademicRedirect(request.url.toString())
+                                        if (secureAcademic != null) {
+                                            view.loadUrl(secureAcademic)
+                                            return true
+                                        }
+                                    }
+                                    return if (allowsNavigation(request.url.toString())) {
                                         if (schoolId == "gmu") {
                                             val agent = com.example.npucourse.domain.school.ChaoxingGmuLogin.userAgentFor(request.url.toString(), mobileUserAgent)
                                             if (view.settings.userAgentString != agent) {
@@ -287,7 +442,7 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                     if (browser !== view) return
                                     currentUrl = null; loading = true; pageFailed = false; message = null; timetableLinks = emptyList()
-                                    if (!selectedSchool.allowsNavigation(url)) {
+                                    if (!allowsNavigation(url)) {
                                         cancelAcademicSession()
                                         view.stopLoading(); pageFailed = true; loading = false
                                         message = "已停止打开未核对的登录地址，请重新打开登录页。"
@@ -302,8 +457,12 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                                         resetEntryHistory = false
                                     }
                                     loading = false; canGoBack = view.canGoBack()
-                                    currentUrl = if (!pageFailed && selectedSchool.allowsNavigation(url)) url else null
+                                    currentUrl = if (!pageFailed && allowsNavigation(url)) url else null
                                     if (schoolId == "gmu" && !pageFailed) applyAcademicAction(academicSession.onPageFinished(url))
+                                    if (schoolId == "wdu" && !pageFailed) {
+                                        if (!WduLogin.isCasLogin(url)) showWduVerification = false
+                                        applyWduAction(wduSession.onPageFinished(url))
+                                    }
                                 }
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                                     if (browser !== view || !request.isForMainFrame) return
@@ -312,7 +471,19 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                                     message = "网页加载失败，请检查网络后重新打开登录页。"
                                 }
                                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                    if (browser !== view || !request.isForMainFrame) return
+                                    if (browser !== view) return
+                                    if (!request.isForMainFrame) {
+                                        val path = request.url.path.orEmpty().trimStart('/')
+                                        if (schoolId == "wdu" && !pageFailed && WduLogin.isPortal(view.url) &&
+                                            request.url.host.equals("portal.wdu.edu.cn", true) &&
+                                            path.startsWith("js/") && path.endsWith(".js", true) &&
+                                            response.statusCode in setOf(403, 412)) {
+                                            cancelAcademicSession()
+                                            pageFailed = true; loading = false; currentUrl = null
+                                            message = "学校门户暂时限制了必要页面的加载，请稍后重新打开登录页。已有本地课表不受影响，也可从文件导入。"
+                                        }
+                                        return
+                                    }
                                     cancelAcademicSession()
                                     pageFailed = true; loading = false; currentUrl = null
                                     message = "学校页面暂不可用（${response.statusCode}），请稍后重试。"
@@ -329,17 +500,38 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                                 message = "请在系统浏览器中导出课表，再切换到文件导入选择下载的文件。"
                             }
                             browser = this
-                            if (selectedSchool.allowsNavigation(selectedSchool.loginUrl)) loadUrl(selectedSchool.loginUrl)
+                            if (schoolId == "wdu") {
+                                WduAcademicBridge.attach(this, wduSession)
+                                wduSession.start(null)
+                            }
+                            if (rendererExits <= 1 && allowsNavigation(selectedEntryUrl)) {
+                                loadUrl(selectedEntryUrl)
+                            } else {
+                                message = "学校网页连续停止，请重新打开登录页后再试。"
+                            }
                         }
+                    }, onRelease = { view ->
+                        if (browser === view) browser = null
+                        WduAcademicBridge.detach(view)
+                        NwpuWebViewPool.discard(view)
                     })
+                }
+                if (schoolId == "wdu" && WduLogin.isCasLogin(currentUrl) && !showWduVerification && !pageFailed) {
+                    WduNativeLoginPanel(browser, loading,
+                        onSubmitted = {
+                            if (!wduSession.active) applyWduAction(wduSession.start(browser?.url))
+                            sessionNotice = "等待学校确认登录…"
+                        },
+                        onSchoolVerification = { showWduVerification = true },
+                        onError = { message = it })
                 }
                 if (busy) Surface(onClick = {}, modifier = Modifier.matchParentSize(), color = MaterialTheme.colorScheme.surface.copy(alpha = .7f)) {
                     Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
             }
             ImportActionBar(label = if (busy) "正在读取" else "读取课表",
-                onClick = { browser?.takeIf { !loading && !pageFailed && selectedSchool.allowsTimetableRead(it.url) }?.let(onExtract) },
-                enabled = !loading && !pageFailed && !findingLinks && selectedSchool.allowsTimetableRead(currentUrl), busy = busy) {
+                onClick = { browser?.takeIf { !loading && !pageFailed && allowsTimetableRead(it.url) }?.let(onExtract) },
+                enabled = !loading && !pageFailed && !findingLinks && allowsTimetableRead(currentUrl), busy = busy) {
                 IconButton(onClick = { cancelAcademicSession(); browser?.goBack() }, enabled = canGoBack && !busy) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回上一网页")
                 }
@@ -350,7 +542,10 @@ fun SchoolBrowserPanel(schoolId: String, busy: Boolean, onExtract: (WebView) -> 
                             DropdownMenuItem(text = { Text(method.label) }, onClick = { menuExpanded = false; navigate(method.url, resetLoginEntry = true) })
                         }
                         DropdownMenuItem(text = { Text("重新打开登录页") }, onClick = { menuExpanded = false; navigate(selectedEntryUrl, resetLoginEntry = true) })
-                        DropdownMenuItem(text = { Text("查找页面课表入口") }, enabled = !loading && !pageFailed && selectedSchool.allowsTimetableNavigation(currentUrl),
+                        if (schoolId == "wdu" && WduLogin.isCasLogin(currentUrl)) DropdownMenuItem(
+                            text = { Text(if (showWduVerification) "使用应用登录表单" else "打开学校验证页") },
+                            onClick = { menuExpanded = false; showWduVerification = !showWduVerification })
+                        DropdownMenuItem(text = { Text("查找页面课表入口") }, enabled = !loading && !pageFailed && allowsTimetableNavigation(currentUrl),
                             onClick = { menuExpanded = false; findTimetable() })
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("在浏览器中打开") }, onClick = { menuExpanded = false; openBrowser(selectedEntryUrl) })

@@ -14,7 +14,7 @@ data class SchoolFeatures(
         /** Unknown, custom and absent schools never inherit another school's services. */
         fun forSchool(schoolId: String?): SchoolFeatures = when (schoolId) {
             "nwpu" -> SchoolFeatures(true, true, true, true, true)
-            "gmu" -> SchoolFeatures(academicBrowser = true)
+            "gmu", "wdu" -> SchoolFeatures(academicBrowser = true)
             else -> SchoolFeatures()
         }
     }

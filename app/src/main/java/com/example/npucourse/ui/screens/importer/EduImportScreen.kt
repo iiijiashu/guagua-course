@@ -14,7 +14,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -40,6 +39,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.npucourse.data.auth.NwpuWebViewClient
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.domain.importer.CourseImportDiff
 import com.example.npucourse.domain.importer.NwpuLoginBrowser
 import com.example.npucourse.domain.school.SchoolCatalog
@@ -103,41 +104,81 @@ fun EduImportScreen(
     var confirmReplacement by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var rendererGeneration by remember { mutableIntStateOf(0) }
+    var rendererExits by remember { mutableIntStateOf(0) }
     var browserError by remember { mutableStateOf<String?>(null) }
     var loginPageLoading by remember { mutableStateOf(true) }
     var loginPageBlocked by remember { mutableStateOf(false) }
-    var pendingLoginMode by remember { mutableStateOf<String?>(null) }
+    var pendingLoginMode by remember { mutableStateOf<CasLoginModeRequest?>(null) }
+    var schoolLoginMode by remember { mutableStateOf<CasLoginMode?>(null) }
     var showLoginOptions by remember { mutableStateOf(false) }
-    var browserReloadKey by remember { mutableIntStateOf(0) }
-    var showNativeLogin by remember { mutableStateOf(true) }
-    var nativeLoginSubmitted by remember { mutableStateOf(false) }
+    var smsRequestGeneration by remember { mutableIntStateOf(0) }
+    var passwordRequestGeneration by remember { mutableIntStateOf(0) }
+    var nativeLoginRequestGeneration by remember { mutableIntStateOf(0) }
+    var needsSchoolLogin by remember { mutableStateOf(false) }
+    var coursePageLoaded by remember { mutableStateOf(false) }
+    var schoolPageLoaded by remember { mutableStateOf(false) }
+    var showSchoolPage by remember { mutableStateOf(false) }
+    var returnedFromSso by remember { mutableStateOf(false) }
     var automaticRead by remember { mutableStateOf(false) }
     var automaticLocate by remember { mutableStateOf(true) }
     var mainFrameFailed by remember { mutableStateOf(false) }
     var mainFrameGeneration by remember { mutableLongStateOf(0L) }
+    var loginAttempt by remember { mutableLongStateOf(0L) }
     val browserScope = rememberCoroutineScope()
     var contextWait by remember { mutableStateOf<Job?>(null) }
     val popupViews = remember { mutableListOf<WebView>() }
     val loginGuardScript = remember(context) {
         context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() }
     }
-    fun requestLoginMode(mode: String) {
-        pendingLoginMode = mode
-        val uri = webViewRef?.url?.let(Uri::parse)
-        if (uri?.host != "uis.nwpu.edu.cn" || uri.path != "/cas/login") {
-            loginPageLoading = true
-            webViewRef?.loadUrl(NWPU_LOGIN_URL)
-        } else { browserReloadKey++ }
+    LaunchedEffect(webViewRef, loginPageLoading, loginAttempt) {
+        val view = webViewRef ?: return@LaunchedEffect
+        if (!loginPageLoading) return@LaunchedEffect
+        kotlinx.coroutines.delay(20_000)
+        contextWait?.cancel()
+        mainFrameFailed = true
+        loginPageLoading = false
+        view.stopLoading()
+        browserError = "教务登录检查超时，请重新打开登录页。"
     }
-    LaunchedEffect(pendingLoginMode, loginPageLoading, browserReloadKey) {
-        val mode = pendingLoginMode ?: return@LaunchedEffect
+    fun restartLogin(url: String = NWPU_LOGIN_URL) {
+        val view = webViewRef ?: return
+        rendererExits = 0
+        contextWait?.cancel()
+        mainFrameGeneration++
+        loginAttempt++
+        browserError = null
+        returnedFromSso = false
+        automaticLocate = true
+        loginPageLoading = true
+        view.loadUrl(url)
+    }
+
+    fun showVerification(mode: CasLoginMode? = null) {
+        if (mode != null) browserError = null
+        schoolLoginMode = mode
+        showSchoolPage = true
+        pendingLoginMode = mode?.let(::CasLoginModeRequest)
+        if (mode != null && (mainFrameFailed || loginPageBlocked ||
+                !NwpuAuthPolicy.isCasPasswordPage(webViewRef?.url.orEmpty()))
+        ) restartLogin()
+    }
+
+    fun closeSchoolPage() {
+        pendingLoginMode = null
+        schoolLoginMode = null
+        showSchoolPage = false
+    }
+
+    LaunchedEffect(webViewRef, pendingLoginMode, loginPageLoading, mainFrameGeneration) {
+        val request = pendingLoginMode ?: return@LaunchedEffect
         val browser = webViewRef ?: return@LaunchedEffect
         if (loginPageLoading) return@LaunchedEffect
-        switchCasLoginMode(browser, mode) { switched ->
-            if (webViewRef !== browser) return@switchCasLoginMode
-            pendingLoginMode = null
-            browserError = if (switched) null else "当前页面没有此登录方式，请重开登录页；已登录可直接打开课表。"
-        }
+        val generation = mainFrameGeneration
+        val switched = !mainFrameFailed && !loginPageBlocked && switchCasLoginMode(browser, request.mode)
+        if (webViewRef !== browser || pendingLoginMode !== request || generation != mainFrameGeneration) return@LaunchedEffect
+        pendingLoginMode = null
+        if (!switched && browserError == null) browserError = request.mode.unavailableMessage
     }
 
     LaunchedEffect(state.importSuccess) {
@@ -360,21 +401,22 @@ fun EduImportScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(
                             text = browserError ?: "",
                             color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f)
+                            style = MaterialTheme.typography.bodySmall
                         )
-                        TextButton(onClick = {
-                            browserError = null
-                            webViewRef?.loadUrl(NWPU_LOGIN_URL)
-                        }) {
-                            Text("重新打开登录页")
+                        Row(modifier = Modifier.align(Alignment.End)) {
+                            TextButton(onClick = {
+                                closeSchoolPage()
+                                restartLogin()
+                            }, enabled = !state.busy) {
+                                Text("重新打开登录页")
+                            }
+                            TextButton(onClick = { viewModel.selectTab(1) }, enabled = !state.busy) {
+                                Text("改用文件导入")
+                            }
                         }
                     }
                 }
@@ -596,15 +638,23 @@ fun EduImportScreen(
                         }
                     }
                 }
-            } else if (onlineImportSupported && state.selectedTab == 0 && selectedSchoolId != "nwpu") {
+            } else if (targetSemester != null && onlineImportSupported && state.selectedTab == 0 && selectedSchoolId != "nwpu") {
                 SchoolBrowserPanel(schoolId = selectedSchoolId, busy = state.busy,
                     onExtract = viewModel::extractFromWebView, onFiles = { viewModel.selectTab(1) }, onNavigate = viewModel::clearPreview)
-            } else if (onlineImportSupported && state.selectedTab == 0) {
-                if (showNativeLogin) NwpuNativeLoginPanel(webViewRef, loginPageLoading,
-                    onSubmitted = { showNativeLogin = false; nativeLoginSubmitted = true },
-                    onError = { browserError = it })
-                // 选项 1: 翱翔教务 WebView
-                Box(modifier = Modifier.weight(1f)) {
+            } else if (targetSemester != null && onlineImportSupported && state.selectedTab == 0) {
+                if (showSchoolPage) {
+                    val mode = schoolLoginMode
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(mode?.title ?: "学校验证", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            mode?.instructions ?: "请在学校页面按提示完成验证。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    key(rendererGeneration) {
                     AndroidView(
                         factory = { ctx ->
                             WebView(ctx).apply {
@@ -639,15 +689,18 @@ fun EduImportScreen(
                                         isUserGesture: Boolean,
                                         resultMsg: Message?
                                     ): Boolean {
-                                        if (!isUserGesture || resultMsg == null) return false
+                                        if (view !== webViewRef || !showSchoolPage || !isUserGesture || resultMsg == null) return false
                                         val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                                         val popup = WebView(ctx)
                                         popupViews.add(popup)
-                                        popup.webViewClient = object : WebViewClient() {
+                                        popup.webViewClient = object : NwpuWebViewClient(onRendererGone = { dead ->
+                                            popupViews.remove(dead)
+                                        }) {
                                             override fun shouldOverrideUrlLoading(
                                                 popupView: WebView?,
                                                 request: WebResourceRequest?
                                             ): Boolean {
+                                                if (popupView == null || popupView !in popupViews || NwpuWebViewPool.isDiscarded(popupView)) return true
                                                 val uri = request?.url ?: return true
                                                 when {
                                                     isAllowedLoginUrl(uri) -> webViewRef?.loadUrl(uri.toString())
@@ -673,7 +726,31 @@ fun EduImportScreen(
                                     }
                                 }
 
-                                webViewClient = object : WebViewClient() {
+                                webViewClient = object : NwpuWebViewClient() {
+                                    override fun onRendererGone(view: WebView) {
+                                        if (webViewRef !== view) return
+                                        contextWait?.cancel()
+                                        contextWait = null
+                                        webViewRef = null
+                                        if (state.isExtracting) viewModel.clearPreview()
+                                        mainFrameGeneration++
+                                        loginAttempt++
+                                        automaticRead = false
+                                        automaticLocate = false
+                                        mainFrameFailed = true
+                                        loginPageLoading = false
+                                        loginPageBlocked = false
+                                        coursePageLoaded = false
+                                        schoolPageLoaded = false
+                                        needsSchoolLogin = false
+                                        closeSchoolPage()
+                                        popupViews.toList().forEach(::releaseLoginWebView)
+                                        popupViews.clear()
+                                        browserError = "教务网页已停止，请重新打开登录页后再读取。"
+                                        rendererExits++
+                                        rendererGeneration++
+                                    }
+
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         super.onPageStarted(view, url, favicon)
                                         if (view !== webViewRef) return
@@ -682,18 +759,27 @@ fun EduImportScreen(
                                         contextWait?.cancel()
                                         loginPageBlocked = false
                                         mainFrameFailed = false
+                                        coursePageLoaded = false
+                                        schoolPageLoaded = false
                                         mainFrameGeneration++
+                                        if (url != null && !isAllowedLoginUrl(Uri.parse(url))) {
+                                            mainFrameFailed = true
+                                            loginPageLoading = false
+                                            view?.stopLoading()
+                                            browserError = "已阻止未经允许的登录地址"
+                                        }
                                     }
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView?,
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val uri = request?.url ?: return true
+                                        if (view !== webViewRef) return true
                                         if (isAllowedLoginUrl(uri)) {
-                                            browserError = null
+                                            if (request.isForMainFrame) browserError = null
                                             return false
                                         }
-                                        if (request.isForMainFrame && request.hasGesture()) {
+                                        if (showSchoolPage && request.isForMainFrame && request.hasGesture()) {
                                             if (isSupportedExternalAuthScheme(uri)) {
                                                 if (!openExternalUri(ctx, uri)) {
                                                     browserError = "未找到对应的微信/QQ应用，请改用网页或验证码登录。"
@@ -724,22 +810,32 @@ fun EduImportScreen(
                                                 !uri?.host.equals("jwxt.nwpu.edu.cn", ignoreCase = true)
                                             )
                                         }
-                                        if (view != null && uri?.host.equals("uis.nwpu.edu.cn", ignoreCase = true) && uri?.path == "/cas/login") {
+                                        if (view != null && NwpuAuthPolicy.isCasPasswordPage(url.orEmpty())) {
                                             // Install the submission guard before exposing the loaded form.
+                                            val generation = mainFrameGeneration
                                             view.evaluateJavascript(loginGuardScript) { result ->
-                                                if (webViewRef !== view || view.url != url) return@evaluateJavascript
+                                                if (webViewRef !== view || view.url != url ||
+                                                    mainFrameFailed || generation != mainFrameGeneration
+                                                ) return@evaluateJavascript
                                                 loginPageBlocked = result !in setOf("\"loading\"", "\"ready\"", "\"failed\"")
+                                                needsSchoolLogin = true
+                                                schoolPageLoaded = !loginPageBlocked
                                                 if (loginPageBlocked) browserError = "学校登录页面未完整加载，暂未开放密码提交。请重新打开登录页。"
                                                 loginPageLoading = false
                                             }
                                         } else {
+                                            needsSchoolLogin = false
+                                            coursePageLoaded = url?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL
+                                            schoolPageLoaded = uri?.let(::isAllowedLoginUrl) == true
                                             loginPageLoading = false
                                         }
                                         if (uri?.host.equals("jwxt.nwpu.edu.cn", ignoreCase = true)) {
                                             CookieManager.getInstance().flush()
-                                            if (NwpuAuthPolicy.isOfficialPage(url.orEmpty()) && (nativeLoginSubmitted || automaticLocate) && uri?.path in setOf("/student/home", "/student/for-std/course-table")) {
-                                                if (uri?.path == "/student/home") view?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
-                                                else view?.let { browser ->
+                                            if (automaticLocate && NwpuAuthPolicy.isJwxtSsoReturn(url.orEmpty()) && !returnedFromSso) {
+                                                returnedFromSso = true
+                                                view?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
+                                            } else if (automaticLocate && url?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL) {
+                                                view?.let { browser ->
                                                     val generation = mainFrameGeneration
                                                     contextWait?.cancel()
                                                     loginPageLoading = true
@@ -749,9 +845,7 @@ fun EduImportScreen(
                                                         if (!current() || browser.url != url) return@launch
                                                         loginPageLoading = false
                                                         if (!ready) { browserError = "学校课表初始化尚未完成，可稍后点击读取课表"; return@launch }
-                                                        nativeLoginSubmitted = false
                                                         automaticLocate = false
-                                                        showNativeLogin = false
                                                         NwpuSession.authenticated()
                                                         automaticRead = true
                                                     }
@@ -802,59 +896,124 @@ fun EduImportScreen(
                                         browserError = "学校登录证书验证失败，已停止登录"
                                     }
                                 }
-                                // CAS must return to the JWXT ticket consumer, not /student/home.
+                                returnedFromSso = false
+                                coursePageLoaded = false
+                                schoolPageLoaded = false
+                                needsSchoolLogin = false
                                 webViewRef = this
-                                loadUrl(NWPU_LOGIN_URL)
+                                if (rendererExits <= 1) {
+                                    mainFrameFailed = false
+                                    loginPageLoading = true
+                                    loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
+                                } else {
+                                    browserError = "教务网页连续停止，请重新打开登录页后再试。"
+                                }
                             }
                         },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.matchParentSize(),
+                        update = { view ->
+                            if (NwpuWebViewPool.isDiscarded(view)) return@AndroidView
+                            view.visibility = if (showSchoolPage && schoolPageLoaded && !loginPageLoading &&
+                                !loginPageBlocked && !mainFrameFailed && pendingLoginMode == null
+                            ) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                        },
                         onReset = null,
                         onRelease = { view ->
-                            contextWait?.cancel()
                             if (webViewRef === view) {
+                                contextWait?.cancel()
                                 webViewRef = null
+                                closeSchoolPage()
+                                popupViews.toList().forEach(::releaseLoginWebView)
+                                popupViews.clear()
                             }
                             releaseLoginWebView(view)
-                            popupViews.toList().forEach(::releaseLoginWebView)
-                            popupViews.clear()
                         }
                     )
-                    if (loginPageLoading || loginPageBlocked) {
-                        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                                if (!loginPageBlocked) CircularProgressIndicator()
-                                Spacer(Modifier.height(12.dp))
-                                Text(if (loginPageBlocked) "登录页未完整加载，请重新打开" else "正在打开学校登录页面…")
+                    }
+                    val nativeVisible = needsSchoolLogin && !showSchoolPage && !mainFrameFailed && !loginPageBlocked
+                    val officialVisible = showSchoolPage && schoolPageLoaded && !loginPageLoading &&
+                        !loginPageBlocked && !mainFrameFailed && pendingLoginMode == null
+                    val nativeScroll = rememberScrollState()
+                    Column(
+                        if (nativeVisible) Modifier.fillMaxSize().verticalScroll(nativeScroll) else Modifier
+                    ) {
+                        NwpuNativeLoginPanel(
+                            webViewRef, loginPageLoading,
+                            onSubmitted = { browserError = null; automaticLocate = true },
+                            onError = { browserError = it },
+                            onLoginStarted = { browserError = null },
+                            onVerificationRequested = { showVerification() },
+                            onSmsRequested = { showVerification(CasLoginMode.SMS) },
+                            visible = nativeVisible,
+                            smsRequestGeneration = smsRequestGeneration,
+                            passwordRequestGeneration = passwordRequestGeneration,
+                            scrollState = nativeScroll
+                        )
+                    }
+                    if (!nativeVisible && !officialVisible) {
+                        val checking = loginPageLoading || pendingLoginMode != null
+                        Column(
+                            modifier = Modifier.align(Alignment.Center).padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (checking) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+                            Text(
+                                when {
+                                    pendingLoginMode != null -> "正在打开学校登录方式…"
+                                    loginPageLoading -> "正在检查教务会话…"
+                                    loginPageBlocked -> "学校登录页未完整加载"
+                                    mainFrameFailed -> "教务页面未能加载"
+                                    coursePageLoaded -> "课表可读取，导入前可预览"
+                                    else -> "请在学校页面完成登录或验证"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            if (!checking && !showSchoolPage && schoolPageLoaded && !coursePageLoaded) {
+                                OutlinedButton(onClick = { showVerification() }) { Text("打开学校验证") }
                             }
                         }
                     }
                 }
 
-                ImportActionBar(
-                    label = if (state.isExtracting) "正在读取" else "读取课表",
-                    onClick = { webViewRef?.let { viewModel.extractFromWebView(it) } },
-                    enabled = !mainFrameFailed && !loginPageLoading && !loginPageBlocked,
-                    busy = state.isExtracting
-                ) {
+                val readAvailable = coursePageLoaded && !mainFrameFailed && !loginPageLoading
+                val loginOptions: @Composable () -> Unit = {
                     Box {
                         TextButton(onClick = { showLoginOptions = true }, enabled = !state.busy) { Text("登录选项") }
                         DropdownMenu(showLoginOptions, onDismissRequest = { showLoginOptions = false }) {
                             DropdownMenuItem(text = { Text("账号密码登录") }, onClick = {
-                                showLoginOptions = false; showNativeLogin = true; requestLoginMode("1")
+                                showLoginOptions = false
+                                closeSchoolPage()
+                                passwordRequestGeneration = ++nativeLoginRequestGeneration
+                                if (!NwpuAuthPolicy.isCasPasswordPage(webViewRef?.url.orEmpty()) || mainFrameFailed || loginPageBlocked) {
+                                    restartLogin()
+                                }
                             })
-                            DropdownMenuItem(text = { Text("手机验证码登录") }, onClick = {
-                                showLoginOptions = false; showNativeLogin = false; requestLoginMode("2")
+                            DropdownMenuItem(text = { Text("短信验证码登录") }, onClick = {
+                                showLoginOptions = false
+                                closeSchoolPage()
+                                browserError = null
+                                smsRequestGeneration = ++nativeLoginRequestGeneration
+                                if (!NwpuAuthPolicy.isCasPasswordPage(webViewRef?.url.orEmpty()) || mainFrameFailed || loginPageBlocked) {
+                                    restartLogin()
+                                }
                             })
                             DropdownMenuItem(text = { Text("微信登录") }, onClick = {
-                                showLoginOptions = false; showNativeLogin = false
-                                browserError = null; webViewRef?.loadUrl(NWPU_WECHAT_LOGIN_URL)
+                                showLoginOptions = false
+                                showVerification()
+                                restartLogin(NWPU_WECHAT_LOGIN_URL)
                             })
                             DropdownMenuItem(text = { Text("校园 App 扫码登录") }, onClick = {
-                                showLoginOptions = false; showNativeLogin = false; requestLoginMode("3")
+                                showLoginOptions = false
+                                showVerification(CasLoginMode.QR)
                             })
                             HorizontalDivider()
                             DropdownMenuItem(text = { Text("重新打开登录页") }, onClick = {
-                                showLoginOptions = false; browserError = null; webViewRef?.loadUrl(NWPU_LOGIN_URL)
+                                showLoginOptions = false
+                                closeSchoolPage()
+                                restartLogin()
                             })
                             DropdownMenuItem(text = { Text("在浏览器中打开") }, onClick = {
                                 showLoginOptions = false
@@ -862,8 +1021,34 @@ fun EduImportScreen(
                             })
                         }
                     }
-                    TextButton(onClick = { browserError = null; webViewRef?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL) },
-                        enabled = !state.busy) { Text("我的课表") }
+                }
+                if (readAvailable || state.isExtracting) {
+                    ImportActionBar(
+                        label = if (state.isExtracting) "正在读取" else "读取课表",
+                        onClick = { webViewRef?.let(viewModel::extractFromWebView) },
+                        enabled = readAvailable,
+                        busy = state.isExtracting
+                    ) {
+                        TextButton(onClick = { if (showSchoolPage) closeSchoolPage() else showVerification() }, enabled = !state.busy) {
+                            Text(if (showSchoolPage) "收起课表网页" else "查看课表网页")
+                        }
+                    }
+                } else {
+                    Surface(tonalElevation = 2.dp) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            if (showSchoolPage) {
+                                TextButton(onClick = { closeSchoolPage() }) { Text("返回账号登录") }
+                            } else if (browserError == null) {
+                                TextButton(onClick = { viewModel.selectTab(1) }, enabled = !state.busy) { Text("改用文件导入") }
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            loginOptions()
+                        }
+                    }
                 }
             } else {
                 FileImportPanel(
@@ -940,25 +1125,19 @@ private fun ImportNoSemesterPanel(onCreate: () -> Unit, modifier: Modifier = Mod
 }
 
 private fun releaseLoginWebView(view: WebView) {
-    view.webViewClient = WebViewClient()
-    view.webChromeClient = null
-    view.stopLoading()
-    view.loadUrl("about:blank")
-    view.clearHistory()
-    view.clearFormData()
-    view.destroy()
+    NwpuWebViewPool.discard(view)
 }
 
 private fun isAllowedNpuUrl(uri: Uri): Boolean {
     if (!uri.scheme.equals("https", ignoreCase = true)) return false
-    if (uri.port !in setOf(-1, 443)) return false
+    if (uri.port !in setOf(-1, 443) || uri.userInfo != null) return false
     val host = uri.host?.lowercase() ?: return false
     return host == "nwpu.edu.cn" || host.endsWith(".nwpu.edu.cn")
 }
 
 private fun isAllowedLoginUrl(uri: Uri): Boolean {
     if (!uri.scheme.equals("https", ignoreCase = true)) return false
-    if (uri.port !in setOf(-1, 443)) return false
+    if (uri.port !in setOf(-1, 443) || uri.userInfo != null) return false
     val host = uri.host?.lowercase() ?: return false
     return isAllowedNpuUrl(uri) || host in FEDERATED_LOGIN_HOSTS
 }
@@ -973,27 +1152,4 @@ private fun openExternalUri(context: android.content.Context, uri: Uri): Boolean
     true
 } catch (_: ActivityNotFoundException) {
     false
-}
-
-private fun switchCasLoginMode(webView: WebView?, mode: String, onResult: (Boolean) -> Unit) {
-    if (mode !in setOf("1", "2", "3")) { onResult(false); return }
-    val uri = webView?.url?.let(Uri::parse)
-    if (uri?.scheme != "https" || uri.host != "uis.nwpu.edu.cn" || uri.path != "/cas/login" || uri.port !in setOf(-1, 443)) {
-        onResult(false)
-        return
-    }
-    webView?.evaluateJavascript(
-        """
-        (function(){
-          if(location.origin!=='https://uis.nwpu.edu.cn'||location.pathname!=='/cas/login')return 'not-login';
-          var root=document.getElementById('vue_main');
-          if(root && root.__vue__ && typeof root.__vue__.changeMenu==='function'){
-            root.__vue__.changeMenu('${mode}');
-            return 'vue';
-          }
-          return 'unavailable';
-        })();
-        """.trimIndent(),
-        { result -> onResult(result == "\"vue\"") }
-    )
 }

@@ -22,7 +22,7 @@ data class SchoolWebTableResult(
 /** Reads an already-open course list; does not call APIs, inspect login fields or submit forms. */
 object SchoolWebTableExtractor {
     suspend fun extract(webView: WebView, schoolId: String): Result<SchoolWebTableResult> = try {
-        Result.success(withContext(Dispatchers.Main) {
+        if (schoolId == "wdu") WduTimetableExtractor.extract(webView) else Result.success(withContext(Dispatchers.Main) {
             val school = SchoolCatalog.find(schoolId) ?: error("未找到学校配置")
             require(school.allowsTimetableRead(webView.url)) { "当前网页尚未验证为该校安全课表来源，请从官方入口导出文件后导入。" }
             val expectedUrl = webView.url
