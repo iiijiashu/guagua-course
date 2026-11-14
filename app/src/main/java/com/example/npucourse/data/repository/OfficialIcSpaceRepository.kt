@@ -267,8 +267,11 @@ class OfficialIcSpaceRepository {
             throw IcSpaceJson.IcSpaceException("同行同学的学号不能重复")
         }
         val seen = mutableSetOf(organizer)
-        return studentIds.map { studentId ->
-            val raw = get(view, "account/getMembers", companionSearchParams(studentId))
+        return studentIds.mapIndexed { index, studentId ->
+            // account/getMembers 受"短窗 2 次"限流，3 人房连发第 3 次必撞；
+            // 走带退避的重试并在两人之间留出限流窗口。
+            if (index > 0) delay(2_100L)
+            val raw = getWithRetry(view, "account/getMembers", companionSearchParams(studentId))
             val member = IcSpaceJson.parseMemberIdentity(raw, studentId)
             if (!seen.add(member.accNo)) {
                 throw IcSpaceJson.IcSpaceException(
@@ -348,10 +351,25 @@ class OfficialIcSpaceRepository {
         }
     }
 
+    /**
+     * 提交类调用的结果分类：只有"结果不确定"的失败才升级为
+     * [IcSpaceJson.BookingUnconfirmedException]（触发 pendingReceipt 流程）。
+     * 确定未执行的失败必须原样抛出，否则 UI 会把确定失败误报成
+     * "结果未知"并锁死预约入口：VerificationRequired（WAF/登录层拒绝，
+     * 业务端点未到达）与 fetch 发出前的"页面尚未就绪"。超时、网络中断
+     * 与 5xx 无法确定学校端是否执行，保守按未确认处理。
+     */
     private suspend fun <T> mutationReply(read: suspend () -> T): T = try {
         read()
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (unconfirmed: IcSpaceJson.BookingUnconfirmedException) {
+        throw unconfirmed
+    } catch (rejected: VerificationRequired) {
+        throw rejected
+    } catch (failure: IllegalStateException) {
+        if (failure.message?.contains("页面尚未就绪") == true) throw failure
+        throw IcSpaceJson.BookingUnconfirmedException()
     } catch (failure: Exception) {
         throw IcSpaceJson.BookingUnconfirmedException()
     }

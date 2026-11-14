@@ -81,7 +81,11 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
         closeVerification()
         error = null
         smsRequestGeneration++
-        if (!NwpuAuthPolicy.isCasPasswordPage(browser?.url.orEmpty())) restart(NwpuLoginBrowser.LOGIN_URL)
+        // 错误横幅出现时原生面板未参与组合，计数无人消费；
+        // 必须把 WebView 拉回 CAS 登录页让面板重新组合后再消费。
+        if (mainFrameFailed || !NwpuAuthPolicy.isCasPasswordPage(browser?.url.orEmpty())) {
+            restart(NwpuLoginBrowser.LOGIN_URL)
+        }
     }
     fun retrySessionCheck() {
         closeVerification()

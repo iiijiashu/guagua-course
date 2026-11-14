@@ -91,6 +91,10 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     loginRequired = false
+                    // 新一次主框架加载开始，上一轮的失败标记必须失效；
+                    // 否则一次 ERR_ABORTED（WAF 挑战/页面自跳转）会让后续
+                    // 成功加载也被当成网络故障，直到 WebView 重建。
+                    pageFailed = false
                     if (!allowedNavigation(url)) {
                         navigationRejected = true
                         view.stopLoading()

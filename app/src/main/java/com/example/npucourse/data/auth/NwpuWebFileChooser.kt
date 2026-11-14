@@ -55,10 +55,18 @@ class NwpuWebFileChooser : ViewModel() {
         callback: ValueCallback<Array<Uri>>,
         params: FileChooserParams,
     ): Boolean {
-        val pageUrl = view.url ?: return false
-        if (awaitingResult || !NwpuAuthPolicy.isOfficialPage(pageUrl) ||
-            (params.mode != FileChooserParams.MODE_OPEN && params.mode != FileChooserParams.MODE_OPEN_MULTIPLE)
-        ) return false
+        val pageUrl = view.url
+        // 不受理的请求必须显式回 null：返回 false 不等于取消，
+        // WebView 会一直等 filePathCallback，页面流程从此挂起。
+        fun decline(): Boolean {
+            callback.onReceiveValue(null)
+            return true
+        }
+        if (pageUrl == null || awaitingResult) return decline()
+        if (!NwpuAuthPolicy.isOfficialPage(pageUrl)) return decline()
+        if (params.mode != FileChooserParams.MODE_OPEN && params.mode != FileChooserParams.MODE_OPEN_MULTIPLE) {
+            return decline()
+        }
         return runCatching {
             pending = Selection(view, pageUrl, callback)
             awaitingResult = true

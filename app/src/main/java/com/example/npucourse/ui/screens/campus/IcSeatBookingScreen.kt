@@ -202,6 +202,14 @@ fun IcSeatBookingScreen(onBack: () -> Unit) {
                     if (displayKind == NoticeKind.ERROR && !busy && !session.pageLoading) {
                         TextButton(onClick = { refresh() }) { Text("重试") }
                     }
+                    // PENDING（结果未确认）必须有解除入口，否则一次误判就把
+                    // 本屏所有预约按钮锁死到退出页面为止。
+                    if (displayKind == NoticeKind.PENDING && noticeKind == NoticeKind.PENDING && !busy) {
+                        TextButton(onClick = {
+                            noticeKind = NoticeKind.SUCCESS
+                            message = "已确认核对。请刷新查看最新预约结果。"
+                        }) { Text("已核对") }
+                    }
                 }
             }
             if (busy || session.pageLoading) {

@@ -45,13 +45,16 @@ class EmptyClassroomViewModel(private val repository: OfficialClassroomRepositor
     private var work: Job? = null
     private var selectionVersion = 0
     private var lastSessionGeneration = NwpuSession.events.value
+    // refresh() 仍记录最近一次查询用于诊断；会话联动不再依赖它做重查决策。
     private var lastRequestedQuery: OfficialClassroomQuery? = null
     init { reloadCatalog() }
 
     fun onCampusSessionChanged(generation: Long) {
         if (generation <= lastSessionGeneration || state.value.busy) return
         lastSessionGeneration = generation
-        val query = queryOf()?.takeIf { it == lastRequestedQuery || state.value.loginSuggested }
+        // 只有登录确实坏了才打断已成功的查询；否则会话事件（含无关模块的
+        // 登录刷新）会把用户等来的全天补查数据清掉。
+        val query = queryOf()?.takeIf { state.value.loginSuggested }
         reloadCatalog(query)
     }
 

@@ -16,11 +16,16 @@ object WduTimetableExtractor {
     suspend fun extract(webView: WebView): Result<SchoolWebTableResult> = try {
         Result.success(withContext(Dispatchers.Main) {
             val origin = WduAcademicBridge.academicOrigin(webView)
-            require(origin == "https://zfjw.wdu.edu.cn") { "请先通过智慧校园的“教务系统”进入本人课表。" }
+            require(origin == WDUT_ORIGIN) { "请先通过智慧校园的“教务系统”进入本人课表。" }
             val expectedUrl = webView.url
             val readId = System.nanoTime().toString()
             try {
-                val started = evaluate(webView, READ_SCRIPT.replace("__READ_ID__", JSONObject.quote(readId)))
+                val started = evaluate(
+                    webView,
+                    // 绑定侧与脚本侧共用同一来源常量，杜绝双轨信任漂移。
+                    READ_SCRIPT.replace("__ORIGIN__", JSONObject.quote(origin))
+                        .replace("__READ_ID__", JSONObject.quote(readId))
+                )
                 val initial = json(started)
                 if (!initial.optBoolean("pending")) return@withContext decode(started)
                 repeat(48) {
@@ -142,16 +147,17 @@ object WduTimetableExtractor {
         })
     """
 
+    internal const val WDUT_ORIGIN = "https://zfjw.wdu.edu.cn"
+
     internal val READ_SCRIPT = """
         (function(){
             var root=new URL(location.href);
-            if(root.origin!=='https://zfjw.wdu.edu.cn'||root.username||root.password)return JSON.stringify({ok:false,code:'WDU_PAGE'});
+            if(root.origin!==__ORIGIN__||root.username||root.password)return JSON.stringify({ok:false,code:'WDU_PAGE'});
             var candidates=[],seen=[],tooMany=false;
             function collect(win,depth){
                 if(seen.indexOf(win)>=0)return;if(depth>3||seen.length>=12){tooMany=true;return;}seen.push(win);
                 try {
-                    var loc=new URL(win.location.href);if(loc.origin!==root.origin||loc.username||loc.password)return;
-                    if(loc.pathname==='/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html')candidates.push(win);
+                    var loc=new URL(win.location.href);if(loc.origin!==root.origin||loc.username||loc.password)return;                    if(loc.pathname==='/jwglxt/kbcx/xskbcx_cxXskbcxIndex.html')candidates.push(win);
                     var frames=win.document.querySelectorAll('iframe,frame');if(frames.length>32){tooMany=true;return;}
                     for(var i=0;i<frames.length;i++)if(frames[i].getClientRects().length)collect(frames[i].contentWindow,depth+1);
                 }catch(_){}

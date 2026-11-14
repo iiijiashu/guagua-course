@@ -84,8 +84,9 @@ class NwpuWebDownload : ViewModel() {
             return
         }
         val tree = data?.data
-        val requiredFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-        val parent = if (tree?.scheme == "content" && ((data?.flags ?: 0) and requiredFlags) == requiredFlags) {
+        // 可写性只以 checkUriPermission 为准：部分 ROM 的 DocumentsUI 返回的 intent
+        // flags 不带 FLAG_GRANT_PREFIX_URI_PERMISSION，按 flags 判定会把合法目录误判为不可写。
+        val parent = if (tree?.scheme == "content") {
             runCatching {
                 val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
                 folder.takeIf {

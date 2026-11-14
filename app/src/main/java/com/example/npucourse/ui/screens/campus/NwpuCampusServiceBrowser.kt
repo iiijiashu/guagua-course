@@ -193,7 +193,9 @@ internal fun NwpuCampusServiceBrowser(
 
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                     handler.cancel()
-                    if (error.url == mainFrameUrl) fail("学校页面的安全证书验证失败，请稍后重试")
+                    // 加载已被切断，必然不会成功；SslError.url 多数内核只给 host，
+                    // 与完整 URL 比较基本不命中，会静默等到 20s 看门狗才报错。
+                    fail("学校页面的安全证书验证失败，请稍后重试")
                 }
             }
             view.webViewClient = client

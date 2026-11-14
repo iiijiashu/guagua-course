@@ -53,6 +53,7 @@ import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.auth.NwpuAuthContextWaiter
 import com.example.npucourse.domain.auth.NwpuSession
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val NWPU_LOGIN_URL = NwpuLoginBrowser.LOGIN_URL
@@ -134,6 +135,9 @@ fun EduImportScreen(
     LaunchedEffect(webViewRef, loginPageLoading, loginAttempt) {
         val view = webViewRef ?: return@LaunchedEffect
         if (!loginPageLoading) return@LaunchedEffect
+        // 菜单或学校验证页展开时用户正在主动操作，20s 看门狗此时会把
+        // 弱网下仍在途的正常加载误判为失败（原生面板随之永久不可见）。
+        snapshotFlow { showLoginOptions || showSchoolPage }.first { !it }
         kotlinx.coroutines.delay(20_000)
         contextWait?.cancel()
         mainFrameFailed = true

@@ -20,7 +20,7 @@ const native = readSource('app/src/main/java/com/example/npucourse/ui/screens/im
 const normalizer = raw(extractor, 'NORMALIZE');
 const scripts = {
   'normalize.js': normalizer,
-  'read.js': raw(extractor, 'READ_SCRIPT').replace('__NORMALIZE__', normalizer).replace('__READ_ID__', '"synthetic-read"')
+  'read.js': raw(extractor, 'READ_SCRIPT').replace('__NORMALIZE__', normalizer).replace('__ORIGIN__', '"https://zfjw.wdu.edu.cn"').replace('__READ_ID__', '"synthetic-read"')
 };
 for (const name of ['CARD_SCRIPT', 'STATUS_SCRIPT', 'CLOSE_SCRIPT', 'TIMETABLE_SCRIPT']) {
   scripts[name.toLowerCase() + '.js'] = raw(bridge, name);

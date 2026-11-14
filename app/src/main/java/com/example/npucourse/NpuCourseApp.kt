@@ -136,7 +136,9 @@ class NpuCourseApp : Application(), Configuration.Provider {
         applicationScope.launch {
             var upgradeStatus = LegacyUpgradeStatus()
             try {
-                NwpuWebDownload.discardInterruptedDownloads(this@NpuCourseApp)
+                // 清理 .part 残留失败只影响下次下载，不值得拦住整个初始化。
+                runCatching { NwpuWebDownload.discardInterruptedDownloads(this@NpuCourseApp) }
+                    .onFailure { Log.w(TAG, "interrupted download cleanup failed", it) }
                 upgradeStatus = upgradeStatus.copy(
                     alarms = LegacyAlarmCleaner.cleanup(this@NpuCourseApp)
                 )

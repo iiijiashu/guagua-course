@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.data.repository.OfficialCardAccountRepository
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.ui.screens.campus.reportCampusAuthentication
@@ -105,6 +106,9 @@ fun CardRechargeScreen(onBack: () -> Unit) {
 
     fun refreshBalance() {
         val view = portalView ?: return
+        // 渲染进程死亡到重组更新 portalView 之间有一帧窗口，此时 WebView 已 destroy，
+        // 对其调用 loadUrl 会抛 IllegalStateException 崩溃（发生在支付流程中）。
+        if (NwpuWebViewPool.isDiscarded(view)) return
         val returnFromRecharge = rechargeOpened
         rechargeOpened = false
         showPaymentPage = false
@@ -158,6 +162,7 @@ fun CardRechargeScreen(onBack: () -> Unit) {
                     onOpenRecharge = {
                         if (rechargeOpened || accountLoading || pageLoading || pageError != null) return@CardRechargeHeader
                         val view = portalView ?: return@CardRechargeHeader
+                        if (NwpuWebViewPool.isDiscarded(view)) return@CardRechargeHeader
                         val url = account?.appUrl ?: return@CardRechargeHeader
                         if (!NwpuAuthPolicy.isOfficialPage(url)) {
                             error = "校园卡服务未提供有效的充值入口，请刷新后重试"
