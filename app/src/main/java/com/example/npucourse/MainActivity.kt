@@ -71,6 +71,10 @@ import com.example.npucourse.data.auth.NwpuWebFileChooserHost
 import com.example.npucourse.data.auth.NwpuWebDownload
 import com.example.npucourse.data.auth.NwpuWebDownloadHost
 import com.example.npucourse.data.cainiao.CainiaoRepository
+import com.example.npucourse.data.repository.ParcelAggregationRepository
+import com.example.npucourse.ui.screens.parcels.ParcelCenterScreen
+import com.example.npucourse.ui.screens.parcels.ParcelCenterViewModel
+import com.example.npucourse.ui.screens.parcels.ParcelScanScreen
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
 import com.example.npucourse.notification.LiveCourseNotifier
@@ -400,7 +404,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                 onNavigateToShare = { navController.navigate(Screen.ShareExport) },
                                 // 设置页的"校园生活"已无条件显示，这里不能再静默拦截（否则是死点击）
                                 onNavigateToCampusLife = { navController.navigate("campus-life") },
-                                onNavigateToCainiao = { navController.navigate(Screen.CainiaoParcels) }
+                                onNavigateToCainiao = { navController.navigate(Screen.ParcelCenter) }
                             )
                         }
 
@@ -414,6 +418,60 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                             CainiaoParcelScreen(
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // 包裹中心：多来源聚合（菜鸟同步 + 扫码 + 手动录入）
+                        composable<Screen.ParcelCenter> {
+                            val screenViewModel: ParcelCenterViewModel = viewModel(
+                                factory = simpleViewModelFactory {
+                                    ParcelCenterViewModel(
+                                        aggregation = ParcelAggregationRepository(app),
+                                        hasCainiaoSession = { CainiaoRepository(app).hasSession() },
+                                    )
+                                }
+                            )
+                            val backEntry = navController.currentBackStackEntry
+                            androidx.compose.runtime.LaunchedEffect(backEntry) {
+                                backEntry?.savedStateHandle?.getStateFlow<String?>("parcel_scan_result", null)
+                                    ?.collect { raw ->
+                                        if (raw != null) {
+                                            screenViewModel.handleScan(raw) { }
+                                            backEntry.savedStateHandle["parcel_scan_result"] = null
+                                        }
+                                    }
+                            }
+                            ParcelCenterScreen(
+                                viewModel = screenViewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenScan = { navController.navigate(Screen.ParcelScan) },
+                                onOpenIdentityCode = {
+                                    runCatching {
+                                        val route = android.net.Uri.Builder().scheme("taobao").authority("m.taobao.com")
+                                            .path("/tbopen/index.html").appendQueryParameter(
+                                                "h5Url",
+                                                "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/last-mile-fe/end-collect-platform/identity-code"
+                                            ).build()
+                                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, route).setPackage("com.taobao.taobao"))
+                                    }
+                                },
+                                onOpenCainiaoApp = {
+                                    runCatching {
+                                        startActivity(packageManager.getLaunchIntentForPackage("com.cainiao.wireless"))
+                                    }
+                                },
+                            )
+                        }
+
+                        // 扫码录入
+                        composable<Screen.ParcelScan> {
+                            ParcelScanScreen(
+                                onResult = { raw ->
+                                    navController.popBackStack()
+                                    // 扫描结果交回包裹中心处理
+                                    navController.currentBackStackEntry?.savedStateHandle?.set("parcel_scan_result", raw)
+                                },
+                                onBack = { navController.popBackStack() },
                             )
                         }
 
@@ -434,7 +492,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                 onOpenClassrooms = { navController.navigate(Screen.EmptyClassroom) },
                                 onOpenExams = { navController.navigate(Screen.Exam) },
                                 onOpenCampusLife = { navController.navigate("campus-life") },
-                                onOpenParcels = { navController.navigate(Screen.CainiaoParcels) }
+                                onOpenParcels = { navController.navigate(Screen.ParcelCenter) }
                             )
                         }
 

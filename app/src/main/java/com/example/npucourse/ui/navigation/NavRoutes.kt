@@ -31,6 +31,12 @@ sealed interface Screen {
     data object CainiaoParcels : Screen
 
     @Serializable
+    data object ParcelCenter : Screen
+
+    @Serializable
+    data object ParcelScan : Screen
+
+    @Serializable
     data object NpuService : Screen
 
     @Serializable

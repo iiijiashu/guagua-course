@@ -22,9 +22,11 @@ import java.time.format.DateTimeFormatter
  */
 class ParcelAggregationRepository(
     context: Context,
-    private val dao: ParcelDao,
     private val cainiao: CainiaoRepository = CainiaoRepository(context),
 ) {
+    val dao: ParcelDao = (context.applicationContext as? android.content.Context)?.let { app ->
+        com.example.npucourse.data.local.AppDatabase.getInstance(app).parcelDao()
+    } ?: throw IllegalArgumentException("application context required")
 
     data class SyncReport(
         val totalFromSource: Int,
