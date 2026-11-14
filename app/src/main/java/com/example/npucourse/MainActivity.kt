@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.CalendarViewWeek
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,7 @@ import com.example.npucourse.data.repository.ParcelAggregationRepository
 import com.example.npucourse.ui.screens.parcels.ParcelCenterScreen
 import com.example.npucourse.ui.screens.parcels.ParcelCenterViewModel
 import com.example.npucourse.ui.screens.parcels.ParcelScanScreen
+import com.example.npucourse.ui.screens.mine.MineScreen
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
 import com.example.npucourse.notification.LiveCourseNotifier
@@ -219,6 +221,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                     val onToday = destination?.hasRoute<Screen.Today>() == true
                     val onTimetable = destination?.hasRoute<Screen.Timetable>() == true
                     val onClassrooms = destination?.hasRoute<Screen.EmptyClassroom>() == true
+                    val onMine = destination?.hasRoute<Screen.Mine>() == true
                     fun openTab(screen: Screen) {
                         navController.navigate(screen) {
                             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -230,7 +233,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                     Scaffold(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         bottomBar = {
-                            if (onToday || onTimetable || (onClassrooms && schoolFeatures.officialClassrooms)) {
+                            if (onToday || onTimetable || onMine || (onClassrooms && schoolFeatures.officialClassrooms)) {
                                 NavigationBar {
                                     NavigationBarItem(
                                         selected = onToday,
@@ -249,6 +252,12 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                         onClick = { if (!onClassrooms) openTab(Screen.EmptyClassroom) },
                                         icon = { Icon(Icons.Outlined.MeetingRoom, contentDescription = null) },
                                         label = { Text("空教室") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = onMine,
+                                        onClick = { if (!onMine) openTab(Screen.Mine) },
+                                        icon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                                        label = { Text("我的") }
                                     )
                                 }
                             }
@@ -472,6 +481,25 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                     navController.currentBackStackEntry?.savedStateHandle?.set("parcel_scan_result", raw)
                                 },
                                 onBack = { navController.popBackStack() },
+                            )
+                        }
+
+                        // 我的：账号/服务状态中心 + 常用服务宫格
+                        composable<Screen.Mine>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://mine" })
+                        ) {
+                            MineScreen(
+                                campusStatuses = app.campusStatuses,
+                                campusLifeStore = com.example.npucourse.data.preferences.CampusLifeStore(app),
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(Screen.Settings) },
+                                onOpenParcels = { navController.navigate(Screen.ParcelCenter) },
+                                onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
+                                onOpenBusBooking = { navController.navigate(Screen.BusBooking) },
+                                onOpenIcSpace = { navController.navigate(Screen.IcSpaceBooking) },
+                                onOpenIcSeat = { navController.navigate(Screen.IcSeatBooking) },
+                                onOpenExams = { navController.navigate(Screen.Exam) },
+                                onOpenCampusLife = { navController.navigate("campus-life") },
                             )
                         }
 

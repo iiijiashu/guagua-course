@@ -37,6 +37,9 @@ sealed interface Screen {
     data object ParcelScan : Screen
 
     @Serializable
+    data object Mine : Screen
+
+    @Serializable
     data object NpuService : Screen
 
     @Serializable
