@@ -1,5 +1,9 @@
 package com.example.npucourse.domain.campus
 
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -23,6 +27,9 @@ object IcSpaceJson {
     /** 房间分类（校区+类型）。 */
     data class Category(val kindId: Long, val kindName: String)
 
+    /** 官方成员检索的三种身份字段不可互换；缺少姓名时保留未知，供用户核对。 */
+    data class MemberIdentity(val accNo: Long, val studentId: String, val trueName: String?)
+
     /** 房间及预约规则。 */
     data class Room(
         val devId: Long,          // 设备/房间 id（预约提交 resvDev 用）
@@ -36,13 +43,118 @@ object IcSpaceJson {
         val openEnd: String,      // openTimes[0].openEndTime 如“22:00”
         val minResvMinutes: Int,  // resvRule.minResvTime 最短预约分钟
         val maxResvMinutes: Int,  // resvRule.maxResvTime 单次最长分钟
-        val earliestResvMinutes: Int, // resvRule.earliestResvTime 需提前多少分钟
+        val earliestResvMinutes: Int, // resvRule.earliestResvTime 最远提前预约分钟
         val cancelMinutes: Int,   // resvRule.cancelTime 开始前多少分钟内不可取消
         val timeIntervalMinutes: Int, // resvRule.timeInterval 起止时间粒度（分钟）
         val busySlots: List<BusySlot>, // resvInfo：查询日期段内已被占用/停开的时段
         /** 学校是否下发了人数规则（minUser/maxUser 字段）。缺失时提交端必须拦下，防违约。 */
         val rulesKnown: Boolean = true,
-    )
+        val onlyView: Boolean = false,
+        val openingWindows: List<Opening> = listOf(Opening(openStart, openEnd)),
+        val latestResvMinutes: Int = 0,
+        val maxAdvanceMinutes: Int? = null,
+    ) {
+        val schedule: Schedule get() = Schedule(
+            openingWindows, busySlots, minResvMinutes, maxResvMinutes, timeIntervalMinutes,
+            latestResvMinutes, maxAdvanceMinutes, onlyView,
+        )
+    }
+
+    val SCHOOL_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+
+    data class Opening(val start: String, val end: String, val fixed: Boolean = false)
+
+    data class TimeRange(val start: Int, val end: Int) {
+        val label: String get() = "${timeLabel(start)}–${timeLabel(end)}"
+    }
+
+    class TimeChoices internal constructor(
+        val free: List<TimeRange>,
+        val occupied: List<TimeRange>,
+        val reason: String?,
+        private val endMinutes: Map<Int, IntProgression> = emptyMap(),
+    ) {
+        val starts: List<String> get() = endMinutes.keys.map(::timeLabel)
+        fun ends(start: String): List<String> = endMinutes[minuteOfDay(start)]?.map(::timeLabel).orEmpty()
+    }
+
+    data class Schedule(
+        val openings: List<Opening>,
+        val busySlots: List<BusySlot>,
+        val minMinutes: Int,
+        val maxMinutes: Int,
+        val intervalMinutes: Int,
+        val leadMinutes: Int,
+        val maxAdvanceMinutes: Int?,
+        val onlyView: Boolean,
+    ) {
+        fun choices(date: LocalDate, now: LocalDateTime = LocalDateTime.now(SCHOOL_ZONE)): TimeChoices {
+            val midnight = date.atStartOfDay()
+            val occupied = busySlots.mapNotNull { slot -> slot.rangeOn(date) }.sortedBy { it.start }
+            fun unavailable(reason: String) = TimeChoices(emptyList(), occupied, reason)
+            if (onlyView) return unavailable("该位置未开放线上预约")
+            if (date < now.toLocalDate()) return unavailable("该日期已过去")
+
+            // 整天规则以日期为边界，非整天规则才按具体时刻裁剪。
+            val lead = now.plusMinutes(leadMinutes.coerceAtLeast(0).toLong())
+            val first = if (leadMinutes > 0 && leadMinutes % 1440 == 0) lead.toLocalDate().atStartOfDay() else lead
+            val last = maxAdvanceMinutes?.let { minutes ->
+                val limit = now.plusMinutes(minutes.toLong())
+                if (minutes % 1440 == 0) limit.toLocalDate().plusDays(1).atStartOfDay() else limit
+            }
+            val from = ChronoUnit.MINUTES.between(midnight, first).toInt().let {
+                if (first > midnight.plusMinutes(it.toLong())) it + 1 else it
+            }.coerceAtLeast(0)
+            val to = last?.let { ChronoUnit.MINUTES.between(midnight, it).toInt() }?.coerceAtMost(1440) ?: 1440
+            if (from >= to) return unavailable("所选日期或时段超出开放的预约范围")
+            if (openings.isEmpty()) return unavailable("所选日期未开放")
+
+            val free = mutableListOf<TimeRange>()
+            val ends = sortedMapOf<Int, IntProgression>()
+            val step = intervalMinutes.coerceAtLeast(1)
+            val min = minMinutes.coerceAtLeast(step)
+            val max = maxMinutes.takeIf { it > 0 } ?: 1440
+            for (opening in openings) {
+                val open = minuteOfDay(opening.start) ?: continue
+                val close = minuteOfDay(opening.end) ?: continue
+                val start = maxOf(open, from)
+                val end = minOf(close, to)
+                if (start >= end) continue
+                if (opening.fixed) {
+                    if (start == open && end == close && end - start in min..max &&
+                        occupied.none { it.start < end && start < it.end }
+                    ) {
+                        free += TimeRange(start, end)
+                        ends[start] = end..end
+                    }
+                    continue
+                }
+                var cursor = start
+                fun addFree(until: Int) {
+                    val begin = open + ((cursor - open + step - 1) / step) * step
+                    val finish = open + ((until - open) / step) * step
+                    val firstLength = ((min + step - 1) / step) * step
+                    if (firstLength > max || finish - begin < firstLength) return
+                    free += TimeRange(begin, finish)
+                    for (startMinute in begin..(finish - firstLength) step step) {
+                        val endTimes = (startMinute + firstLength)..minOf(finish, startMinute + max) step step
+                        if ((ends[startMinute]?.last ?: 0) < endTimes.last) ends[startMinute] = endTimes
+                    }
+                }
+                for (slot in occupied) {
+                    if (slot.end <= cursor || slot.start >= end) continue
+                    if (slot.start > cursor) addFree(slot.start)
+                    cursor = maxOf(cursor, slot.end)
+                }
+                if (cursor < end) addFree(end)
+            }
+            return TimeChoices(
+                free.sortedBy { it.start }, occupied,
+                if (ends.isEmpty()) "所选日期没有符合规则的可约时段" else null,
+                ends,
+            )
+        }
+    }
 
     /** 已占用时段（他人预约或维护），时间为服务器格式 "yyyy-MM-dd HH:mm:ss"。 */
     data class BusySlot(val start: String, val end: String, val title: String?) {
@@ -51,6 +163,17 @@ object IcSpaceJson {
             val begin = "$date $beginTime:00"
             val end = "$date $endTime:00"
             return start < end && begin < this.end
+        }
+
+        internal fun rangeOn(date: LocalDate): TimeRange? {
+            val midnight = date.atStartOfDay()
+            val begin = bookingDateTime(start) ?: return null
+            val endTime = bookingDateTime(end) ?: return null
+            val startSecond = ChronoUnit.SECONDS.between(midnight, begin).toInt()
+            val endSecond = ChronoUnit.SECONDS.between(midnight, endTime).toInt()
+            val startMinute = Math.floorDiv(startSecond, 60).coerceAtLeast(0)
+            val endMinute = Math.floorDiv(endSecond + 59, 60).coerceAtMost(1440)
+            return if (startMinute < endMinute) TimeRange(startMinute, endMinute) else null
         }
     }
 
@@ -110,7 +233,15 @@ object IcSpaceJson {
         val maxResvMinutes: Int,
         val timeIntervalMinutes: Int,
         val busySlots: List<BusySlot>,
+        val onlyView: Boolean = false,
+        val openingWindows: List<Opening> = listOf(Opening(openStart, openEnd)),
+        val latestResvMinutes: Int = 0,
+        val maxAdvanceMinutes: Int? = null,
     ) {
+        val schedule: Schedule get() = Schedule(
+            openingWindows, busySlots, minResvMinutes, maxResvMinutes, timeIntervalMinutes,
+            latestResvMinutes, maxAdvanceMinutes, onlyView,
+        )
         /** [date]（yyyy-MM-dd）该日 [beginTime]~[endTime]（HH:mm）是否与占用冲突。 */
         fun conflicts(date: String, beginTime: String, endTime: String): Boolean =
             busySlots.any { it.overlaps(date, beginTime, endTime) }
@@ -134,7 +265,48 @@ object IcSpaceJson {
     /** 各类型研修间实时空闲聚合（home/page/room/idle）。 */
     data class IdleSummary(val kindName: String, val idle: Int, val total: Int)
 
-    class IcSpaceException(message: String) : Exception(message)
+    open class IcSpaceException(message: String) : Exception(message)
+    class CaptchaRejectedException(message: String) : IcSpaceException(message)
+    class BookingUnconfirmedException : IllegalStateException("学校未返回明确的预约结果，请先查看预约记录确认")
+
+    private fun timeLabel(minute: Int): String =
+        (minute / 60).toString().padStart(2, '0') + ":" + (minute % 60).toString().padStart(2, '0')
+
+    private fun minuteOfDay(value: String): Int? {
+        val parts = value.split(':')
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull() ?: return null
+        val minute = parts[1].toIntOrNull() ?: return null
+        return if (hour in 0..23 && minute in 0..59 || hour == 24 && minute == 0) hour * 60 + minute else null
+    }
+
+    fun durationMinutes(begin: String, end: String): Int? {
+        val start = minuteOfDay(begin) ?: return null
+        val finish = minuteOfDay(end) ?: return null
+        return (finish - start).takeIf { it > 0 }
+    }
+
+    private fun bookingDateTime(raw: String): LocalDateTime? {
+        val value = raw.replace('/', '-').replace(' ', 'T')
+        if (value.length >= 16 && value.substring(11, 16) == "24:00") {
+            return runCatching { LocalDate.parse(value.take(10)).plusDays(1).atStartOfDay() }.getOrNull()
+        }
+        return runCatching { LocalDateTime.parse(value) }.getOrNull()
+    }
+
+    private fun openingWindows(device: JSONObject): List<Opening> {
+        val times = device.optJSONArray("openTimes") ?: return emptyList()
+        return (0 until times.length()).mapNotNull { index ->
+            val window = times.optJSONObject(index) ?: return@mapNotNull null
+            val start = window.optString("openStartTime")
+            val end = window.optString("openEndTime")
+            if (minuteOfDay(start) == null || minuteOfDay(end) == null) return@mapNotNull null
+            Opening(start, end, window.optInt("openLimit", 1) and 2 != 0)
+        }
+    }
+
+    private fun dataList(raw: String, what: String): JSONArray =
+        envelope(raw, what).optJSONArray("data") ?: throw IcSpaceException("$what 返回的数据不完整")
 
     /** 校验 {code:0} 信封并返回 data。 */
     private fun envelope(raw: String, what: String): JSONObject {
@@ -145,8 +317,65 @@ object IcSpaceJson {
         return root
     }
 
+    private val memberIdSeparator = Regex("[\\s,，;；、　]+")
+
+    fun splitMemberIds(input: String): List<String> =
+        input.split(memberIdSeparator).filter { it.isNotBlank() }
+
+    fun roomMemberCountError(room: Room, count: Int): String? = when {
+        !room.rulesKnown -> "学校未返回该房间的人数规则，暂时无法提交预约"
+        count !in room.minUsers..room.maxUsers ->
+            "该房间需 ${room.minUsers}–${room.maxUsers} 人（含本人），当前共 $count 人"
+        else -> null
+    }
+
+    /** 官方前端使用 data 数组；此查询返回形状仍需真实账号回读确认。只接受完整学号匹配。 */
+    fun parseMemberIdentity(raw: String, studentId: String): MemberIdentity {
+        val data = envelope(raw, "查询同行同学").optJSONArray("data")
+            ?: throw IcSpaceException("学校没有返回同行同学的查询结果")
+        val matches = (0 until data.length()).mapNotNull { data.optJSONObject(it) }
+            .filter { it.optString("logonName") == studentId }
+        val member = matches.singleOrNull()
+            ?: throw IcSpaceException("无法确认学号 $studentId 的图书馆账号，请核对后重试")
+        if (member.optInt("localstatus") == 2 || member.optInt("status") == 2) {
+            throw IcSpaceException("学号 $studentId 的图书馆账号当前不可预约")
+        }
+        val accNo = member.optLong("accNo").takeIf { it > 0 }
+            ?: throw IcSpaceException("学号 $studentId 的图书馆账号信息不完整")
+        return MemberIdentity(
+            accNo = accNo,
+            studentId = studentId,
+            trueName = (member.opt("trueName") as? String)?.trim()?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    fun parseMemberAccountNumber(raw: String, studentId: String): Long = parseMemberIdentity(raw, studentId).accNo
+
+    fun roomCompanionIdentityError(organizer: Long, studentIds: List<String>, members: List<MemberIdentity>): String? = when {
+        members.map { it.studentId } != studentIds -> "学号已变更，请重新查询同行同学"
+        organizer <= 0 || members.any { it.accNo <= 0 } -> "图书馆账号信息不完整，请重新登录并查询"
+        members.any { it.accNo == organizer } -> "同行成员中包含发起人本人，无需重复添加"
+        studentIds.distinct().size != studentIds.size || members.map { it.accNo }.distinct().size != members.size ->
+            "同行成员的学号或图书馆账号重复，请核对后重试"
+        members.any { it.trueName.isNullOrBlank() } -> "学校未返回部分同学的姓名，暂时无法核对身份；请在官方页面核对"
+        else -> null
+    }
+
+    /** 位置由用户拖动取得，单位为官方 310px 基准坐标；保留缩放后的小数。 */
+    fun captchaPointJson(offsetX: Float): String {
+        if (!offsetX.isFinite() || offsetX !in 0f..310f) throw IcSpaceException("请重新拖动滑块")
+        return JSONObject().put("x", offsetX.toDouble()).put("y", 5).toString()
+    }
+
+    fun requireCaptchaVerified(raw: String) {
+        val root = runCatching { JSONObject(raw) }.getOrElse { throw IcSpaceException("学校未返回明确的验证码结果，请换图后重试") }
+        if (root.opt("repCode") != "0000") {
+            throw CaptchaRejectedException((root.opt("repMsg") as? String)?.takeIf { it.isNotBlank() } ?: "滑块验证未通过，请换图后重新拖动")
+        }
+    }
+
     fun parseCategories(raw: String): List<Category> {
-        val data = envelope(raw, "房间分类查询").optJSONArray("data") ?: return emptyList()
+        val data = dataList(raw, "房间分类查询")
         return buildList {
             for (i in 0 until data.length()) {
                 val o = data.optJSONObject(i) ?: continue
@@ -156,7 +385,7 @@ object IcSpaceJson {
     }
 
     fun parseRooms(raw: String): List<Room> {
-        val data = envelope(raw, "房间查询").optJSONArray("data") ?: return emptyList()
+        val data = dataList(raw, "房间查询")
         return buildList {
             for (i in 0 until data.length()) {
                 val o = data.optJSONObject(i) ?: continue
@@ -195,6 +424,10 @@ object IcSpaceJson {
                         // 学校改字段名时 minUser/maxUser 会静默消失 → 默认 1 人 →
                         // 学生单人约多人间被判违约。规则缺失时标记出来，由 UI 拦下。
                         rulesKnown = o.has("minUser") && o.has("maxUser"),
+                        onlyView = o.optBoolean("onlyView"),
+                        openingWindows = openingWindows(o),
+                        latestResvMinutes = rule.optInt("latestResvTime"),
+                        maxAdvanceMinutes = rule.optInt("earliestResvTime", -1).takeIf { it >= 0 },
                     )
                 )
             }
@@ -202,7 +435,7 @@ object IcSpaceJson {
     }
 
     fun parseReservations(raw: String): List<Reservation> {
-        val data = envelope(raw, "我的预约查询").optJSONArray("data") ?: return emptyList()
+        val data = dataList(raw, "我的预约查询")
         return buildList {
             for (i in 0 until data.length()) {
                 val o = data.optJSONObject(i) ?: continue
@@ -225,16 +458,21 @@ object IcSpaceJson {
 
     /** bulkAdd 返回 data 数组，每项为一条提交结果。 */
     fun parseBookOutcomes(raw: String): List<BookOutcome> {
-        val data = envelope(raw, "预约提交").optJSONArray("data") ?: return emptyList()
+        val root = runCatching { JSONObject(raw) }.getOrElse { throw BookingUnconfirmedException() }
+        val code = root.optInt("code", Int.MIN_VALUE)
+        if (code == Int.MIN_VALUE) throw BookingUnconfirmedException()
+        if (code != 0) throw IcSpaceException(root.optString("message").ifBlank { "预约提交失败" })
+        val data = root.optJSONArray("data") ?: throw BookingUnconfirmedException()
         return buildList {
             for (i in 0 until data.length()) {
-                val o = data.optJSONObject(i) ?: continue
+                val o = data.optJSONObject(i) ?: throw BookingUnconfirmedException()
+                val success = o.opt("successfullyInserted") as? Boolean ?: throw BookingUnconfirmedException()
                 add(
                     BookOutcome(
                         roomName = o.optString("devName"),
                         beginTime = o.optString("beginTime"),
                         endTime = o.optString("endTime"),
-                        success = o.optBoolean("successfullyInserted"),
+                        success = success,
                         error = o.optString("errorMsg").ifBlank { null },
                     )
                 )
@@ -252,7 +490,7 @@ object IcSpaceJson {
 
     /** seatMenu 三级树（校区→楼层→区域）摊平为区域列表。 */
     fun parseSeatAreas(raw: String): List<SeatArea> {
-        val data = envelope(raw, "座位区域查询").optJSONArray("data") ?: return emptyList()
+        val data = dataList(raw, "座位区域查询")
         return buildList {
             for (i in 0 until data.length()) {
                 val campus = data.optJSONObject(i) ?: continue
@@ -282,7 +520,7 @@ object IcSpaceJson {
 
     /** 座位列表（GET /reserve?sysKind=8&roomIds=…，结构同房间但无人数限制语义）。 */
     fun parseSeats(raw: String): List<Seat> {
-        val data = envelope(raw, "座位查询").optJSONArray("data") ?: return emptyList()
+        val data = dataList(raw, "座位查询")
         return buildList {
             for (i in 0 until data.length()) {
                 val o = data.optJSONObject(i) ?: continue
@@ -311,6 +549,10 @@ object IcSpaceJson {
                         maxResvMinutes = rule.optInt("maxResvTime", 0),
                         timeIntervalMinutes = rule.optInt("timeInterval", 5).coerceAtLeast(1),
                         busySlots = busy,
+                        onlyView = o.optBoolean("onlyView"),
+                        openingWindows = openingWindows(o),
+                        latestResvMinutes = rule.optInt("latestResvTime"),
+                        maxAdvanceMinutes = rule.optInt("earliestResvTime", -1).takeIf { it >= 0 },
                     )
                 )
             }

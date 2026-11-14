@@ -23,8 +23,21 @@ class CampusLifeStore(context: Context) {
         true
     }
     var network: CampusBalance?
-        get() = balance("network")
-        set(value) { saveBalance("network", value) }
+        get() = synchronized(NETWORK_LOCK) { balance("network") }
+        private set(value) { saveBalance("network", value) }
+    val networkAccountRevision: Long
+        get() = synchronized(NETWORK_LOCK) { preferences.getLong("network-account-revision", 0) }
+
+    fun invalidateNetworkAccount() = synchronized(NETWORK_LOCK) {
+        preferences.edit().remove("network")
+            .putLong("network-account-revision", networkAccountRevision + 1).apply()
+    }
+
+    fun saveNetworkIfCurrent(expectedRevision: Long, result: CampusBalance): Boolean = synchronized(NETWORK_LOCK) {
+        if (expectedRevision != networkAccountRevision) return@synchronized false
+        network = result
+        true
+    }
     var remindersEnabled: Boolean
         get() = preferences.getBoolean("reminders", false)
         set(value) { preferences.edit().putBoolean("reminders", value).apply() }
@@ -47,5 +60,6 @@ class CampusLifeStore(context: Context) {
     companion object {
         /** All store instances, room switches, conditional writes and notifications share this lock. */
         val ELECTRICITY_LOCK = Any()
+        private val NETWORK_LOCK = Any()
     }
 }

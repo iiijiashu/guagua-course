@@ -1,5 +1,6 @@
 package com.example.npucourse.ui.screens.cainiao
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -35,6 +36,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -44,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.npucourse.data.cainiao.CainiaoParcel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 菜鸟包裹: binds the user's 淘宝 account inside the app (WebView login) and shows the
@@ -66,7 +71,28 @@ import kotlinx.coroutines.delay
 @Composable
 fun CainiaoParcelScreen(viewModel: CainiaoParcelViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var confirmUnbind by remember { mutableStateOf(false) }
+
+    fun openIdentityCode() {
+        val route = Uri.Builder().scheme("taobao").authority("m.taobao.com")
+            .path("/tbopen/index.html").appendQueryParameter("h5Url", TAOBAO_IDENTITY_PAGE).build()
+        val deepLink = Intent(Intent.ACTION_VIEW, route).setPackage(TAOBAO_PACKAGE)
+        if (tryStartOfficialApp(context, deepLink)) return
+        if (openOfficialApp(context, TAOBAO_PACKAGE)) {
+            scope.launch { snackbarHostState.showSnackbar("在淘宝搜索「我的驿站」，打开「身份码」") }
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("未能打开淘宝。请安装淘宝，在「我的驿站」查看身份码") }
+        }
+    }
+
+    fun openCainiao() {
+        if (!openOfficialApp(context, CAINIAO_PACKAGE)) {
+            scope.launch { snackbarHostState.showSnackbar("无法打开菜鸟 App，请确认已安装并启用") }
+        }
+    }
 
     // 页面在前台时静默刷新，让取件码保持“实时”；离开页面协程即被取消。
     LaunchedEffect(state.bound) {
@@ -77,7 +103,7 @@ fun CainiaoParcelScreen(viewModel: CainiaoParcelViewModel, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = {
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }, topBar = {
         TopAppBar(
             title = { Text("菜鸟包裹") },
             navigationIcon = {
@@ -86,6 +112,7 @@ fun CainiaoParcelScreen(viewModel: CainiaoParcelViewModel, onBack: () -> Unit) {
                 }
             },
             actions = {
+                TextButton(onClick = ::openIdentityCode) { Text("淘宝身份码") }
                 IconButton(onClick = { viewModel.refresh() }, enabled = !state.busy) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
                 }
@@ -98,12 +125,15 @@ fun CainiaoParcelScreen(viewModel: CainiaoParcelViewModel, onBack: () -> Unit) {
                 !state.bound -> BindCard(
                     busy = state.busy,
                     error = state.error,
-                    onBind = viewModel::openLogin
+                    onBind = viewModel::openLogin,
+                    onOpenCainiao = ::openCainiao
                 )
                 else -> ParcelList(
                     state = state,
                     onRefresh = { viewModel.refresh() },
-                    onUnbind = { confirmUnbind = true }
+                    onUnbind = { confirmUnbind = true },
+                    onOpenIdentityCode = ::openIdentityCode,
+                    onOpenCainiao = ::openCainiao
                 )
             }
         }
@@ -130,7 +160,7 @@ fun CainiaoParcelScreen(viewModel: CainiaoParcelViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit) {
+private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit, onOpenCainiao: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
@@ -157,6 +187,7 @@ private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit) {
         }
         Spacer(Modifier.height(20.dp))
         Button(onClick = onBind, enabled = !busy) { Text("绑定淘宝账号") }
+        TextButton(onClick = onOpenCainiao) { Text("打开菜鸟 App") }
     }
 }
 
@@ -164,12 +195,12 @@ private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit) {
 private fun ParcelList(
     state: CainiaoParcelUiState,
     onRefresh: () -> Unit,
-    onUnbind: () -> Unit
+    onUnbind: () -> Unit,
+    onOpenIdentityCode: () -> Unit,
+    onOpenCainiao: () -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
     var copied by remember { mutableStateOf<String?>(null) }
-    var identityFailed by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -186,10 +217,7 @@ private fun ParcelList(
             )
         }
         item {
-            IdentityCodeCard(
-                failed = identityFailed,
-                onOpen = { identityFailed = !openIdentityCode(context) }
-            )
+            IdentityCodeCard(onOpen = onOpenIdentityCode, onOpenCainiao = onOpenCainiao)
         }
         state.error?.let { message ->
             item { ErrorCard(message = message, onRetry = onRefresh) }
@@ -255,65 +283,42 @@ private fun AccountCard(
     }
 }
 
-/**
- * 身份码 cannot be produced here: 菜鸟/淘宝 only issue it through their own signature-gated
- * native channel, and the offline TOTP secret behind it is delivered to the 菜鸟 App only.
- * (Verified: `mtop.cainiao.nbpickup.identitycode.get` on the H5 entrance answers with the
- * 实名 status only, and every `.cn` issuing API stays `FAIL_SYS_SESSION_EXPIRED`.)
- * So the honest offer is a jump into the official app.
- */
 @Composable
-private fun IdentityCodeCard(failed: Boolean, onOpen: () -> Unit) {
+private fun IdentityCodeCard(onOpen: () -> Unit, onOpenCainiao: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(12.dp))
-                Text("淘宝身份码", style = MaterialTheme.typography.titleSmall)
+                Text("取件身份码", style = MaterialTheme.typography.titleSmall)
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "身份码由菜鸟/淘宝 App 在本机实时生成（需要 App 内的签名接口与本地密钥），第三方应用无法读取。" +
-                    "点下面的按钮会尽量直达菜鸟的身份码页面；没直达时在菜鸟里依次点「我的 → 身份码」即可。",
+                "在淘宝「我的驿站」出示身份码，供驿站扫码出库。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (failed) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "未找到菜鸟或淘宝 App，请先安装后重试",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onOpen) { Text("去菜鸟 App 看身份码") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = onOpen) { Text("打开淘宝身份码") }
+                TextButton(onClick = onOpenCainiao) { Text("打开菜鸟 App") }
+            }
         }
     }
 }
 
-/**
- * 身份码 lives at `guoguo://go/station_code`, declared on 菜鸟's own
- * `com.cainiao.wireless.identity_code.IdentityCodeActivity` with `exported="false"`, so it cannot
- * be launched directly. The route is reachable through the exported router
- * `cainiao://startapp` (`OpenGuoGuoUrlActivity`): it reads the `url` query parameter and hands it
- * to 菜鸟's internal `Router`, and `guoguo://go/station_code` is a registered route there (it is the
- * same URI 菜鸟's home screen icon, shortcuts and widgets use). Direct `guoguo://` and the plain
- * app launch stay as fallbacks.
- */
-private fun openIdentityCode(context: Context): Boolean {
-    val candidates = listOfNotNull(
-        Intent(Intent.ACTION_VIEW, Uri.parse("cainiao://startapp?url=guoguo%3A%2F%2Fgo%2Fstation_code")),
-        Intent(Intent.ACTION_VIEW, Uri.parse("guoguo://go/station_code")),
-        context.packageManager.getLaunchIntentForPackage(CAINIAO_PACKAGE),
-        context.packageManager.getLaunchIntentForPackage(TAOBAO_PACKAGE)
-    )
-    for (intent in candidates) {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val started = runCatching { context.startActivity(intent) }.isSuccess
-        if (started) return true
-    }
-    return false
+private fun openOfficialApp(context: Context, packageName: String): Boolean {
+    val launcher = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+    return tryStartOfficialApp(context, launcher)
+}
+
+private fun tryStartOfficialApp(context: Context, intent: Intent): Boolean = try {
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
 }
 
 @Composable
@@ -385,8 +390,9 @@ private fun ParcelCard(parcel: CainiaoParcel, highlighted: Boolean, onCopyCode: 
                     modifier = Modifier.weight(1f)
                 )
                 parcel.pickupCode?.let {
-                    IconButton(onClick = onCopyCode, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = "复制取件码", modifier = Modifier.size(16.dp))
+                    // IconButton 本体须保持默认 48dp 触控目标（Material minimumInteractiveComponentSize），只缩图标
+                    IconButton(onClick = onCopyCode) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = "复制取件码", modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -416,5 +422,7 @@ private fun maskMailNo(mailNo: String): String =
     if (mailNo.length <= 8) mailNo else mailNo.take(4) + "…" + mailNo.takeLast(4)
 
 private const val CAINIAO_PACKAGE = "com.cainiao.wireless"
-private const val AUTO_REFRESH_INTERVAL_MS = 60_000L
 private const val TAOBAO_PACKAGE = "com.taobao.taobao"
+private const val TAOBAO_IDENTITY_PAGE =
+    "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/last-mile-fe/end-collect-platform/identity-code"
+private const val AUTO_REFRESH_INTERVAL_MS = 60_000L

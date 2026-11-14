@@ -23,9 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.npucourse.domain.model.CourseColorPalette
@@ -347,7 +346,7 @@ private fun EditorTextField(
 
 private val WEEKDAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-private val COURSE_PALETTE_LABELS = listOf("蓝色", "青色", "绿色", "紫色", "粉色", "橙色", "红色", "灰色")
+private val COURSE_PALETTE_LABELS = listOf("天空蓝", "湖水青", "薄荷绿", "薰衣紫", "樱花粉", "蜜桃橙", "珊瑚红", "雾霭灰")
 
 @Composable
 private fun CourseColorEditor(colorHex: Long, enabled: Boolean, onColor: (Long) -> Unit) {
@@ -358,17 +357,26 @@ private fun CourseColorEditor(colorHex: Long, enabled: Boolean, onColor: (Long) 
     val normalized = hexText.trim().removePrefix("#")
     val valid = Regex("[0-9A-Fa-f]{6}").matches(normalized)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("课程颜色 · ${String.format(Locale.ROOT, "#%06X", colorHex and 0xFFFFFFL)}", style = MaterialTheme.typography.titleSmall)
+        val selectedName = palette.firstOrNull { it.second == colorHex }?.first ?: "自定义颜色"
+        Text("课程颜色 · $selectedName", style = MaterialTheme.typography.titleSmall)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             palette.forEach { (name, color) ->
                 val selected = colorHex == color
-                Box(modifier = Modifier.size(48.dp)
-                    .semantics { contentDescription = "$name，${String.format(Locale.ROOT, "#%06X", color and 0xFFFFFFL)}" }
-                    .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = { onColor(color) })
-                    .padding(6.dp)
-                    .background(Color(color.toInt()), CircleShape)
-                    .border(if (selected) 3.dp else 1.dp,
-                        if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                val swatch = lerp(MaterialTheme.colorScheme.surface, Color(color), 0.48f)
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 64.dp)
+                        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = { onColor(color) })
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(Modifier.size(32.dp)
+                        .background(swatch, CircleShape)
+                        .border(if (selected) 3.dp else 1.dp,
+                            if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, CircleShape))
+                    Text(name, style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

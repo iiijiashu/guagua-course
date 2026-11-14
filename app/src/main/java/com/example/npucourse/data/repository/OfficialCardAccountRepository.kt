@@ -26,6 +26,8 @@ import kotlin.coroutines.resume
  */
 class OfficialCardAccountRepository {
 
+    class SessionRequiredException : IllegalStateException("门户登录已失效，请重新连接翱翔门户")
+
     /** 校园卡余额 + 最近流水 + 充值 SSO 链接。 */
     suspend fun cardAccount(view: WebView): ECardAccount = ECardJson.parseECard(
         portalApi(view, "personalData/getMyECard")
@@ -63,9 +65,7 @@ class OfficialCardAccountRepository {
     private suspend fun portalApi(view: WebView, path: String): String {
         check(isPortalReady(view.url)) { "请先在应用内打开翱翔门户并完成登录" }
         val key = "__npuPortal_" + java.util.UUID.randomUUID().toString().replace("-", "")
-        val start = evaluate(
-            view,
-            """
+        val script = """
             (function(){
               if(location.origin!=='https://ecampus.nwpu.edu.cn')return 'blocked';
               var token='';
@@ -80,9 +80,17 @@ class OfficialCardAccountRepository {
               return 'started';
             })()
             """.trimIndent()
-        )
-        // no-token 要先判，否则会先抛"尚未就绪"（两条 check 顺序反了）
-        check(start != "no-token") { "门户登录已失效，请重新登录翱翔门户" }
+        var start = evaluate(view, script)
+        // 门户登录跳转完成后，应用脚本可能还没将令牌写入 Vuex 存储。
+        if (start == "no-token") {
+            start = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                while (start == "no-token") {
+                    delay(200)
+                    start = evaluate(view, script)
+                }
+                start
+            } ?: throw SessionRequiredException()
+        }
         check(start == "started") { "门户页面尚未就绪，请先打开翱翔门户完成登录" }
         try {
             return withTimeout(12_000) {
@@ -92,10 +100,10 @@ class OfficialCardAccountRepository {
                     if (result != "null" && result.isNotBlank()) {
                         val reply = JSONObject(result)
                         val status = reply.getInt("status")
+                        if (status == 401 || status == 403) throw SessionRequiredException()
                         check(status == 200) {
                             when (status) {
                                 0 -> "门户没有响应：可能登录已过期，请重新登录翱翔门户"
-                                401, 403 -> "门户登录已过期，请重新登录翱翔门户"
                                 else -> "门户服务暂时无法响应（状态 $status）"
                             }
                         }

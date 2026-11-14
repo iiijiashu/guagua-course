@@ -6,7 +6,11 @@ import android.os.Build
 import android.content.pm.PackageManager
 import android.webkit.*
 import android.graphics.Bitmap
+import android.view.View
+import android.view.WindowManager
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -15,26 +19,34 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
+import com.example.npucourse.domain.auth.NwpuSession
+import com.example.npucourse.data.auth.NwpuWebViewPool
+import com.example.npucourse.data.auth.NwpuWebViewClient
 import com.example.npucourse.domain.campuslife.*
 import com.example.npucourse.data.repository.OfficialCampusLifeRepository
 import com.example.npucourse.notification.ElectricityBalanceWorker
 import com.example.npucourse.ui.screens.importer.NwpuLoginDialog
 import com.example.npucourse.ui.screens.importer.NwpuNativeLoginPanel
+import com.example.npucourse.ui.screens.campus.claimCampusSessionRefresh
+import com.example.npucourse.ui.screens.campus.markCampusSessionCurrent
+import com.example.npucourse.ui.screens.campus.observeCampusLogin
+import com.example.npucourse.ui.screens.campus.reportCampusAuthentication
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import org.json.JSONArray
-import org.json.JSONTokener
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +55,8 @@ fun CampusLifeScreen(onBack: () -> Unit, onOpenRecharge: () -> Unit = {}) {
     val repository = remember(context) { OfficialCampusLifeRepository(context) }
     var electricity by remember { mutableStateOf(repository.store.electricity) }
     var network by remember { mutableStateOf(repository.store.network) }
+    val accountRevision by NwpuSession.accountChanges.collectAsState()
+    LaunchedEffect(accountRevision) { network = repository.store.network }
     var selection by remember { mutableStateOf(repository.store.selection) }
     var electricDialog by remember { mutableStateOf(false) }
     var networkDialog by remember { mutableStateOf(false) }
@@ -73,14 +87,21 @@ fun CampusLifeScreen(onBack: () -> Unit, onOpenRecharge: () -> Unit = {}) {
             finally { busy = false }
         }
     }
-    LaunchedEffect(Unit) { if (selection != null) refresh() }
+    val sessionGeneration by NwpuSession.events.collectAsState()
+    var electricityGeneration by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(sessionGeneration, busy, electricDialog) {
+        if (!busy && !electricDialog && selection != null && electricityGeneration < sessionGeneration) {
+            electricityGeneration = sessionGeneration
+            refresh()
+        }
+    }
     if (login) NwpuLoginDialog({ login = false }, { login = false; electricDialog = true })
     if (electricDialog) ElectricityServiceDialog(repository, onDismiss = {
         electricDialog = false; selection = repository.store.selection; electricity = repository.store.electricity
     }, onBalance = {
         electricity = it; selection = repository.store.selection; ElectricityBalanceWorker.notifyIfLow(context, it)
     })
-    if (networkDialog) NetworkServiceDialog(repository, { networkDialog = false }, { network = it }, { network = null })
+    if (networkDialog) NetworkServiceDialog(repository, { networkDialog = false }, { network = it })
     Scaffold(topBar = {
         TopAppBar(title = { Text("校园生活") }, navigationIcon = {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
@@ -118,7 +139,7 @@ fun CampusLifeScreen(onBack: () -> Unit, onOpenRecharge: () -> Unit = {}) {
                         Text("网费余额", style = MaterialTheme.typography.titleLarge)
                         BalanceText(network)
                         Text("连接学校深澜自助服务，网络账户可能使用独立密码。", style = MaterialTheme.typography.bodySmall)
-                        Button(onClick = { repository.store.network = null; network = null; networkDialog = true }) { Text("登录并刷新网费") }
+                        Button(onClick = { networkDialog = true }) { Text("查询网费余额") }
                     }
                 }
             }
@@ -182,13 +203,27 @@ private fun ElectricityServiceDialog(repository: OfficialCampusLifeRepository, o
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    fun request(block: suspend () -> Unit) {
+    var requestJob by remember { mutableStateOf<Job?>(null) }
+    var requestGeneration by remember { mutableLongStateOf(0L) }
+    fun invalidateRequest() {
+        requestGeneration++
+        requestJob?.cancel()
+        requestJob = null
+        busy = false
+    }
+    fun <T> request(read: suspend (WebView) -> T, apply: (T) -> Unit) {
         if (busy) return
+        val view = browser ?: run { error = "请先打开学校服务页"; return }
+        val generation = ++requestGeneration
         busy = true; error = null
-        scope.launch {
-            try { block() } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { error = failure.message ?: "学校服务查询失败" }
-            finally { busy = false }
+        requestJob = scope.launch {
+            try {
+                val result = read(view)
+                if (generation == requestGeneration && browser === view) apply(result)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) {
+                if (generation == requestGeneration && browser === view) error = failure.message ?: "学校服务查询失败"
+            } finally { if (generation == requestGeneration) busy = false }
         }
     }
     Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -197,12 +232,16 @@ private fun ElectricityServiceDialog(repository: OfficialCampusLifeRepository, o
                 Row { Text("宿舍电费服务", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge); TextButton(onDismiss) { Text("关闭") } }
                 Text("下方为学校官方页面。完成登录或安全验证后，点击读取校区；这里只执行余额查询。", style = MaterialTheme.typography.bodySmall)
                 Row {
-                    TextButton(onClick = { request { options = repository.campuses(browser); level = 0; campus = null; building = null; room = null } }, enabled = !busy) { Text("读取校区") }
+                    TextButton(onClick = { request({ repository.campuses(it) }) {
+                        options = it; level = 0; campus = null; building = null; room = null
+                    } }, enabled = !busy) { Text("读取校区") }
                     TextButton(onClick = { browser?.loadUrl(OfficialCampusLifeRepository.ELECTRIC_PAGE) }, enabled = !busy) { Text("重开验证页") }
-                    Button(onClick = { request {
+                    Button(onClick = { request({ view ->
                         val selected = DormSelection(campus ?: error("请选择校区"), building ?: error("请选择楼栋"), room ?: error("请选择房间"))
                         if (repository.store.selection != selected) repository.store.selection = selected
-                        onBalance(repository.electricity(browser))
+                        repository.electricity(view)
+                    }) {
+                        onBalance(it)
                         error = "真实余额已更新，可关闭返回"
                     } }, enabled = !busy && campus != null && building != null && room != null) { Text("查询余额") }
                 }
@@ -211,82 +250,144 @@ private fun ElectricityServiceDialog(repository: OfficialCampusLifeRepository, o
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 if (options.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 180.dp)) {
                     items(options, key = { it.value }) { option ->
-                        TextButton(onClick = { request {
+                        TextButton(onClick = {
                             when (level) {
-                                0 -> { campus = option; building = null; room = null; options = repository.buildings(option, browser); level = 1 }
-                                1 -> { building = option; room = null; options = repository.rooms(campus!!, option, browser); level = 2 }
+                                0 -> request({ repository.buildings(option, it) }) {
+                                    campus = option; building = null; room = null; options = it; level = 1
+                                }
+                                1 -> request({ repository.rooms(campus ?: error("请选择校区"), option, it) }) {
+                                    building = option; room = null; options = it; level = 2
+                                }
                                 else -> { room = option; options = emptyList() }
                             }
-                        } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(option.name) }
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(option.name) }
                     }
                 }
-                OfficialServiceBrowser(OfficialCampusLifeRepository.ELECTRIC_PAGE, Modifier.weight(1f), onBrowser = { browser = it },
-                    onLoading = { if (it) error = null }, onError = { error = it })
+                OfficialServiceBrowser(OfficialCampusLifeRepository.ELECTRIC_PAGE, Modifier.weight(1f), onBrowser = {
+                    if (browser !== it) invalidateRequest()
+                    browser = it
+                }, onLoading = { if (it) { invalidateRequest(); error = null } }, onError = { error = it })
             }
         }
     }
 }
 
 @Composable
-private fun NetworkServiceDialog(repository: OfficialCampusLifeRepository, onDismiss: () -> Unit, onBalance: (CampusBalance) -> Unit, onLoginStarted: () -> Unit) {
+private fun NetworkServiceDialog(repository: OfficialCampusLifeRepository, onDismiss: () -> Unit, onBalance: (CampusBalance) -> Unit) {
     var browser by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
-    var loginPage by remember { mutableStateOf(true) }
+    var loginPage by remember { mutableStateOf(false) }
+    var casPage by remember { mutableStateOf(false) }
+    var showVerification by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var networkGeneration by remember { mutableLongStateOf(0L) }
     var mainFrameFailed by remember { mutableStateOf(false) }
-    fun invalidateNetwork() { networkGeneration++; repository.store.network = null; onLoginStarted() }
+    var verificationRequired by remember { mutableStateOf(false) }
+    var balanceRead by remember { mutableStateOf<Job?>(null) }
+    val sessionGeneration by NwpuSession.events.collectAsState()
+    LaunchedEffect(sessionGeneration, browser, loading, showVerification) {
+        val view = browser ?: return@LaunchedEffect
+        if (!loading && !showVerification && view.claimCampusSessionRefresh(sessionGeneration)) {
+            view.loadUrl(OfficialCampusLifeRepository.NETWORK_PAGE)
+        }
+    }
+    LaunchedEffect(browser, loading) {
+        val view = browser ?: return@LaunchedEffect
+        if (!loading) return@LaunchedEffect
+        kotlinx.coroutines.delay(20_000)
+        mainFrameFailed = true
+        loading = false
+        view.stopLoading()
+        error = "网费登录检查超时，请重开服务页。上次余额仍可查看。"
+    }
+    fun invalidateNetwork() {
+        balanceRead?.cancel()
+        networkGeneration++
+        repository.store.invalidateNetworkAccount()
+        NwpuSession.networkAccountChanged()
+    }
+    val scope = rememberCoroutineScope()
     fun readBalance(view: WebView) {
         if (loading || mainFrameFailed) return
-        if (!NwpuAuthPolicy.isOfficialPage(view.url.orEmpty()) || android.net.Uri.parse(view.url).host != "zizhu.nwpu.edu.cn") return
         val generation = networkGeneration
+        val accountRevision = repository.store.networkAccountRevision
         val pageUrl = view.url
-        view.evaluateJavascript("""
-            (()=>{
-              if(location.origin!=='https://zizhu.nwpu.edu.cn'||document.getElementById('login-form'))return JSON.stringify([]);
-              const labels=['账户余额','帐户余额','钱包余额','可用余额','账号余额'];const result=[];
-              for(const el of document.querySelectorAll('label,th,dt,span,p,div')){
-                if(el.children.length)continue;
-                const label=el.textContent.trim().replace(/[:：]$/,'').trim();if(!labels.includes(label))continue;
-                const siblings=[el.nextElementSibling,el.parentElement?.nextElementSibling];
-                const row=el.closest('tr');if(row)siblings.push(row.lastElementChild);
-                for(const sibling of siblings){const value=sibling?.textContent.trim();if(value&&value.length<80)result.push({label,value});}
-                const parent=el.parentElement?.textContent.trim().replace(el.textContent,'').trim();if(parent&&parent.length<80)result.push({label,value:parent});
-              }
-              return JSON.stringify(result.slice(0,30));
-            })()
-        """.trimIndent()) { raw ->
-            if (loading || mainFrameFailed || browser !== view || networkGeneration != generation || view.url != pageUrl || NwpuAuthPolicy.isNetworkPasswordPage(view.url.orEmpty())) return@evaluateJavascript
-            val pairs = runCatching { JSONArray(JSONTokener(raw).nextValue() as String) }.getOrNull()
-            val balances = (0 until (pairs?.length() ?: 0)).mapNotNull { index ->
-                val pair = pairs!!.getJSONObject(index)
-                runCatching { CampusBalanceParser.networkVisible(pair.getString("label"), pair.getString("value"), System.currentTimeMillis()) }.getOrNull()
-            }.distinctBy { it.amount }
-            if (balances.size == 1) {
-                repository.store.network = balances.single(); onBalance(balances.single()); error = "网费余额已更新，可关闭返回"
+        balanceRead?.cancel()
+        balanceRead = scope.launch {
+            val balance = try {
+                repository.readNetworkBalance(view)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (browser === view && generation == networkGeneration) error = "网费读取中断，请重开服务页后重试"
+                return@launch
+            }
+            if (loading || mainFrameFailed || browser !== view || networkGeneration != generation ||
+                view.url != pageUrl || NwpuAuthPolicy.isNetworkPasswordPage(view.url.orEmpty())
+            ) return@launch
+            if (balance != null) {
+                if (!repository.store.saveNetworkIfCurrent(accountRevision, balance)) return@launch
+                onBalance(balance)
+                view.reportCampusAuthentication()
+                showVerification = false
+                error = "网费余额已更新，可关闭返回"
             } else error = "官方页面尚未提供可唯一识别的人民币余额字段；上次结果保持不变。请完成登录并进入账户余额页面后重试。"
         }
     }
-    Dialog(onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismiss) {
+        val dialogWindow = (LocalView.current.parent as DialogWindowProvider).window
+        SideEffect {
+            // Compose 1.7.6 ignores the available height when platform width is disabled.
+            // Keep platform measurement and request a full-size window within system bounds.
+            dialogWindow.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        }
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(8.dp)) {
+            Column(Modifier.padding(8.dp).fillMaxSize()) {
                 Row { Text("网费自助服务", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge); TextButton(onDismiss) { Text("关闭") } }
-                if (loginPage) NwpuNativeLoginPanel(browser, loading, onSubmitted = {}, onError = { error = it }, network = true,
-                    onLoginStarted = ::invalidateNetwork)
-                Text("在下方填写学校图片验证码；网络账户与门户账户可能使用不同密码。", style = MaterialTheme.typography.bodySmall)
+                val nativeLoginVisible = (loginPage || casPage) && !mainFrameFailed
+                val nativeScroll = rememberScrollState()
+                if (nativeLoginVisible && !showVerification) Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(nativeScroll)
+                ) {
+                    NwpuNativeLoginPanel(
+                        browser, loading, onSubmitted = { error = null }, onError = { error = it }, network = loginPage,
+                        onLoginStarted = ::invalidateNetwork, onVerificationRequested = { showVerification = true },
+                        scrollState = nativeScroll
+                    )
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 Row {
-                    TextButton(onClick = { browser?.let(::readBalance) }) { Text("读取余额") }
+                    TextButton(onClick = { browser?.let(::readBalance) },
+                        enabled = !loading && !mainFrameFailed && !loginPage && !casPage) { Text("读取余额") }
                     TextButton(onClick = { browser?.loadUrl(OfficialCampusLifeRepository.NETWORK_PAGE) }) { Text("重开服务页") }
                 }
+                if (!nativeLoginVisible || showVerification) TextButton(onClick = { showVerification = !showVerification }) {
+                    Text(if (nativeLoginVisible) {
+                        if (showVerification) "返回应用登录表单" else "打开学校验证页"
+                    } else if (showVerification) "收起学校页面" else "查看学校验证或账户页")
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                OfficialServiceBrowser(OfficialCampusLifeRepository.NETWORK_PAGE, Modifier.weight(1f), onBrowser = { browser = it },
-                    onError = { mainFrameFailed = true; error = it }, onLoading = {
+                OfficialServiceBrowser(OfficialCampusLifeRepository.NETWORK_PAGE,
+                    if (nativeLoginVisible && !showVerification) Modifier.height(1.dp) else Modifier.weight(1f), onBrowser = {
+                    if (it == null) { balanceRead?.cancel(); networkGeneration++ }
+                    browser = it
+                },
+                    serviceKey = "network-account", visible = showVerification && !loading && (!mainFrameFailed || verificationRequired),
+                    onVerificationRequired = {
+                        mainFrameFailed = true
+                        verificationRequired = true
+                        loading = false
+                        showVerification = true
+                        error = it
+                    },
+                    onError = { mainFrameFailed = true; verificationRequired = false; loading = false; error = it }, onLoading = {
                         loading = it
-                        if (it) { networkGeneration++; mainFrameFailed = false }
+                        if (it) { balanceRead?.cancel(); networkGeneration++; mainFrameFailed = false; verificationRequired = false; error = null }
                     }, onLoaded = {
                     loginPage = NwpuAuthPolicy.isNetworkPasswordPage(it.url.orEmpty())
-                    if (loginPage) invalidateNetwork()
-                    if (!loginPage) readBalance(it)
+                    casPage = NwpuAuthPolicy.isCasPasswordPage(it.url.orEmpty())
+                    if (loginPage || casPage) invalidateNetwork()
+                    else if (!mainFrameFailed) readBalance(it)
                 })
             }
         }
@@ -296,35 +397,76 @@ private fun NetworkServiceDialog(repository: OfficialCampusLifeRepository, onDis
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun OfficialServiceBrowser(url: String, modifier: Modifier, onBrowser: (WebView?) -> Unit, onError: (String) -> Unit,
-    onLoading: (Boolean) -> Unit = {}, onLoaded: (WebView) -> Unit = {}) {
+    onLoading: (Boolean) -> Unit = {}, onLoaded: (WebView) -> Unit = {},
+    onVerificationRequired: (String) -> Unit = onError,
+    serviceKey: String? = null, visible: Boolean = true) {
+    var rendererGeneration by remember(url, serviceKey) { mutableIntStateOf(0) }
+    var rendererExits by remember(url, serviceKey) { mutableIntStateOf(0) }
+    val currentView = remember { arrayOfNulls<WebView>(1) }
+    key(url, serviceKey, rendererGeneration) {
     AndroidView(factory = { context ->
-        WebView(context).apply {
+        val autoLoad = rendererExits <= 1
+        val serviceView = if (serviceKey == null) WebView(context) else NwpuWebViewPool.obtain(context, serviceKey, url, loadHome = false)
+        currentView[0] = serviceView
+        serviceView.markCampusSessionCurrent()
+        serviceView.apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
             settings.allowFileAccess = false; settings.allowContentAccess = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.saveFormData = false
             CookieManager.getInstance().setAcceptCookie(true)
-            webViewClient = object : WebViewClient() {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webViewClient = object : NwpuWebViewClient(onRendererGone = onGone@{ gone ->
+                if (currentView[0] !== gone) return@onGone
+                currentView[0] = null
+                onBrowser(null)
+                onLoading(false)
+                rendererExits++
+                onError(if (rendererExits <= 1) "学校页面已中断，正在重新连接" else "学校页面连续停止，请重新打开服务页")
+                rendererGeneration++
+            }) {
+                private var failed = false
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    if (currentView[0] !== view) return
+                    failed = false
+                    view.observeCampusLogin(url)
                     onLoading(true)
-                    if (!NwpuAuthPolicy.isOfficialPage(url)) { view.stopLoading(); onError("已阻止未经允许的学校服务跳转") }
+                    if (!NwpuAuthPolicy.isOfficialPage(url)) {
+                        failed = true; view.stopLoading(); onLoading(false); onError("已阻止未经允许的学校服务跳转")
+                    }
                 }
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.isForMainFrame && !NwpuAuthPolicy.isOfficialPage(request.url.toString())
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.isForMainFrame &&
+                    (currentView[0] !== view || !NwpuAuthPolicy.isOfficialPage(request.url.toString()))
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (view.url != url) return
-                    onLoading(false)
+                    if (currentView[0] !== view || view.url != url || failed) return
+                    fun loaded() {
+                        if (currentView[0] !== view || view.url != url || failed) return
+                        CookieManager.getInstance().flush()
+                        onLoading(false)
+                        onLoaded(view)
+                    }
                     if (NwpuAuthPolicy.isCasPasswordPage(url)) {
                         val guard = context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() }
-                        view.evaluateJavascript(guard, null)
-                    }
-                    CookieManager.getInstance().flush(); onLoaded(view)
+                        view.evaluateJavascript(guard) { result ->
+                            if (currentView[0] !== view || view.url != url || failed) return@evaluateJavascript
+                            if (result in setOf("\"ready\"", "\"loading\"", "\"failed\"")) loaded()
+                            else {
+                                failed = true
+                                onLoading(false)
+                                onError("学校加密登录表单未加载，请重开服务页")
+                            }
+                        }
+                    } else loaded()
                 }
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                     // 不直接抛状态码：对用户来说"412"没有任何可执行信息
-                    if (request.isForMainFrame) {
-                        onError(
+                    if (currentView[0] === view && request.isForMainFrame && request.url.toString() == view.url) {
+                        failed = true
+                        onLoading(false)
+                        if (response.statusCode in setOf(403, 412)) {
+                            onVerificationRequired("学校限制了本次访问，请在学校页面查看原因或完成验证（${response.statusCode}）")
+                        } else onError(
                             when (response.statusCode) {
-                                403, 412 -> "学校服务需要重新登录，请在下方完成验证后再试；上次余额保持不变"
                                 in 500..599 -> "学校服务器暂时故障，请稍后再试；上次余额保持不变"
                                 else -> "学校服务没有正常返回（${response.statusCode}），请重试；上次余额保持不变"
                             }
@@ -332,13 +474,30 @@ private fun OfficialServiceBrowser(url: String, modifier: Modifier, onBrowser: (
                     }
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (request.isForMainFrame) { onLoading(false); onError("学校服务加载失败，请检查网络") }
+                    if (currentView[0] === view && request.isForMainFrame && request.url.toString() == view.url) {
+                        failed = true; onLoading(false); onError("学校服务加载失败，请检查网络")
+                    }
                 }
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
-                    handler.cancel(); onLoading(false); onError("学校服务证书验证失败，已停止加载")
+                    handler.cancel()
+                    if (currentView[0] !== view) return
+                    failed = true; onLoading(false); onError("学校服务证书验证失败，已停止加载")
                 }
             }
-            onBrowser(this); loadUrl(url)
+            onBrowser(this)
+            // Recheck the safe entry rather than timestamping a retained balance as freshly read.
+            if (autoLoad) loadUrl(url)
         }
-    }, modifier = modifier.fillMaxWidth(), onRelease = { view -> onBrowser(null); view.stopLoading(); view.webViewClient = WebViewClient(); view.destroy() })
+    }, modifier = modifier.fillMaxWidth(), update = { view ->
+        view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }, onRelease = { view ->
+        if (currentView[0] === view) { currentView[0] = null; onBrowser(null) }
+        if (NwpuWebViewPool.isDiscarded(view)) return@AndroidView
+        view.stopLoading()
+        view.webViewClient = object : NwpuWebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
+        }
+        if (serviceKey == null) view.destroy()
+    })
+    }
 }

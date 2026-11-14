@@ -30,11 +30,11 @@ import java.time.LocalDate
 
 internal fun courseGridTitleStyle(fontSize: Float) = TextStyle(
     fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold,
-    fontSize = fontSize.sp, lineHeight = (fontSize * 1.35f).sp
+    fontSize = (fontSize - 0.5f).sp, lineHeight = (fontSize * 1.4f).sp
 )
 internal fun courseGridRoomStyle(fontSize: Float) = TextStyle(
     fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Normal,
-    fontSize = (fontSize - 1f).sp, lineHeight = ((fontSize - 1f) * 1.35f).sp
+    fontSize = (fontSize - 1.5f).sp, lineHeight = ((fontSize - 1f) * 1.4f).sp
 )
 internal fun courseGridSectionStyle(fontSize: Float) = TextStyle(
     fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium,
@@ -43,6 +43,33 @@ internal fun courseGridSectionStyle(fontSize: Float) = TextStyle(
 internal fun courseGridSectionLabel(course: Course) =
     if (course.startSection == course.endSection) "第${course.startSection}节"
     else "第${course.startSection}–${course.endSection}节"
+
+internal const val COURSE_GRID_TITLE_LINES = 2
+internal const val COURSE_GRID_ROOM_LINES = 2
+
+private val gridWhitespace = Regex("""\s+""")
+private val nwpuGridRoomCode = Regex("""(?:教东|教西|教南|教北)\s*[A-Za-z]?\d*\s*[-－–]\s*\d+[A-Za-z]?""")
+
+internal fun courseGridTitle(name: String): String {
+    val title = name.trim().replace(gridWhitespace, " ")
+    return if (title.codePointCount(0, title.length) <= 4) title
+    else title.substring(0, title.offsetByCodePoints(0, 4)) + "…"
+}
+
+internal fun courseGridRoom(room: String): String {
+    val location = room.trim().replace(gridWhitespace, " ")
+    nwpuGridRoomCode.find(location)?.let {
+        return it.value.replace(gridWhitespace, "").replace('－', '-').replace('–', '-')
+    }
+    if ("翱翔体育馆" in location) {
+        return when {
+            "辅馆" in location || "副馆" in location -> "翱体副馆"
+            "主馆" in location -> "翱体主馆"
+            else -> "翱翔体馆"
+        }
+    }
+    return location.ifBlank { "地点待定" }
+}
 
 /**
  * 课表网格单元格卡片（智能双语紧凑渲染）
@@ -91,16 +118,17 @@ fun CourseGridCell(
         ) {
             // 课程标题
             Text(
-                text = course.name,
+                text = courseGridTitle(course.name),
                 color = contentColor,
                 style = courseGridTitleStyle(fontSize),
                 fontWeight = if (isCurrentWeek) FontWeight.SemiBold else FontWeight.Normal,
-                softWrap = true
+                maxLines = COURSE_GRID_TITLE_LINES,
+                overflow = TextOverflow.Ellipsis
             )
 
             if (showSectionRange) {
                 Text(courseGridSectionLabel(course), color = contentColor,
-                    style = courseGridSectionStyle(fontSize), softWrap = true)
+                    style = courseGridSectionStyle(fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             // 教室位置与非本周标记
@@ -109,10 +137,11 @@ fun CourseGridCell(
                     Text("其他周", color = contentColor, fontSize = 9.5.sp)
                 }
                 Text(
-                    text = course.room.ifBlank { "地点待定" },
+                    text = courseGridRoom(course.room),
                     color = contentColor,
                     style = courseGridRoomStyle(fontSize),
-                    softWrap = true
+                    maxLines = COURSE_GRID_ROOM_LINES,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -137,6 +166,7 @@ fun CourseDetailBottomSheet(
 
     val sheetState = rememberModalBottomSheetState()
     var showDeleteConfirmation by remember(course.id) { mutableStateOf(false) }
+    var showActions by remember(course.id) { mutableStateOf(false) }
     val timeSpan = semester?.let { ScheduleConfig.resolveTime(it, course.startSection, course.endSection,
         course.startTime, course.endTime, scheduleDate)?.durationText } ?: if (course.startTime != null && course.endTime != null) {
         "${course.startTime} - ${course.endTime}"
@@ -162,12 +192,28 @@ fun CourseDetailBottomSheet(
                 Text("实验课", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.tertiary)
                 Spacer(Modifier.height(6.dp))
             }
-            Text(
-                text = course.name,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = course.name,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Box {
+                    IconButton(onClick = { showActions = true }) {
+                        Icon(Icons.Outlined.MoreVert, contentDescription = "更多课程操作")
+                    }
+                    DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                        val errorColor = MaterialTheme.colorScheme.error
+                        DropdownMenuItem(
+                            text = { Text("删除这门课全部周次", color = errorColor) },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = errorColor) },
+                            onClick = { showActions = false; showDeleteConfirmation = true }
+                        )
+                    }
+                }
+            }
             if (!course.nameEn.isNullOrBlank()) {
                 Text(
                     text = course.nameEn,
@@ -202,28 +248,10 @@ fun CourseDetailBottomSheet(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // 操作按钮 (编辑 / 删除)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { showDeleteConfirmation = true },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("删除这门课全部周次")
-                }
-                Button(
-                    onClick = { onEdit(course); onDismiss() },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("编辑课程")
-                }
+            Button(onClick = { onEdit(course); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("编辑课程")
             }
 
             Spacer(modifier = Modifier.height(20.dp))

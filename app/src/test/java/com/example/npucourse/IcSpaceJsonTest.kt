@@ -1,14 +1,190 @@
 package com.example.npucourse
 
+import com.example.npucourse.data.repository.OfficialIcSpaceRepository
+import com.example.npucourse.data.repository.OfficialBusBookingRepository
 import com.example.npucourse.domain.campus.IcSpaceJson
+import java.time.LocalDate
+import java.time.LocalDateTime
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 图书馆空间管理系统（研修间预约）的 JSON 解析测试，样例取自官方接口实测返回。 */
+/** 已留存接口样例与合成边界测试；同行人 data 数组形状尚未通过真实查询回读确认。 */
 class IcSpaceJsonTest {
+
+    @Test
+    fun `only-view room and seat never expose online booking times`() {
+        val raw = """{"code":0,"data":[{"devId":70,"devName":"现场预约",
+            "minUser":1,"maxUser":4,"onlyView":true,
+            "resvRule":{"minResvTime":30,"maxResvTime":120,"timeInterval":5},
+            "openTimes":[{"openStartTime":"08:30","openEndTime":"22:00","openLimit":1}],"resvInfo":[]}]}"""
+        val date = LocalDate.of(2026, 11, 4)
+        val now = date.atTime(9, 0)
+        val room = IcSpaceJson.parseRooms(raw).single()
+        assertTrue(room.onlyView)
+        assertTrue(room.schedule.choices(date, now).starts.isEmpty())
+        assertTrue(IcSpaceJson.parseSeats(raw).single().schedule.choices(date, now).starts.isEmpty())
+        assertThrows(IcSpaceJson.IcSpaceException::class.java) {
+            OfficialIcSpaceRepository().buildRoomBookingPayload(
+                room, date, "10:00", "11:00", "学习", "", "test", 10L, emptyList(),
+            )
+        }
+    }
+
+    @Test
+    fun `availability keeps opening breaks and occupancy separate and offers only valid end times`() {
+        val raw = """{"code":0,"data":[{"devId":70,"minUser":1,"maxUser":4,
+            "resvRule":{"minResvTime":30,"maxResvTime":60,"timeInterval":15,"earliestResvTime":2880},
+            "openTimes":[{"openStartTime":"08:30","openEndTime":"12:00","openLimit":1},
+                {"openStartTime":"14:00","openEndTime":"16:00","openLimit":1}],
+            "resvInfo":[{"startTime":"2026-11-04 10:00:00","endTime":"2026-11-04 11:00:00"}]}]}"""
+        val room = IcSpaceJson.parseRooms(raw).single()
+        val date = LocalDate.of(2026, 11, 4)
+        val now = LocalDateTime.of(2026, 11, 4, 9, 16)
+        val choices = room.schedule.choices(date, now)
+        assertEquals(listOf("09:30–10:00", "11:00–12:00", "14:00–16:00"), choices.free.map { it.label })
+        assertEquals(listOf("10:00"), choices.ends("09:30"))
+        assertEquals(listOf("11:30", "11:45", "12:00"), choices.ends("11:00"))
+        assertFalse("12:00" in choices.starts)
+        assertFalse("10:00" in choices.starts)
+        assertTrue("15:30" in room.schedule.choices(date.plusDays(2), now).starts)
+        assertTrue(room.schedule.choices(date.plusDays(3), now).starts.isEmpty())
+    }
+
+    @Test
+    fun `bus reservation emptiness requires a successful explicit list`() {
+        assertTrue(OfficialBusBookingRepository.parseAppointmentReply("""{"isSuccess":true,"data":{"list":[]}}""").isEmpty())
+        for (body in listOf("""{"isSuccess":true,"data":{}}""", """{"isSuccess":true,"data":{"list":[null]}}""")) {
+            assertThrows(IllegalStateException::class.java) { OfficialBusBookingRepository.parseAppointmentReply(body) }
+        }
+        assertThrows(OfficialBusBookingRepository.SessionRequiredException::class.java) {
+            OfficialBusBookingRepository.checkReplyStatus(412)
+        }
+    }
+
+    @Test
+    fun `member lookup selects the exact school ID and returns the library account number`() {
+        val raw = """{"code":0,"data":[
+            {"logonName":"0200011","trueName":"相似学号","accNo":9001,"status":1,"localstatus":1},
+            {"logonName":"020001","trueName":"李同学","accNo":9002,"status":1,"localstatus":1}
+        ]}"""
+        val member = IcSpaceJson.parseMemberIdentity(raw, "020001")
+        assertEquals(9002L, member.accNo)
+        assertEquals("020001", member.studentId)
+        assertEquals("李同学", member.trueName)
+        assertThrows(IcSpaceJson.IcSpaceException::class.java) {
+            IcSpaceJson.parseMemberIdentity(raw, "20001")
+        }
+    }
+
+    @Test
+    fun `missing official member name remains unknown and cannot be confirmed`() {
+        for (name in listOf("", ",\"trueName\":null", ",\"trueName\":\"  \"")) {
+            val raw = """{"code":0,"data":[{"logonName":"020001","accNo":9001$name}]}"""
+            val member = IcSpaceJson.parseMemberIdentity(raw, "020001")
+            assertEquals(null, member.trueName)
+            assertTrue(IcSpaceJson.roomCompanionIdentityError(9000, listOf("020001"), listOf(member))!!.contains("姓名"))
+        }
+    }
+
+    @Test
+    fun `member identities must match current inputs and unique library accounts`() {
+        val member = IcSpaceJson.MemberIdentity(9001, "020001", "李同学")
+        assertEquals(null, IcSpaceJson.roomCompanionIdentityError(9000, listOf("020001"), listOf(member)))
+        for ((ids, members) in listOf(
+            listOf("020002") to listOf(member),
+            listOf("020001") to emptyList(),
+            listOf("020001") to listOf(member.copy(accNo = 9000)),
+            listOf("020001", "020002") to listOf(member, member.copy(studentId = "020002")),
+        )) {
+            assertTrue(IcSpaceJson.roomCompanionIdentityError(9000, ids, members) != null)
+        }
+        val duplicate = """{"code":0,"data":[{"logonName":"020001","accNo":1},{"logonName":"020001","accNo":2}]}"""
+        assertThrows(IcSpaceJson.IcSpaceException::class.java) { IcSpaceJson.parseMemberIdentity(duplicate, "020001") }
+    }
+
+    @Test
+    fun `companion query follows official member search parameters`() {
+        assertEquals(
+            mapOf("key" to "020001", "page" to "1", "pageNum" to "10"),
+            OfficialIcSpaceRepository().companionSearchParams("020001"),
+        )
+    }
+
+    @Test
+    fun `manual captcha uses official 310 baseline and only explicit success verifies`() {
+        assertEquals(155.25, JSONObject(IcSpaceJson.captchaPointJson(155.25f)).getDouble("x"), 0.0)
+        assertEquals(5, JSONObject(IcSpaceJson.captchaPointJson(155.25f)).getInt("y"))
+        IcSpaceJson.requireCaptchaVerified("""{"repCode":"0000"}""")
+        for (reply in listOf("{}", """{"repCode":"0001","repMsg":"验证码已过期"}""", """{"repCode":0}""")) {
+            assertThrows(IcSpaceJson.IcSpaceException::class.java) { IcSpaceJson.requireCaptchaVerified(reply) }
+        }
+        for (offset in listOf(-1f, 311f, Float.NaN)) {
+            assertThrows(IcSpaceJson.IcSpaceException::class.java) { IcSpaceJson.captchaPointJson(offset) }
+        }
+    }
+
+    @Test
+    fun `booking duration labels support midnight and reject incomplete times`() {
+        assertEquals(120, IcSpaceJson.durationMinutes("14:00", "16:00"))
+        assertEquals(30, IcSpaceJson.durationMinutes("23:30", "24:00"))
+        assertEquals(null, IcSpaceJson.durationMinutes("16:00", "14:00"))
+        assertEquals(null, IcSpaceJson.durationMinutes("", "16:00"))
+    }
+
+    @Test
+    fun `member lookup rejects both kinds of disabled accounts`() {
+        val raw = """{"code":0,"data":[
+            {"logonName":"020001","accNo":9001,"status":2,"localstatus":1},
+            {"logonName":"020002","accNo":9002,"status":1,"localstatus":2}
+        ]}"""
+        for (studentId in listOf("020001", "020002")) {
+            assertThrows(IcSpaceJson.IcSpaceException::class.java) {
+                IcSpaceJson.parseMemberIdentity(raw, studentId)
+            }
+        }
+    }
+
+    @Test
+    fun `splits pasted school IDs without changing leading zeros or hiding duplicates`() {
+        assertEquals(
+            listOf("020001", "020002", "020003", "020001", "020004", "020005"),
+            IcSpaceJson.splitMemberIds(" 020001，020002\n020003、020001；020004　020005 "),
+        )
+    }
+
+    @Test
+    fun `serializes one room reservation with all companions and keeps single-person booking`() {
+        val room = IcSpaceJson.parseRooms(
+            """{"code":0,"data":[{"devId":70,"devName":"研修间","minUser":1,"maxUser":4}]}""",
+        ).single()
+        val repository = OfficialIcSpaceRepository()
+        for ((kind, members) in listOf(1 to listOf(9000L), 2 to listOf(9000L, 9001L, 9002L))) {
+            val payload = repository.buildRoomBookingPayload(
+                room = room,
+                date = LocalDate.of(2026, 11, 4),
+                beginTime = "09:00",
+                endTime = "10:00",
+                theme = "小组学习",
+                memo = "",
+                captchaVerification = "test-captcha",
+                accNo = 9000L,
+                companionAccNos = members.drop(1),
+            )
+            val items = JSONObject(payload.toString()).getJSONArray("reserveInfoList")
+            assertEquals(1, items.length())
+            val booking = items.getJSONObject(0)
+            assertEquals(1, booking.getInt("sysKind"))
+            assertEquals(70L, booking.getJSONArray("resvDev").getLong(0))
+            assertEquals(9000L, booking.getLong("appAccNo"))
+            assertEquals(kind, booking.getInt("memberKind"))
+            val actualMembers = booking.getJSONArray("resvMember")
+            assertEquals(members, (0 until actualMembers.length()).map { actualMembers.getLong(it) })
+        }
+    }
 
     @Test
     fun `parses room categories`() {

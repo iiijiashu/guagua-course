@@ -29,6 +29,17 @@ class ClassroomAvailabilityTest {
         assertEquals(setOf("2", "3", "7"), ClassroomTimeSelection.range(units, "7", "2"))
         assertTrue(ClassroomTimeSelection.range(units, "missing", "7").isEmpty())
     }
+
+    @Test fun clockLabelsGroupNearbyLessonsWithoutBridgingGapsOrUnselectedPeriods() {
+        assertEquals(
+            listOf("08:30–10:10 · 第1–2节", "10:30–11:15 · 第3节", "14:00–14:45 · 第7节"),
+            ClassroomTimeSelection.labels(units.take(4).reversed()),
+        )
+        assertEquals(
+            listOf("08:30–09:15 · 第1节", "10:30–11:15 · 第3节"),
+            ClassroomTimeSelection.labels(listOf(units[0], units[2])),
+        )
+    }
     @Test fun todayDefaultsToCurrentOrNextPeriodAndNeverWrapsToMorningAfterLastClass() {
         assertEquals(setOf("2"), ClassroomTimeSelection.currentOrNext(units, date, date.atTime(9, 30)))
         assertEquals(setOf("3"), ClassroomTimeSelection.currentOrNext(units, date, date.atTime(10, 10)))

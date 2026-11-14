@@ -78,6 +78,15 @@ class CampusLifeTest {
         assertFalse(NwpuAuthPolicy.mayCompleteLogin(false, false))
         assertFalse(NwpuAuthPolicy.mayCompleteLogin(true, false))
     }
+    @Test fun jwxtSsoReturnAcceptsOnlyKnownHttpsStudentRoutes() {
+        assertTrue(NwpuAuthPolicy.isJwxtSsoReturn("https://jwxt.nwpu.edu.cn/student/sso-login?ticket=TEST"))
+        assertTrue(NwpuAuthPolicy.isJwxtSsoReturn("https://jwxt.nwpu.edu.cn/student/home"))
+        assertFalse(NwpuAuthPolicy.isJwxtSsoReturn("https://jwxt.nwpu.edu.cn/student/for-std/course-table"))
+        assertFalse(NwpuAuthPolicy.isJwxtSsoReturn("https://jwxt.nwpu.edu.cn:8443/student/home"))
+        assertFalse(NwpuAuthPolicy.isJwxtSsoReturn("https://account@jwxt.nwpu.edu.cn/student/home"))
+        assertFalse(NwpuAuthPolicy.isJwxtSsoReturn("https://jwxt.nwpu.edu.cn.invalid/student/home"))
+        assertFalse(NwpuAuthPolicy.isJwxtSsoReturn("https://jwxt.nwpu.edu.cn/student/%68ome"))
+    }
     @Test fun savedPasswordOptOutSurvivesDefaultInitialization() {
         assertTrue(NwpuAuthPolicy.remembersCredentials(null))
         assertTrue(NwpuAuthPolicy.remembersCredentials(true))

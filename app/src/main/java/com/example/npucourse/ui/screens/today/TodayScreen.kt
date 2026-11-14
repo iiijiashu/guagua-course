@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -136,8 +135,7 @@ private data class TodayData(
 @Composable
 fun TodayScreen(
     viewModel: TodayViewModel,
-    onBack: () -> Unit,
-    onNavigateToTimetable: () -> Unit = onBack
+    onNavigateToTimetable: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -159,14 +157,7 @@ fun TodayScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("今天", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                }
-            )
+            TopAppBar(title = { Text("今天", fontWeight = FontWeight.Bold) })
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
@@ -175,15 +166,7 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxSize()
             ) {
-                // 1. 西工大专属看板娘（瓜瓜酱）温馨问候条
-                if (settings.showMascot) item {
-                    MascotHeader(
-                        briefing = briefing,
-                        animate = settings.mascotAnimations
-                    )
-                }
-
-                // 1.5 下一课倒计时（每分钟随 minuteTicks 刷新）
+                // 下一课倒计时（每分钟随 minuteTicks 刷新）
                 nextCourse?.let { next ->
                     item(key = "next-course-countdown") {
                         val startSec = semester?.let { next.timeRange(it, state.todayDate) }
@@ -195,6 +178,13 @@ fun TodayScreen(
                             minutesUntil = minutesUntil
                         )
                     }
+                }
+
+                if (settings.showMascot) item {
+                    MascotHeader(
+                        briefing = briefing,
+                        animate = settings.mascotAnimations
+                    )
                 }
 
                 // 2. 今日概览头部

@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlin.coroutines.resume
 import org.json.JSONObject
 import org.json.JSONTokener
+import org.json.JSONArray
 
 class OfficialCampusLifeRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -25,11 +26,44 @@ class OfficialCampusLifeRepository(context: Context) {
     suspend fun rooms(campus: DormOption, building: DormOption, browser: WebView? = null) = CampusBalanceParser.options(request(mapOf("type" to "select", "level" to "2", "campus" to campus.value, "building" to building.value), browser))
     suspend fun electricity(browser: WebView? = null): CampusBalance {
         val selection = store.selection ?: throw IllegalStateException("请先选择宿舍")
-        val raw = request(mapOf("type" to "IEC", "level" to "3", "campus" to selection.campus.value,
-            "building" to selection.building.value, "room" to selection.room.value), browser)
-        val result = CampusBalanceParser.electricity(raw, selection, System.currentTimeMillis())
+        val result = readElectricity(browser, selection)
         check(store.saveElectricityIfCurrent(selection, result)) { "宿舍已更改，请重新查询" }
         return result
+    }
+
+    internal suspend fun readElectricity(browser: WebView?, selection: DormSelection): CampusBalance {
+        val raw = request(mapOf("type" to "IEC", "level" to "3", "campus" to selection.campus.value,
+            "building" to selection.building.value, "room" to selection.room.value), browser)
+        return CampusBalanceParser.electricity(raw, selection, System.currentTimeMillis())
+    }
+
+    internal suspend fun readNetworkBalance(view: WebView): CampusBalance? = withContext(Dispatchers.Main.immediate) {
+        val url = view.url.orEmpty()
+        if (!com.example.npucourse.domain.auth.NwpuAuthPolicy.isOfficialPage(url) ||
+            android.net.Uri.parse(url).host != "zizhu.nwpu.edu.cn"
+        ) return@withContext null
+        val raw = evaluate(view, """
+            (()=>{
+              if(location.origin!=='https://zizhu.nwpu.edu.cn'||document.getElementById('login-form'))return JSON.stringify([]);
+              const labels=['账户余额','帐户余额','钱包余额','可用余额','账号余额'];const result=[];
+              for(const el of document.querySelectorAll('label,th,dt,span,p,div')){
+                if(el.children.length)continue;
+                const label=el.textContent.trim().replace(/[:：]$/,'').trim();if(!labels.includes(label))continue;
+                const siblings=[el.nextElementSibling,el.parentElement?.nextElementSibling];
+                const row=el.closest('tr');if(row)siblings.push(row.lastElementChild);
+                for(const sibling of siblings){const value=sibling?.textContent.trim();if(value&&value.length<80)result.push({label,value});}
+                const parent=el.parentElement?.textContent.trim().replace(el.textContent,'').trim();if(parent&&parent.length<80)result.push({label,value:parent});
+                if(result.length>=30)break;
+              }
+              return JSON.stringify(result.slice(0,30));
+            })()
+        """.trimIndent())
+        if (view.url != url) return@withContext null
+        val pairs = runCatching { JSONArray(raw) }.getOrNull() ?: return@withContext null
+        (0 until pairs.length()).mapNotNull { index ->
+            val pair = pairs.optJSONObject(index) ?: return@mapNotNull null
+            runCatching { CampusBalanceParser.networkVisible(pair.getString("label"), pair.getString("value"), System.currentTimeMillis()) }.getOrNull()
+        }.distinctBy { it.amount }.singleOrNull()
     }
 
     private suspend fun request(fields: Map<String, String>, browser: WebView?): String {
@@ -102,7 +136,7 @@ class OfficialCampusLifeRepository(context: Context) {
                         val reply = JSONObject(result)
                         checkStatus(reply.getInt("status"))
                         val raw = reply.getString("raw")
-                        check(!raw.trimStart().startsWith('<')) { "学校服务要求重新登录或验证" }
+                        if (raw.trimStart().startsWith('<')) throw VerificationRequired("学校服务要求重新登录或验证")
                         return@withTimeout raw
                     }
                     delay(120)
@@ -117,10 +151,11 @@ class OfficialCampusLifeRepository(context: Context) {
         view.evaluateJavascript(script) { raw -> if (continuation.isActive) continuation.resume(runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()) }
     }
     private fun checkStatus(code: Int) {
-        check(code != 412) { "学校电费服务需要安全验证（HTTP 412），请在应用内打开验证页面后重试" }
-        check(code !in listOf(301,302,303,307,308,401,403)) { "学校电费服务需要登录，请在应用内打开验证页面" }
+        if (code == 412) throw VerificationRequired("学校电费服务需要安全验证（HTTP 412），请在应用内打开验证页面后重试")
+        if (code in listOf(301,302,303,307,308,401,403)) throw VerificationRequired("学校电费服务需要登录，请在应用内打开验证页面")
         check(code == 200) { "学校电费服务暂时无法响应（HTTP $code），上次余额保持不变" }
     }
+    internal class VerificationRequired(message: String) : IllegalStateException(message)
     companion object {
         const val ELECTRIC_PAGE = "https://yktapp.nwpu.edu.cn/jfdt/"
         const val ELECTRIC_ENDPOINT = "https://yktapp.nwpu.edu.cn/jfdt/charge/feeitem/getThirdData"

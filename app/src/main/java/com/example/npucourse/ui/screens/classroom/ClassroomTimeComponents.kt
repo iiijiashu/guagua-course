@@ -1,13 +1,14 @@
 package com.example.npucourse.ui.screens.classroom
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.npucourse.domain.classroom.*
@@ -19,96 +20,87 @@ import java.time.format.DateTimeFormatter
 @Composable
 internal fun ClassroomTimeChooser(
     units: List<OfficialClassroomUnit>, selected: Set<String>, today: Boolean, enabled: Boolean,
-    onRange: (String, String) -> Unit, onCurrent: () -> Unit,
-    onPreset: (ClassroomPeriod) -> Unit, onToggle: (String) -> Unit
+    onCurrent: () -> Unit, onPreset: (ClassroomPeriod) -> Unit, onSelect: (Set<String>) -> Unit,
 ) {
-    val ordered = ClassroomTimeSelection.ordered(units)
-    val chosen = ordered.filter { it.id in selected }
-    var custom by remember { mutableStateOf(false) }
-    val customSelection = custom || (chosen.isNotEmpty() && ClassroomTimeSelection.range(units, chosen.first().id, chosen.last().id) != selected)
-    var choosingStart by remember { mutableStateOf<Boolean?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val ordered = remember(units) { ClassroomTimeSelection.ordered(units) }
+    val summary = remember(ordered, selected) { ClassroomTimeSelection.labels(ordered.filter { it.id in selected }) }
+    var draft by remember(units) { mutableStateOf<Set<String>?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("想用的时间", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            SuggestionChip(onClick = { custom = false; onCurrent() }, enabled = enabled && units.isNotEmpty(), label = { Text(if (today) "当前/下一节" else "首节") })
+            SuggestionChip(
+                onClick = onCurrent,
+                enabled = enabled && ordered.isNotEmpty(),
+                label = { Text(if (today) "现在 / 下一节" else "当天首节") },
+            )
             listOf(ClassroomPeriod.MORNING to "上午", ClassroomPeriod.AFTERNOON to "下午", ClassroomPeriod.EVENING to "晚间").forEach { (period, label) ->
-                val ids = ClassroomTimeSelection.preset(units, period)
-                FilterChip(selected = ids.isNotEmpty() && ids == selected,
-                    onClick = { custom = false; onPreset(period) }, enabled = enabled && ids.isNotEmpty(), label = { Text(label) })
+                val ids = ClassroomTimeSelection.preset(ordered, period)
+                FilterChip(
+                    selected = ids.isNotEmpty() && ids == selected,
+                    onClick = { onPreset(period) },
+                    enabled = enabled && ids.isNotEmpty(),
+                    label = { Text(label) },
+                )
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("使用时段", style = MaterialTheme.typography.titleSmall)
-            TextButton(onClick = {
-                if (customSelection && chosen.isNotEmpty()) onRange(chosen.first().id, chosen.last().id)
-                custom = !customSelection
-            }, enabled = enabled) { Text(if (customSelection) "连续选择" else "自定义多选") }
-        }
-        if (customSelection) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ordered.forEach { unit ->
-                    FilterChip(selected = unit.id in selected, onClick = { onToggle(unit.id) }, enabled = enabled,
-                        label = { Column { Text(unit.name); Text(unit.time, style = MaterialTheme.typography.labelSmall) } })
-                }
+        OutlinedButton(onClick = { draft = selected }, enabled = enabled && ordered.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(summary.firstOrNull() ?: "选择使用时间")
+                if (summary.size > 1) Text("另选 ${summary.size - 1} 段 · 共 ${selected.size} 节", style = MaterialTheme.typography.labelSmall)
             }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { choosingStart = true }, enabled = enabled && units.isNotEmpty(), modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) {
-                    Column { Text(chosen.firstOrNull()?.let { "从${it.name}" } ?: "开始节次"); chosen.firstOrNull()?.let { Text(it.time, style = MaterialTheme.typography.labelSmall) } }
-                }
-                Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { choosingStart = false }, enabled = enabled && units.isNotEmpty(), modifier = Modifier.weight(1f), shape = MaterialTheme.shapes.medium) {
-                    Column { Text(chosen.lastOrNull()?.let { "到${it.name}" } ?: "结束节次"); chosen.lastOrNull()?.let { Text(it.time, style = MaterialTheme.typography.labelSmall) } }
-                }
-            }
+            if (summary.isNotEmpty()) Text("修改", style = MaterialTheme.typography.labelMedium)
         }
-        Text(if (selected.isEmpty()) "请选择需要使用的时段" else "第 ${chosen.joinToString("、") { it.id }} 节均须无排课",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    choosingStart?.let { start ->
-        AlertDialog(onDismissRequest = { choosingStart = null }, title = { Text(if (start) "选择开始节次" else "选择结束节次") }, text = {
-            LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                items(ordered, key = { it.id }) { unit ->
-                    TextButton(onClick = {
-                        val first = chosen.firstOrNull()?.id ?: unit.id
-                        val last = chosen.lastOrNull()?.id ?: unit.id
-                        if (start) onRange(unit.id, if (unit.id.toInt() > last.toInt()) unit.id else last)
-                        else onRange(if (unit.id.toInt() < first.toInt()) unit.id else first, unit.id)
-                        choosingStart = null
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(unit.name); Text(unit.time)
+    draft?.let { selection ->
+        AlertDialog(
+            onDismissRequest = { draft = null },
+            title = { Text("选择使用时间") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                    items(ordered, key = { it.id }) { unit ->
+                        val checked = unit.id in selection
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) {
+                                draft = if (it) selection + unit.id else selection - unit.id
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = null)
+                            Column {
+                                Text(unit.time.replace('-', '–'), style = MaterialTheme.typography.bodyLarge)
+                                Text(unit.name, style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
-            }
-        }, confirmButton = {}, dismissButton = { TextButton(onClick = { choosingStart = null }) { Text("取消") } })
+            },
+            confirmButton = { TextButton(onClick = { onSelect(selection); draft = null }, enabled = selection.isNotEmpty()) { Text("应用") } },
+            dismissButton = { TextButton(onClick = { draft = null }) { Text("取消") } },
+        )
     }
 }
 
 @Composable
-internal fun ClassroomAvailabilityCard(room: OfficialClassroomRoom, slots: List<ClassroomSlot>, selected: Set<String>, queryKey: String, onDetails: () -> Unit) {
-    var expanded by remember(room.id, queryKey) { mutableStateOf(false) }
-    val free = slots.filter { it.status == ClassroomSlotStatus.FREE }
-        .sortedWith(compareBy<ClassroomSlot> { it.unit.id !in selected }.thenBy { it.unit.id.toInt() })
+internal fun ClassroomAvailabilityCard(room: OfficialClassroomRoom, slots: List<ClassroomSlot>, selected: Set<String>, onDetails: () -> Unit) {
+    val requested = slots.filter { it.unit.id in selected && it.status == ClassroomSlotStatus.FREE }
+    val otherFree = slots.count { it.unit.id !in selected && it.status == ClassroomSlotStatus.FREE && !it.historical }
+    val timeLabels = ClassroomTimeSelection.labels(requested.map { it.unit })
     Card(onClick = onDetails, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(room.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(if (free.isNotEmpty() && free.all { it.historical }) "上次查询的空闲时段" else "空闲时段",
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            free.take(if (expanded) free.size else 3).forEach { slot ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(slot.unit.time.replace('-', '–'), style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace,
-                        color = if (slot.historical) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-                    Text("第${slot.unit.id}节" + if (slot.historical) " · 缓存" else if (slot.unit.id in selected) " · 所选" else "",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(room.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(if (requested.any { it.historical }) "历史查询" else "所选节次空闲",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (free.isEmpty()) Text("尚未确认空闲时段", style = MaterialTheme.typography.bodySmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                if (free.size > 3) TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                    Text(if (expanded) "收起其他时段" else "其他空闲时段（另 ${free.size - 3} 段）")
-                } else Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDetails) { Text("详情") }
+            timeLabels.take(2).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (timeLabels.size > 2 || otherFree > 0) {
+                Text(
+                    if (timeLabels.size > 2) "查看完整节次"
+                    else "另有 $otherFree 节已确认空闲 · 查看当天详情",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

@@ -6,7 +6,6 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.npucourse.data.auth.NwpuWebViewClient
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import kotlinx.coroutines.delay
 
 /**
@@ -105,7 +106,8 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                     mode = mode,
                     generation = generation,
                     modifier = Modifier.weight(1f),
-                    onLoading = { loading = it }
+                    onLoading = { loading = it },
+                    onRendererGone = { manualHint = "淘宝登录网页已停止，请重新完成登录。" },
                 )
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -126,6 +128,7 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                         }
                     }
                     TextButton(onClick = onDismiss) { Text("取消") }
+                    TextButton(onClick = { generation++; loading = true; manualHint = null }) { Text("重新打开") }
                     Spacer(Modifier.width(4.dp))
                     Button(onClick = {
                         CookieManager.getInstance().flush()
@@ -155,9 +158,12 @@ private fun TaobaoLoginWebView(
     mode: Int,
     generation: Int,
     modifier: Modifier,
-    onLoading: (Boolean) -> Unit
+    onLoading: (Boolean) -> Unit,
+    onRendererGone: () -> Unit,
 ) {
-    key(mode, generation) {
+    var rendererGeneration by remember(mode, generation) { mutableIntStateOf(0) }
+    var rendererExits by remember(mode, generation) { mutableIntStateOf(0) }
+    key(mode, generation, rendererGeneration) {
     AndroidView(
         modifier = modifier.fillMaxWidth(),
         factory = { context ->
@@ -175,12 +181,19 @@ private fun TaobaoLoginWebView(
                 CookieManager.getInstance().setAcceptCookie(true)
                 // 淘宝 login and 菜鸟's API host are different sites; WebView allows this by default.
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                webViewClient = object : WebViewClient() {
+                webViewClient = object : NwpuWebViewClient(onRendererGone = {
+                    onLoading(false)
+                    onRendererGone()
+                    rendererExits++
+                    rendererGeneration++
+                }) {
                     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                        if (NwpuWebViewPool.isDiscarded(view)) return
                         onLoading(true)
                     }
 
                     override fun onPageFinished(view: WebView, url: String) {
+                        if (NwpuWebViewPool.isDiscarded(view)) return
                         onLoading(false)
                         CookieManager.getInstance().flush()
                     }
@@ -191,14 +204,12 @@ private fun TaobaoLoginWebView(
                         return scheme != "http" && scheme != "https"
                     }
                 }
-                loadUrl(if (mode == MODE_QR) DESKTOP_LOGIN_URL else MOBILE_LOGIN_URL)
+                if (rendererExits <= 1) loadUrl(if (mode == MODE_QR) DESKTOP_LOGIN_URL else MOBILE_LOGIN_URL)
             }
         },
         update = { },
         onRelease = { view ->
-            view.stopLoading()
-            view.loadUrl("about:blank")
-            view.destroy()
+            NwpuWebViewPool.discard(view)
         }
     )
     }

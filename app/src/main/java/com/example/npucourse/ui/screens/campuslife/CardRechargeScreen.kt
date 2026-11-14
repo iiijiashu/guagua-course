@@ -1,24 +1,17 @@
 package com.example.npucourse.ui.screens.campuslife
 
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.webkit.CookieManager
-import android.webkit.SslErrorHandler
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
+import android.net.Uri
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -27,14 +20,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,12 +35,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.data.repository.OfficialCardAccountRepository
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
+import com.example.npucourse.ui.screens.campus.reportCampusAuthentication
 import com.example.npucourse.domain.campuslife.ECardAccount
+import com.example.npucourse.ui.screens.campus.NwpuCampusServiceBrowser
+import com.example.npucourse.ui.screens.campus.hasPendingCampusPayment
+import com.example.npucourse.ui.screens.importer.NwpuNativeLoginPanel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -64,41 +58,64 @@ fun CardRechargeScreen(onBack: () -> Unit) {
     val repository = remember { OfficialCardAccountRepository() }
     var portalView by remember { mutableStateOf<WebView?>(null) }
     var account by remember { mutableStateOf<ECardAccount?>(null) }
-    var loading by remember { mutableStateOf(true) }
+    var accountJob by remember { mutableStateOf<Job?>(null) }
+    var accountLoading by remember { mutableStateOf(false) }
+    var pageGeneration by remember { mutableStateOf(0) }
+    var pageLoading by remember { mutableStateOf(true) }
+    var pageUrl by remember { mutableStateOf("") }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var sessionRequired by remember { mutableStateOf(false) }
     var rechargeOpened by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var browserExpanded by remember { mutableStateOf(true) }
+    var showPaymentPage by remember { mutableStateOf(false) }
+    var verificationOpen by remember { mutableStateOf(false) }
+    var loginSubmitted by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val isCasLogin = NwpuAuthPolicy.isCasPasswordPage(pageUrl)
+    val isCasVerification = NwpuAuthPolicy.isOfficialPage(pageUrl) &&
+        Uri.parse(pageUrl).host == "uis.nwpu.edu.cn"
+    val browserExpanded = !pageLoading && pageError == null &&
+        (verificationOpen || (rechargeOpened && showPaymentPage && !isCasVerification))
 
-    fun loadAccount() {
-        val view = portalView
-        // 页面还没到门户域时不要把 loading 挂在 true 上：
-        // 之前这里直接 return，界面就永远停在"正在获取校园卡信息…"，也没有登录入口。
-        if (view == null || !repository.isPortalReady(view.url)) {
-            loading = false
-            message = "请先在下方用学号登录翱翔门户，登录后会自动读取校园卡余额"
-            return
-        }
-        loading = true
-        scope.launch {
+    fun loadAccount(view: WebView) {
+        if (accountLoading || !repository.isPortalReady(view.url)) return
+        accountLoading = true
+        error = null
+        val generation = pageGeneration
+        accountJob = scope.launch {
             try {
                 account = repository.cardAccount(view)
-                message = null
+                sessionRequired = false
+                verificationOpen = false
+                view.reportCampusAuthentication()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (expired: OfficialCardAccountRepository.SessionRequiredException) {
+                account = null
+                sessionRequired = true
+                error = expired.message
             } catch (failure: Exception) {
-                message = failure.message ?: "校园卡数据加载失败"
+                account = null
+                error = failure.message ?: "校园卡数据加载失败"
             } finally {
-                loading = false
+                if (generation == pageGeneration) accountLoading = false
             }
         }
     }
 
-    // 到达聚合支付页（充值完成返回）后刷新余额
-    fun onBrowserNavigated(url: String?) {
-        if (rechargeOpened && url.orEmpty().startsWith("https://ecampus.nwpu.edu.cn")) {
-            rechargeOpened = false
-            loadAccount()
+    fun refreshBalance() {
+        val view = portalView ?: return
+        val returnFromRecharge = rechargeOpened
+        rechargeOpened = false
+        showPaymentPage = false
+        view.hasPendingCampusPayment = false
+        verificationOpen = false
+        loginSubmitted = false
+        error = null
+        if (!returnFromRecharge && pageError == null && !sessionRequired && repository.isPortalReady(view.url)) {
+            loadAccount(view)
+        } else {
+            view.loadUrl(OfficialCardAccountRepository.PORTAL_URL)
         }
     }
 
@@ -112,46 +129,110 @@ fun CardRechargeScreen(onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    TextButton(onClick = { browserExpanded = !browserExpanded }) {
-                        Text(if (browserExpanded) "收起登录页" else "登录页")
+                    TextButton(
+                        onClick = ::refreshBalance,
+                        enabled = portalView != null && !accountLoading && (!pageLoading || rechargeOpened),
+                    ) {
+                        Text(if (rechargeOpened) "返回余额" else "刷新")
                     }
-                    TextButton(onClick = { loadAccount() }) { Text("刷新") }
                 }
             )
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            CardRechargeHeader(
-                account = account,
-                loading = loading,
-                message = message,
-                onOpenRecharge = {
-                    val view = portalView ?: return@CardRechargeHeader
-                    val url = account?.appUrl ?: return@CardRechargeHeader
-                    rechargeOpened = true
-                    browserExpanded = true
-                    view.loadUrl(url)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                CardRechargeHeader(
+                    account = account,
+                    loading = pageLoading || accountLoading,
+                    rechargeEnabled = !pageLoading && !accountLoading && !rechargeOpened && pageError == null,
+                    error = pageError ?: error,
+                    status = when {
+                        pageLoading -> "正在打开学校服务…"
+                        accountLoading -> "正在读取校园卡信息…"
+                        loginSubmitted && isCasLogin -> "登录请求已提交。如需验证或查看登录结果，请打开学校验证页。"
+                        isCasLogin -> "登录学校账号后即可查询余额和充值。"
+                        rechargeOpened -> "可继续查看学校支付页，或返回余额确认充值结果。"
+                        account == null && error == null && pageError == null -> "请完成学校验证，或点“刷新”重新连接。"
+                        else -> null
+                    },
+                    onOpenRecharge = {
+                        if (rechargeOpened || accountLoading || pageLoading || pageError != null) return@CardRechargeHeader
+                        val view = portalView ?: return@CardRechargeHeader
+                        val url = account?.appUrl ?: return@CardRechargeHeader
+                        if (!NwpuAuthPolicy.isOfficialPage(url)) {
+                            error = "校园卡服务未提供有效的充值入口，请刷新后重试"
+                            return@CardRechargeHeader
+                        }
+                        error = null
+                        verificationOpen = false
+                        rechargeOpened = true
+                        showPaymentPage = true
+                        view.hasPendingCampusPayment = true
+                        view.loadUrl(url)
+                    },
+                )
+                if (isCasLogin && pageError == null) {
+                    NwpuNativeLoginPanel(
+                        browser = portalView,
+                        loading = pageLoading,
+                        onSubmitted = { loginSubmitted = true },
+                        onError = { error = it },
+                        onLoginStarted = { error = null },
+                        onVerificationRequested = { verificationOpen = true },
+                    )
+                }
+                if (!pageLoading && pageError == null &&
+                    (verificationOpen || (account == null && (!rechargeOpened || isCasVerification)))
+                ) {
+                    TextButton(onClick = { verificationOpen = !verificationOpen }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                        Text(if (verificationOpen) "收起学校验证页" else "打开学校验证页")
+                    }
+                }
+                if (rechargeOpened && !pageLoading && pageError == null && !isCasVerification && !showPaymentPage) {
+                    TextButton(onClick = { showPaymentPage = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                        Text("继续查看学校支付页")
+                    }
+                }
+            }
+            NwpuCampusServiceBrowser(
+                serviceKey = SERVICE_KEY_PORTAL,
+                allowSessionRefresh = !accountLoading && !rechargeOpened && !verificationOpen && !loginSubmitted,
+                entryUrl = OfficialCardAccountRepository.PORTAL_URL,
+                modifier = Modifier.fillMaxWidth().then(
+                    if (browserExpanded) Modifier.fillMaxHeight(0.56f) else Modifier.height(1.dp)
+                ),
+                isServicePage = repository::isPortalReady,
+                allowPaymentNavigation = { rechargeOpened && showPaymentPage },
+                onBrowser = {
+                    portalView = it
+                    rechargeOpened = it.hasPendingCampusPayment
+                },
+                onPageStarted = { url ->
+                    pageGeneration++
+                    accountJob?.cancel()
+                    accountLoading = false
+                    pageUrl = url
+                    pageLoading = true
+                    pageError = null
+                    if (NwpuAuthPolicy.isCasPasswordPage(url)) account = null
+                },
+                onPageLoaded = { view, url ->
+                    pageUrl = url
+                    pageLoading = false
+                    if (repository.isPortalReady(url)) {
+                        rechargeOpened = false
+                        showPaymentPage = false
+                        view.hasPendingCampusPayment = false
+                        loginSubmitted = false
+                        loadAccount(view)
+                    }
+                },
+                onPageFailure = {
+                    pageLoading = false
+                    pageError = if (rechargeOpened) "$it。若已付款，请先返回余额确认。" else it
                 },
             )
-            CardRechargeBrowser(
-                repository = repository,
-                expanded = browserExpanded,
-                onWebView = { portalView = it },
-                onReady = { loadAccount() },
-                onNavigated = { onBrowserNavigated(it) },
-            )
         }
-    }
-
-    // 首次进入时若页面已就绪，加载账户数据
-    LaunchedEffect(portalView) {
-        val view = portalView ?: return@LaunchedEffect
-        var waited = 0
-        while (waited < 20000 && !repository.isPortalReady(view.url)) {
-            kotlinx.coroutines.delay(500)
-            waited += 500
-        }
-        if (repository.isPortalReady(view.url)) loadAccount()
     }
 }
 
@@ -159,7 +240,9 @@ fun CardRechargeScreen(onBack: () -> Unit) {
 private fun CardRechargeHeader(
     account: ECardAccount?,
     loading: Boolean,
-    message: String?,
+    rechargeEnabled: Boolean,
+    error: String?,
+    status: String?,
     onOpenRecharge: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -168,8 +251,7 @@ private fun CardRechargeHeader(
                 Text("校园卡余额", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (loading) CircularProgressIndicator(Modifier.padding(end = 8.dp).height(18.dp), strokeWidth = 2.dp)
             }
-            when {
-                account != null -> {
+            if (account != null) {
                     Text(
                         "￥ ${account.balance}",
                         style = MaterialTheme.typography.headlineMedium,
@@ -190,7 +272,7 @@ private fun CardRechargeHeader(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Button(onClick = onOpenRecharge, modifier = Modifier.padding(top = 4.dp)) {
+                    Button(onClick = onOpenRecharge, enabled = rechargeEnabled, modifier = Modifier.padding(top = 4.dp)) {
                         Text("去充值（支付宝 / 微信，无需卡密码）")
                     }
                     Text(
@@ -198,90 +280,14 @@ private fun CardRechargeHeader(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                message != null -> {
-                    Text(message!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "登录成功后这里会自动显示卡号与余额；也可以点右上角“刷新”手动重试。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                else -> {
-                    // 只有真的在请求时才显示"正在获取"，否则永远停在这句会让人以为卡死
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Text("  正在读取校园卡信息…", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+            }
+            status?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
-    }
-}
-
-@Composable
-private fun CardRechargeBrowser(
-    repository: OfficialCardAccountRepository,
-    expanded: Boolean,
-    onWebView: (WebView) -> Unit,
-    onReady: () -> Unit,
-    onNavigated: (String) -> Unit,
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(if (expanded) 360.dp else 1.dp)
-    ) {
-        // 常驻 WebView 池：门户登录态跨进程存活，充值/余额查询不再重复登录
-        AndroidView(
-            factory = {
-                val reused = NwpuWebViewPool.peek(SERVICE_KEY_PORTAL) != null
-                NwpuWebViewPool.obtain(context, SERVICE_KEY_PORTAL, OfficialCardAccountRepository.PORTAL_URL).also { view ->
-                    view.webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
-
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                            NwpuWebViewPool.shouldInterceptNavigation(view, request)
-
-                        override fun onPageFinished(view: WebView, url: String) {
-                            if (view.url != url) return
-                            if (NwpuAuthPolicy.isCasPasswordPage(url)) {
-                                val guard = context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() }
-                                view.evaluateJavascript(guard, null)
-                            }
-                            // 本屏幕覆盖了池自带的 client，登录态落盘要自己 flush（否则进程回收后要重登）
-                            CookieManager.getInstance().flush()
-                            onNavigated(url)
-                            if (repository.isPortalReady(url)) onReady()
-                        }
-
-                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {}
-
-                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {}
-
-                        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
-                            handler.cancel()
-                        }
-                    }
-                    onWebView(view)
-                    // 复用缓存实例时不会再有 onPageFinished：主动探一次，避免余额永远不刷新
-                    if (reused) {
-                        view.post {
-                            val current = view.url.orEmpty()
-                            onNavigated(current)
-                            if (repository.isPortalReady(current)) {
-                                onReady()
-                            } else {
-                                onReady() // 未就绪也要触发一次，让界面提示"请先登录"
-                            }
-                        }
-                    }
-                }
-            },
-            update = { },
-            modifier = Modifier.fillMaxSize(),
-        )
     }
 }
 

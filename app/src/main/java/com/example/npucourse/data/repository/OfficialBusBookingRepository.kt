@@ -3,6 +3,7 @@ package com.example.npucourse.data.repository
 import android.webkit.WebView
 import com.example.npucourse.domain.campus.BusBookingJson
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -22,13 +23,16 @@ import kotlin.coroutines.resume
  */
 class OfficialBusBookingRepository {
 
+    class SessionRequiredException :
+        IllegalStateException("校车服务需要登录或安全验证，请重新连接或打开学校验证页")
+
     /** 在已就绪的 WebView 上调用一个校车接口；表单编码、JSON 返回。 */
     suspend fun call(view: WebView, endpoint: String, fields: Map<String, String>): String {
         val body = fields.entries.joinToString("&") {
             URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
         }
         val raw = fetchInPage(view, endpoint, body)
-        check(raw.trimStart().startsWith("{")) { "校车服务需要登录或安全验证，请打开校车预约页完成后再试" }
+        if (!raw.trimStart().startsWith("{")) throw SessionRequiredException()
         return raw
     }
 
@@ -37,10 +41,10 @@ class OfficialBusBookingRepository {
      * 官方按 syzfsj 分钟倒计时自动作废）两种状态。
      */
     suspend fun myAppointments(view: WebView, studentNo: String): List<BusBookingJson.Appointment> {
-        val active = BusBookingJson.parseAppointments(
+        val active = parseAppointmentReply(
             call(view, "GetMyAppointment", mapOf("YYRGH" to studentNo, "YYZT" to STATUS_ACTIVE, "no" to studentNo))
         )
-        val unpaid = BusBookingJson.parseAppointments(
+        val unpaid = parseAppointmentReply(
             call(view, "GetMyAppointment", mapOf("YYRGH" to studentNo, "YYZT" to STATUS_UNPAID, "no" to studentNo))
         )
         return active + unpaid
@@ -120,11 +124,17 @@ class OfficialBusBookingRepository {
         )
         check(orderNo.isNotBlank()) { "校车预约未返回订单号" }
         // 官方页面在拿到订单号后轮询支付状态：“0” 表示无需支付、预约成功。
-        val prepay = pollPrePayOrderNo(view, studentNo, date, ride.id, orderNo)
+        val prepay = try {
+            pollPrePayOrderNo(view, studentNo, date, ride.id, orderNo)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            return BookResult.Pending(orderNo)
+        }
         return when (prepay) {
             "0" -> BookResult.Confirmed(orderNo)
             null -> BookResult.Pending(orderNo)
-            else -> BookResult.NeedsPayment(orderNo, prepay!!)
+            else -> BookResult.NeedsPayment(orderNo, prepay)
         }
     }
 
@@ -219,7 +229,7 @@ class OfficialBusBookingRepository {
                     val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
                     if (result != "null" && result.isNotBlank()) {
                         val reply = JSONObject(result)
-                        checkStatus(reply.getInt("status"))
+                        checkReplyStatus(reply.getInt("status"))
                         return@withTimeout reply.getString("raw")
                     }
                     delay(120)
@@ -230,13 +240,6 @@ class OfficialBusBookingRepository {
             throw IllegalStateException("校车服务响应超时，请检查网络后重试")
         } finally {
             view.evaluateJavascript("delete window['$key'];", null)
-        }
-    }
-
-    private fun checkStatus(code: Int) {
-        check(code != 412) { "校车服务需要安全验证，请在应用内打开校车预约页后重试" }
-        check(code == 200) {
-            if (code == 0) "校车服务没有响应：可能登录已过期或网络中断，请重新打开校车预约页" else "校车服务暂时无法响应（状态 $code）"
         }
     }
 
@@ -265,6 +268,28 @@ class OfficialBusBookingRepository {
     }
 
     companion object {
+        internal fun checkReplyStatus(code: Int) {
+            if (code == 401 || code == 403 || code == 412) throw SessionRequiredException()
+            check(code == 200) {
+                when (code) {
+                    0 -> "校车服务没有响应，请检查连接或打开学校验证页"
+                    429 -> "校车服务请求过于频繁，请稍后刷新"
+                    else -> "校车服务暂时无法响应（状态 $code）"
+                }
+            }
+        }
+
+        internal fun parseAppointmentReply(raw: String): List<BusBookingJson.Appointment> {
+            val root = JSONObject(raw)
+            if (root.optBoolean("isSuccess")) {
+                val list = root.optJSONObject("data")?.optJSONArray("list")
+                check(list != null && (0 until list.length()).all { list.optJSONObject(it) != null }) {
+                    "校车服务未返回完整的预约列表，请刷新后重试"
+                }
+            }
+            return BusBookingJson.parseAppointments(raw)
+        }
+
         /** SSO 入口：打开后自动经翱翔门户登录并跳转到校车预约 H5。 */
         const val ENTRY_URL = "https://hq-bus.nwpu.edu.cn/bs"
         const val VEHICLE_TYPE = "通勤车"

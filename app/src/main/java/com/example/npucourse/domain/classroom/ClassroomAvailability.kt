@@ -3,6 +3,7 @@ package com.example.npucourse.domain.classroom
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.Duration
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,6 +22,30 @@ object ClassroomTimeSelection {
         start to end
     }.getOrNull()
     fun ordered(units: List<OfficialClassroomUnit>) = units.sortedBy { it.id.toInt() }
+    fun labels(units: List<OfficialClassroomUnit>): List<String> {
+        val groups = mutableListOf<MutableList<OfficialClassroomUnit>>()
+        for (unit in ordered(units)) {
+            val group = groups.lastOrNull()
+            val previous = group?.last()
+            val previousEnd = previous?.let(::window)?.second
+            val start = window(unit)?.first
+            if (group != null && previous != null && unit.id.toInt() == previous.id.toInt() + 1 &&
+                previousEnd != null && start != null && Duration.between(previousEnd, start).toMinutes() in 0L..15L
+            ) group.add(unit)
+            else groups.add(mutableListOf(unit))
+        }
+        val display = DateTimeFormatter.ofPattern("HH:mm")
+        return groups.map { group ->
+            val first = group.first()
+            val last = group.last()
+            val begin = window(first)?.first
+            val end = window(last)?.second
+            val time = if (begin != null && end != null) "${begin.format(display)}–${end.format(display)}"
+                else first.time.replace('-', '–')
+            val sections = if (first.id == last.id) first.id else "${first.id}–${last.id}"
+            "$time · 第${sections}节"
+        }
+    }
     fun range(units: List<OfficialClassroomUnit>, start: String, end: String): Set<String> {
         val ordered = ordered(units)
         val first = ordered.indexOfFirst { it.id == start }

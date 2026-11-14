@@ -49,6 +49,10 @@ import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
 import com.example.npucourse.domain.schedule.EffectiveCourseOccurrence
 import com.example.npucourse.ui.components.CourseDetailBottomSheet
 import com.example.npucourse.ui.components.CourseGridCell
+import com.example.npucourse.ui.components.COURSE_GRID_TITLE_LINES
+import com.example.npucourse.ui.components.COURSE_GRID_ROOM_LINES
+import com.example.npucourse.ui.components.courseGridTitle
+import com.example.npucourse.ui.components.courseGridRoom
 import com.example.npucourse.ui.components.courseGridTitleStyle
 import com.example.npucourse.ui.components.courseGridRoomStyle
 import com.example.npucourse.ui.components.courseGridSectionStyle
@@ -68,8 +72,6 @@ fun TimetableScreen(
     viewModel: TimetableViewModel,
     onNavigateToImport: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    onNavigateToToday: () -> Unit,
-    onNavigateToClassroom: () -> Unit,
     onNavigateToExam: () -> Unit,
     onNavigateToGroupFreeTime: () -> Unit,
     onNavigateToServices: () -> Unit,
@@ -175,12 +177,6 @@ fun TimetableScreen(
                         }
                 },
                 actions = {
-                    if (semester != null) IconButton(onClick = { onEditCourse(0L, semester.id, state.selectedWeek) }) {
-                        Icon(Icons.Default.Add, contentDescription = "添加课程")
-                    }
-                    IconButton(onClick = onNavigateToToday) {
-                        Icon(Icons.Outlined.Today, contentDescription = "今日日程")
-                    }
                     Box {
                         IconButton(onClick = { moreMenuExpanded = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "更多")
@@ -227,14 +223,6 @@ fun TimetableScreen(
                             // 校园服务不按"是否已建西工大课表"隐藏：新装用户还没建课表时，
                             // 这里一旦隐藏，校车/图书馆/校园卡在界面上就完全不存在（用户找不到，
                             // 也不知道要先建课表）。服务本身会在进入后用学校账号登录校验。
-                            if (com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).officialClassrooms) DropdownMenuItem(
-                                text = { Text("空教室") },
-                                leadingIcon = { Icon(Icons.Outlined.MeetingRoom, contentDescription = null) },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    onNavigateToClassroom()
-                                }
-                            )
                             DropdownMenuItem(
                                 text = { Text("校园服务") },
                                 leadingIcon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
@@ -259,7 +247,7 @@ fun TimetableScreen(
         },
         floatingActionButton = {
             if (semester != null) {
-                Column(horizontalAlignment = Alignment.End) {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AnimatedVisibility(
                         visible = state.selectedWeek != state.currentRealWeek,
                         enter = fadeIn() + slideInVertically { it / 2 },
@@ -285,7 +273,9 @@ fun TimetableScreen(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    FloatingActionButton(onClick = { onEditCourse(0L, semester.id, state.selectedWeek) }) {
+                        Icon(Icons.Default.Add, contentDescription = "添加课程")
+                    }
                 }
             }
         }
@@ -385,6 +375,7 @@ fun TimetableScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .padding(bottom = if (state.selectedWeek == state.currentRealWeek) 80.dp else 132.dp)
                         ) {
                             TimetableGrid(
                                 courses = state.courses,
@@ -706,13 +697,16 @@ fun TimetableGrid(
             val collided = conflictGroups.getValue(day).filter { it.indices.size > 1 }.flatMap { it.indices }.toSet()
             items.mapIndexed { index, item ->
                 val course = item.course
-                val title = measurer.measure(AnnotatedString(course.name), style = titleStyle,
-                    constraints = Constraints(maxWidth = width))
-                val room = measurer.measure(AnnotatedString(course.room.ifBlank { "地点待定" }), style = roomStyle,
-                    constraints = Constraints(maxWidth = width))
+                val title = measurer.measure(AnnotatedString(courseGridTitle(course.name)), style = titleStyle,
+                    constraints = Constraints(maxWidth = width), maxLines = COURSE_GRID_TITLE_LINES,
+                    overflow = TextOverflow.Ellipsis)
+                val room = measurer.measure(AnnotatedString(courseGridRoom(course.room)), style = roomStyle,
+                    constraints = Constraints(maxWidth = width), maxLines = COURSE_GRID_ROOM_LINES,
+                    overflow = TextOverflow.Ellipsis)
                 val labelHeight = if (index in collided) measurer.measure(
                     AnnotatedString(courseGridSectionLabel(course)), style = sectionStyle,
-                    constraints = Constraints(maxWidth = width)).size.height else 0
+                    constraints = Constraints(maxWidth = width), maxLines = 1, overflow = TextOverflow.Ellipsis
+                ).size.height else 0
                 with(density) { (title.size.height + room.size.height + labelHeight).toDp() } +
                     25.dp + if (index in collided) 4.dp else 0.dp
             }

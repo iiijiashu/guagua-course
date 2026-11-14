@@ -7,9 +7,15 @@ import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
+import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.npucourse.domain.auth.NwpuAuthPolicy
+import com.example.npucourse.domain.auth.NwpuSession
 import com.example.npucourse.domain.importer.NwpuLoginBrowser
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -28,11 +34,15 @@ import org.json.JSONTokener
 
 /** Runs the official page normally, keeping cookies and browser verification inside WebView. */
 internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
+    class VerificationRequired(message: String) : IllegalStateException(message)
     private val appContext = context.applicationContext
     private val mutex = Mutex()
     private val closed = AtomicBoolean(false)
     private var browser: WebView? = null
+    private var browserSessionGeneration = -1L
     private var navigationRejected = false
+    private var loginRequired = false
+    private var pageFailed = false
 
     suspend fun request(path: String, body: String? = null): String {
         require(allowedRequest(path, body)) { "教室查询地址无效" }
@@ -42,6 +52,11 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
                 check(!closed.get()) { "查询已关闭" }
                 try {
                     withTimeout(40_000) {
+                        val generation = NwpuSession.events.value
+                        if (browserSessionGeneration != generation) {
+                            destroyBrowser()
+                            browserSessionGeneration = generation
+                        }
                         val view = browser ?: createBrowser().also { browser = it; it.loadUrl(ORIGIN + PAGE) }
                         val campusDeclaration = awaitPage(view)
                         if (path == PAGE) campusDeclaration else fetch(view, path, body)
@@ -59,6 +74,8 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createBrowser(): WebView {
         navigationRejected = false
+        loginRequired = false
+        pageFailed = false
         return WebView(appContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -68,24 +85,57 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
             settings.userAgentString = NwpuLoginBrowser.desktopUserAgent(WebSettings.getDefaultUserAgent(appContext))
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
+                private var returnedFromSso = false
+
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    if (!allowedPage(Uri.parse(url))) {
+                    loginRequired = false
+                    if (!allowedNavigation(url)) {
                         navigationRejected = true
                         view.stopLoading()
                     }
                 }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
-                    val allowed = allowedPage(request.url)
+                    val allowed = allowedNavigation(request.url.toString())
                     if (!allowed) navigationRejected = true
                     return !allowed
                 }
                 @Deprecated("Legacy WebView callback")
                 override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                    val allowed = allowedPage(Uri.parse(url))
+                    val allowed = allowedNavigation(url)
                     if (!allowed) navigationRejected = true
                     return !allowed
+                }
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (browser !== view || view.url != url || navigationRejected) return
+                    when {
+                        NwpuAuthPolicy.isCasPasswordPage(url) -> loginRequired = true
+                        allowedPage(Uri.parse(url)) -> CookieManager.getInstance().flush()
+                        NwpuAuthPolicy.isJwxtSsoReturn(url) && !returnedFromSso -> {
+                            returnedFromSso = true
+                            view.loadUrl(ORIGIN + PAGE)
+                        }
+                    }
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) pageFailed = true
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                    if (!request.isForMainFrame) return
+                    if (response.statusCode in setOf(401, 403)) loginRequired = true
+                    else if (response.statusCode != 412) pageFailed = true
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    pageFailed = true
+                    if (browser === view) browser = null
+                    view.destroy()
+                    return true
                 }
             }
         }
@@ -95,6 +145,8 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
         while (true) {
             check(!closed.get()) { "查询已关闭" }
             check(!navigationRejected) { "请先登录翱翔教务，再返回查询" }
+            check(!pageFailed) { "教务页面暂不可用，请检查网络后重试" }
+            if (loginRequired) throw VerificationRequired("教务需要登录，请在应用内完成验证")
             // Return only the campus declaration, never the page's account data or cookies.
             val result = evaluate(view, """
                 (() => {
@@ -186,6 +238,9 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
 
     private fun allowedPage(uri: Uri): Boolean = uri.scheme == "https" && uri.host == "jwxt.nwpu.edu.cn" &&
         (uri.port == -1 || uri.port == 443) && uri.userInfo == null && uri.path == PAGE
+
+    private fun allowedNavigation(url: String): Boolean = allowedPage(Uri.parse(url)) ||
+        NwpuAuthPolicy.isCasPasswordPage(url) || NwpuAuthPolicy.isJwxtSsoReturn(url)
 
     private fun allowedRequest(path: String, body: String?): Boolean = if (body != null) path == "/student/ws/room-borrow/free-list" else {
         path == PAGE || Regex("/student/ws/room/get-buildings\\?campusId=[1-9][0-9]*&hasDataPermission=false").matches(path) ||

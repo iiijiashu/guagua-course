@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.npucourse.domain.classroom.*
 import java.io.File
 import java.security.MessageDigest
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -50,8 +51,16 @@ class OfficialClassroomRepository(context: Context) : AutoCloseable {
     private val selection = context.applicationContext.getSharedPreferences("classroom-selection", Context.MODE_PRIVATE)
     fun preferredCampusId(): Long? = selection.getLong("campus", 0).takeIf { it > 0 }
     fun preferredBuildingId(campusId: Long): Long? = selection.getLong("building-$campusId", 0).takeIf { it > 0 }
-    fun rememberLocation(campusId: Long, buildingId: Long) {
-        selection.edit().putLong("campus", campusId).putLong("building-$campusId", buildingId).apply()
+    fun rememberLocation(campusId: Long, buildingId: Long?) {
+        val editor = selection.edit().putLong("campus", campusId)
+        if (buildingId != null) editor.putLong("building-$campusId", buildingId)
+        editor.apply()
+    }
+    fun preferredDate(): LocalDate? = selection.getString("date", null)?.let { date ->
+        runCatching { LocalDate.parse(date) }.getOrNull()
+    }
+    fun rememberDate(date: LocalDate) {
+        selection.edit().putString("date", date.toString()).apply()
     }
     private suspend inline fun <reified T> saved(name: String): T? = withContext(Dispatchers.IO) {
         runCatching { val file = File(metadata, name); require(file.length() in 1L..200_000L); OfficialClassroomParser.json.decodeFromString<T>(file.readText()) }.getOrNull()
@@ -66,8 +75,11 @@ class OfficialClassroomRepository(context: Context) : AutoCloseable {
     suspend fun savedBuildings(campus: Long): List<OfficialClassroomOption> = saved("buildings-$campus.json") ?: emptyList()
     suspend fun savedUnits(campus: Long): List<OfficialClassroomUnit> = saved("units-$campus.json") ?: emptyList()
     private suspend fun request(path: String, body: String? = null): String = transport.request(path, body)
+    internal suspend fun readCampuses(): List<OfficialClassroomOption> =
+        OfficialClassroomParser.campuses(request("/student/for-std/room-free"))
+
     suspend fun campuses(): List<OfficialClassroomOption> {
-        val result = OfficialClassroomParser.campuses(request("/student/for-std/room-free"))
+        val result = readCampuses()
         save("campuses.json", result)
         return result
     }

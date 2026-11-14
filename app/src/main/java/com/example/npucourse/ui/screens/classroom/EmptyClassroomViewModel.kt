@@ -3,6 +3,7 @@ package com.example.npucourse.ui.screens.classroom
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.npucourse.data.repository.OfficialClassroomRepository
+import com.example.npucourse.domain.auth.NwpuSession
 import com.example.npucourse.domain.classroom.*
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -37,12 +38,26 @@ data class EmptyClassroomUiState(
 )
 
 class EmptyClassroomViewModel(private val repository: OfficialClassroomRepository, private val preferredCampusName: String? = null) : ViewModel() {
-    private val state = MutableStateFlow(EmptyClassroomUiState())
+    private val state = MutableStateFlow(
+        EmptyClassroomUiState(date = (repository.preferredDate() ?: LocalDate.now(ZoneId.of("Asia/Shanghai"))).toString())
+    )
     val uiState = state.asStateFlow()
     private var work: Job? = null
     private var selectionVersion = 0
+    private var lastSessionGeneration = NwpuSession.events.value
+    private var lastRequestedQuery: OfficialClassroomQuery? = null
     init { reloadCatalog() }
-    fun reloadCatalog() {
+
+    fun onCampusSessionChanged(generation: Long) {
+        if (generation <= lastSessionGeneration || state.value.busy) return
+        lastSessionGeneration = generation
+        val query = queryOf()?.takeIf { it == lastRequestedQuery || state.value.loginSuggested }
+        reloadCatalog(query)
+    }
+
+    fun reloadCatalog() = reloadCatalog(recheck = null)
+
+    private fun reloadCatalog(recheck: OfficialClassroomQuery?) {
         if (state.value.busy) return
         selectionVersion++
         work = viewModelScope.launch {
@@ -50,20 +65,26 @@ class EmptyClassroomViewModel(private val repository: OfficialClassroomRepositor
             try {
                 val campuses = repository.campuses()
                 state.update { it.copy(campuses = campuses) }
-                val campus = state.value.campusId?.takeIf { id -> campuses.any { it.id == id } }
-                    ?: repository.preferredCampusId()?.takeIf { id -> campuses.any { it.id == id } }
-                    ?: campuses.firstOrNull { it.name == preferredCampusName }?.id ?: campuses.first().id
-                loadCampus(campus)
+                preferredCampus(campuses)?.let { loadCampus(it) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
                 if (com.example.npucourse.BuildConfig.DEBUG) android.util.Log.w("NpuClassroom", "catalogFailure=${failure.javaClass.simpleName}")
                 val saved = repository.savedCampuses()
                 state.update { it.copy(campuses = saved, loginSuggested = true, message = "未能连接教务，请登录后刷新；可查看已缓存的查询") }
-                val campus = state.value.campusId?.takeIf { id -> saved.any { it.id == id } } ?: saved.firstOrNull()?.id
-                if (campus != null) loadSavedCampus(campus)
+                preferredCampus(saved)?.let { loadSavedCampus(it) }
             } finally { state.update { it.copy(busy = false) } }
+            if (recheck != null && !state.value.loginSuggested && recheck == queryOf()) {
+                refresh(includeDay = false)
+            }
         }
     }
+    private fun preferredCampus(campuses: List<OfficialClassroomOption>): Long? {
+        val candidates = listOfNotNull(state.value.campusId, repository.preferredCampusId())
+        return candidates.firstOrNull { id -> campuses.any { it.id == id } }
+            ?: campuses.firstOrNull { it.name == preferredCampusName }?.id
+            ?: campuses.firstOrNull()?.id
+    }
+
     private suspend fun loadCampus(id: Long) {
         val previousBuilding = state.value.buildingId.takeIf { state.value.campusId == id }
         val previousSections = state.value.sections.takeIf { state.value.campusId == id }
@@ -74,7 +95,6 @@ class EmptyClassroomViewModel(private val repository: OfficialClassroomRepositor
         val building = (previousBuilding ?: repository.preferredBuildingId(id))?.takeIf { selected -> buildings.any { it.id == selected } } ?: buildings.firstOrNull()?.id
         val sections = previousSections?.filter { selected -> units.any { it.id == selected } }?.toSet()?.takeIf { it.isNotEmpty() } ?: defaultSections(units)
         state.update { it.copy(buildings = buildings, units = units, buildingId = building, sections = sections) }
-        if (building != null) repository.rememberLocation(id, building)
         showExactCache()
     }
     private suspend fun loadSavedCampus(id: Long) {
@@ -86,7 +106,7 @@ class EmptyClassroomViewModel(private val repository: OfficialClassroomRepositor
         showExactCache()
     }
     fun selectCampus(id: Long) {
-        if (state.value.busy || state.value.campuses.none { it.id == id }) return
+        if (state.value.busy || state.value.campusId == id || state.value.campuses.none { it.id == id }) return
         selectionVersion++
         work = viewModelScope.launch {
             state.update { it.copy(busy = true, message = null, loginSuggested = false) }
@@ -94,17 +114,19 @@ class EmptyClassroomViewModel(private val repository: OfficialClassroomRepositor
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { loadSavedCampus(id); state.update { it.copy(loginSuggested = true, message = "目录来自缓存，请登录后刷新") } }
             finally { state.update { it.copy(busy = false) } }
+            repository.rememberLocation(id, state.value.buildingId)
         }
     }
     fun selectBuilding(id: Long) {
-        if (state.value.busy || state.value.buildings.none { it.id == id }) return
+        if (state.value.busy || state.value.buildingId == id || state.value.buildings.none { it.id == id }) return
         state.value.campusId?.let { repository.rememberLocation(it, id) }
         state.update { it.copy(buildingId = id, snapshot = null, dayObservations = emptyMap(), message = null) }; showExactCache()
     }
-    fun selectDate(date: String) {
-        if (state.value.busy || runCatching { LocalDate.parse(date) }.isFailure) return
-        state.update { it.copy(date = date, sections = it.sections.ifEmpty {
-            ClassroomTimeSelection.currentOrNext(it.units, LocalDate.parse(date), LocalDateTime.now(ZoneId.of("Asia/Shanghai")))
+    fun selectDate(date: LocalDate) {
+        if (state.value.busy || state.value.date == date.toString()) return
+        repository.rememberDate(date)
+        state.update { it.copy(date = date.toString(), sections = it.sections.ifEmpty {
+            ClassroomTimeSelection.currentOrNext(it.units, date, LocalDateTime.now(ZoneId.of("Asia/Shanghai")))
         }, snapshot = null, dayObservations = emptyMap(), message = null) }; showExactCache()
     }
     fun toggleUnit(id: String) {
@@ -141,14 +163,22 @@ class EmptyClassroomViewModel(private val repository: OfficialClassroomRepositor
             if (version == selectionVersion) state.update { it.copy(snapshot = cached, dayObservations = day, fromCache = true) }
         }
     }
-    fun refresh() {
+    fun refresh() = refresh(includeDay = true)
+
+    private fun refresh(includeDay: Boolean) {
         if (state.value.busy) return
         val query = queryOf() ?: return
+        lastRequestedQuery = query
         val version = ++selectionVersion
         val unitIds = ClassroomTimeSelection.ordered(state.value.units).map { it.id }
         work = viewModelScope.launch {
-            state.update { it.copy(busy = true, batch = false, message = null, loginSuggested = false, snapshot = null, dayObservations = emptyMap(), completed = 0, total = unitIds.size) }
+            state.update { it.copy(busy = true, batch = false, message = null, loginSuggested = false, snapshot = null, dayObservations = emptyMap(), completed = 0, total = if (includeDay) unitIds.size else query.sections.size) }
             try {
+                if (!includeDay) {
+                    val snapshot = repository.query(query)
+                    if (version == selectionVersion) state.update { it.copy(snapshot = snapshot, fromCache = false, completed = query.sections.size) }
+                    return@launch
+                }
                 val complete = repository.queryDay(query, unitIds, onSelected = { snapshot ->
                     if (version == selectionVersion) state.update { it.copy(snapshot = snapshot, fromCache = false, completed = query.sections.size) }
                 }, onObservation = { id, observation ->

@@ -1,25 +1,15 @@
 package com.example.npucourse.ui.screens.campus
 
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.webkit.CookieManager
-import android.webkit.SslErrorHandler
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
+import android.net.Uri
 import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -48,14 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.data.repository.OfficialBusBookingRepository
 import com.example.npucourse.data.repository.OfficialBusBookingRepository.BookResult
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.campus.BusBookingJson
+import com.example.npucourse.ui.screens.importer.NwpuNativeLoginPanel
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -71,194 +61,279 @@ fun BusBookingScreen(onBack: () -> Unit) {
     val repository = remember { OfficialBusBookingRepository() }
     var browser by remember { mutableStateOf<WebView?>(null) }
     var studentNo by remember { mutableStateOf<String?>(null) }
-    var appointments by remember { mutableStateOf<List<BusBookingJson.Appointment>>(emptyList()) }
+    var appointments by remember { mutableStateOf<List<BusBookingJson.Appointment>?>(null) }
+    var appointmentError by remember { mutableStateOf<String?>(null) }
+    var ridesError by remember { mutableStateOf<String?>(null) }
     var routes by remember { mutableStateOf<List<BusBookingJson.Route>>(emptyList()) }
     var advanceDays by remember { mutableStateOf(2) }
     var selectedRoute by remember { mutableStateOf<BusBookingJson.Route?>(null) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
     var rides by remember { mutableStateOf<List<BusBookingJson.Ride>?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var ridesReload by remember { mutableStateOf(0) }
+    var writing by remember { mutableStateOf(false) }
+    var appointmentsLoading by remember { mutableStateOf(false) }
+    var appointmentJob by remember { mutableStateOf<Job?>(null) }
+    var ridesLoading by remember { mutableStateOf(false) }
+    var initializing by remember { mutableStateOf(false) }
+    var initializationJob by remember { mutableStateOf<Job?>(null) }
+    var pageGeneration by remember { mutableStateOf(0) }
+    var pageLoading by remember { mutableStateOf(true) }
+    var pageUrl by remember { mutableStateOf("") }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var verificationOpen by remember { mutableStateOf(false) }
+    var paymentOpen by remember { mutableStateOf(false) }
+    var showPaymentPage by remember { mutableStateOf(false) }
+    var loginSubmitted by remember { mutableStateOf(false) }
+    fun isBusy() = writing || appointmentsLoading || ridesLoading || initializing || pageLoading
+    val busy = isBusy()
     var message by remember { mutableStateOf<String?>(null) }
     // 提示语气：成功用主色、失败用错误色（红色会被理解成"出错了"）
     var noticeKind by remember { mutableStateOf(NoticeKind.ERROR) }
-    // 官方页只自动收起一次，避免用户登录/付款时页面被中途收缩
-    var autoCollapseDone by remember { mutableStateOf(false) }
-    var browserExpanded by remember { mutableStateOf(true) }
     var pendingRide by remember { mutableStateOf<BusBookingJson.Ride?>(null) }
     var cancelTarget by remember { mutableStateOf<BusBookingJson.Appointment?>(null) }
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
+    val isCasLogin = NwpuAuthPolicy.isCasPasswordPage(pageUrl)
+    val isCasVerification = NwpuAuthPolicy.isOfficialPage(pageUrl) &&
+        Uri.parse(pageUrl).host == "uis.nwpu.edu.cn"
+    val browserExpanded = !pageLoading && pageError == null &&
+        (verificationOpen || (paymentOpen && showPaymentPage && !isCasVerification))
+
+    fun clearSession() {
+        studentNo = null
+        appointments = null
+        routes = emptyList()
+        selectedRoute = null
+        rides = null
+        pendingRide = null
+        cancelTarget = null
+    }
+
+    fun showFailure(failure: Exception, fallback: String, mutation: Boolean = false) {
+        if (failure is OfficialBusBookingRepository.SessionRequiredException) clearSession()
+        val reason = failure.message ?: fallback
+        message = if (mutation && failure is IllegalStateException) {
+            "$reason。请先刷新“我的预约”确认状态。"
+        } else {
+            reason
+        }
+        noticeKind = if (mutation && failure is IllegalStateException) NoticeKind.PENDING else NoticeKind.ERROR
+    }
+
+    fun showAppointmentFailure(failure: Exception) {
+        if (failure is OfficialBusBookingRepository.SessionRequiredException) clearSession()
+        appointmentError = failure.message ?: "我的预约查询失败"
+    }
+
+    fun reconnect() {
+        val view = browser ?: return
+        verificationOpen = false
+        paymentOpen = false
+        showPaymentPage = false
+        view.hasPendingCampusPayment = false
+        loginSubmitted = false
+        message = null
+        view.loadUrl(OfficialBusBookingRepository.ENTRY_URL)
+    }
 
     fun loadAppointments() {
         val no = studentNo ?: return
         val view = browser ?: return
-        busy = true
-        scope.launch {
+        if (isBusy() || pageError != null) return
+        appointmentsLoading = true
+        appointmentError = null
+        val generation = pageGeneration
+        appointmentJob = scope.launch {
             try {
                 appointments = repository.myAppointments(view, no)
-                message = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                message = failure.message ?: "我的预约查询失败"
-                noticeKind = NoticeKind.ERROR
+                showAppointmentFailure(failure)
             } finally {
-                busy = false
-            }
-        }
-    }
-
-    fun loadRides() {
-        val no = studentNo ?: return
-        val route = selectedRoute ?: return
-        val view = browser ?: return
-        busy = true
-        rides = null
-        scope.launch {
-            try {
-                rides = repository.rides(view, no, selectedDate, route)
-                message = null
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                message = failure.message ?: "班次查询失败"
-                noticeKind = NoticeKind.ERROR
-            } finally {
-                busy = false
+                if (generation == pageGeneration) appointmentsLoading = false
             }
         }
     }
 
     fun onReady(view: WebView) {
-        if (!repository.isReady(view.url)) {
-            browserExpanded = true
-            return
-        }
-        scope.launch {
-            val no = runCatching { repository.studentNo(view) }.getOrNull()
-            if (no.isNullOrBlank()) {
-                browserExpanded = true
-                return@launch
-            }
-            studentNo = no
+        if (initializing || !repository.isReady(view.url)) return
+        initializing = true
+        appointmentError = null
+        val generation = pageGeneration
+        initializationJob = scope.launch {
             try {
+                val no = repository.studentNo(view) ?: throw OfficialBusBookingRepository.SessionRequiredException()
                 appointments = repository.myAppointments(view, no)
+                studentNo = no
+                view.reportCampusAuthentication()
                 val routeQuery = repository.routes(view, no)
                 routes = routeQuery.routes
                 advanceDays = routeQuery.advanceDays
-                if (selectedRoute == null) selectedRoute = routeQuery.routes.firstOrNull()
-                // 只自动收起一次：官方页里每次跳转（登录、付款）都会回调 onReady，
-                // 若无条件收起，用户正在操作/付款的页面会突然缩成 1dp —— "点着点着东西没了"。
-                if (!autoCollapseDone) {
-                    autoCollapseDone = true
-                    browserExpanded = false
-                }
+                selectedRoute = routes.firstOrNull { it.id == selectedRoute?.id } ?: routes.firstOrNull()
+                if (noticeKind == NoticeKind.ERROR) message = null
+                if (!paymentOpen) verificationOpen = false
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                message = failure.message ?: "校车服务初始化失败"
-                noticeKind = NoticeKind.ERROR
-                browserExpanded = true
+                if (appointments == null || failure is OfficialBusBookingRepository.SessionRequiredException) {
+                    showAppointmentFailure(failure)
+                } else {
+                    showFailure(failure, "校车线路查询失败")
+                }
+            } finally {
+                if (generation == pageGeneration) initializing = false
             }
         }
     }
 
     fun confirmBooking(ride: BusBookingJson.Ride) {
+        if (isBusy() || pageError != null || appointmentError != null || appointments == null) return
         val no = studentNo ?: return
         val view = browser ?: return
         pendingRide = null
-        busy = true
+        writing = true
         scope.launch {
             try {
                 when (repository.book(view, no, selectedDate, ride)) {
                     is BookResult.Confirmed -> { message = "预约成功，请按时乘车"; noticeKind = NoticeKind.SUCCESS }
-                    is BookResult.Pending -> { message = "订单已提交，请在“我的预约”中确认支付状态"; noticeKind = NoticeKind.SUCCESS }
+                    is BookResult.Pending -> { message = "订单已提交，请在“我的预约”中确认支付状态"; noticeKind = NoticeKind.PENDING }
                     is BookResult.NeedsPayment -> {
-                        message = "订单已创建，需要支付；请在下方官方页面完成支付"
-                        browserExpanded = true
+                        message = "订单已创建，请在“我的预约”中打开学校支付页"
+                        noticeKind = NoticeKind.SUCCESS
                     }
                 }
-                appointments = repository.myAppointments(view, no)
-                selectedRoute?.let { route -> rides = repository.rides(view, no, selectedDate, route) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                message = failure.message ?: "预约失败"
-                noticeKind = NoticeKind.ERROR
+                showFailure(failure, "预约失败", mutation = true)
             } finally {
-                busy = false
+                writing = false
+                if (studentNo != null && repository.isReady(view.url)) {
+                    loadAppointments()
+                    ridesReload++
+                }
             }
         }
     }
 
     fun confirmCancel(appointment: BusBookingJson.Appointment) {
+        if (isBusy() || pageError != null || appointmentError != null || appointments == null) return
         val no = studentNo ?: return
         val view = browser ?: return
         cancelTarget = null
-        busy = true
+        writing = true
         scope.launch {
             try {
                 message = repository.cancel(view, no, appointment)
                 noticeKind = NoticeKind.SUCCESS
-                appointments = repository.myAppointments(view, no)
-                selectedRoute?.let { route -> rides = repository.rides(view, no, selectedDate, route) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                message = failure.message ?: "取消预约失败"
-                noticeKind = NoticeKind.ERROR
+                showFailure(failure, "取消预约失败", mutation = true)
             } finally {
-                busy = false
+                writing = false
+                if (studentNo != null && repository.isReady(view.url)) {
+                    loadAppointments()
+                    ridesReload++
+                }
             }
         }
     }
 
-    LaunchedEffect(selectedDate, selectedRoute, studentNo) {
-        if (studentNo != null && selectedRoute != null && browser != null) loadRides()
+    LaunchedEffect(selectedDate, selectedRoute, studentNo, pageLoading, pageError, ridesReload) {
+        val no = studentNo ?: return@LaunchedEffect
+        val route = selectedRoute ?: return@LaunchedEffect
+        val view = browser ?: return@LaunchedEffect
+        if (pageLoading || pageError != null || !repository.isReady(view.url)) return@LaunchedEffect
+        ridesLoading = true
+        ridesError = null
+        rides = null
+        try {
+            rides = repository.rides(view, no, selectedDate, route)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (failure is OfficialBusBookingRepository.SessionRequiredException) clearSession()
+            ridesError = failure.message ?: "班次查询失败"
+        } finally {
+            ridesLoading = false
+        }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        Scaffold(
-            topBar = {
-                androidx.compose.material3.TopAppBar(
-                    title = { Text("校车预约") },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                    }
-                )
-            }
-        ) { padding ->
+    Scaffold(
+        topBar = {
+            androidx.compose.material3.TopAppBar(
+                title = { Text("校车预约") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(
-                Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (studentNo != null) "已连接校车预约服务（$studentNo）" else "校车预约服务（翱翔门户）",
+                                when {
+                                    pageLoading -> "正在打开校车预约服务…"
+                                    initializing -> "正在读取校车预约信息…"
+                                    pageError != null -> "校车预约服务未连接"
+                                    studentNo != null -> "已连接校车预约服务（$studentNo）"
+                                    loginSubmitted && isCasLogin -> "登录请求已提交。如需验证或查看登录结果，请打开学校验证页。"
+                                    isCasLogin -> "登录学校账号后即可查询和预约校车"
+                                    else -> "请完成学校验证，或重新连接校车预约服务。"
+                                },
                                 Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            TextButton(onClick = {
-                                // 只切换显隐，不要顺手重新加载页面：
-                                // 用户可能刚刚在页面里登录/付款，重载会把流程打断
-                                browserExpanded = !browserExpanded
-                            }) { Text(if (browserExpanded) "收起登录页" else "登录页") }
+                            if (paymentOpen) {
+                                TextButton(onClick = ::reconnect, enabled = !writing) { Text("返回预约") }
+                            } else if (studentNo == null || pageError != null || (routes.isEmpty() && noticeKind == NoticeKind.ERROR)) {
+                                TextButton(onClick = ::reconnect, enabled = !busy) { Text("重新连接") }
+                            }
                         }
                         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        pageError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
                         message?.let {
                             Text(
                                 (if (noticeKind == NoticeKind.SUCCESS) "✓ " else "") + it,
-                                color = if (noticeKind == NoticeKind.SUCCESS) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.error
+                                color = when (noticeKind) {
+                                    NoticeKind.SUCCESS -> MaterialTheme.colorScheme.primary
+                                    NoticeKind.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    NoticeKind.ERROR -> MaterialTheme.colorScheme.error
                                 },
                                 fontWeight = if (noticeKind == NoticeKind.SUCCESS) FontWeight.Bold else FontWeight.Normal,
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                        }
+                        if (isCasLogin && pageError == null) {
+                            NwpuNativeLoginPanel(
+                                browser = browser,
+                                loading = pageLoading,
+                                onSubmitted = { loginSubmitted = true },
+                                onError = { message = it; noticeKind = NoticeKind.ERROR },
+                                onLoginStarted = { message = null },
+                                onVerificationRequested = { verificationOpen = true },
+                            )
+                        }
+                        if (!pageLoading && pageError == null &&
+                            (verificationOpen || (studentNo == null && (!paymentOpen || isCasVerification)))
+                        ) {
+                            TextButton(onClick = { verificationOpen = !verificationOpen }) {
+                                Text(if (verificationOpen) "收起学校验证页" else "打开学校验证页")
+                            }
+                        }
+                        if (paymentOpen && !pageLoading && pageError == null && !isCasVerification && !showPaymentPage) {
+                            TextButton(onClick = { showPaymentPage = true }) { Text("继续查看学校支付页") }
                         }
                     }
                 }
@@ -267,14 +342,25 @@ fun BusBookingScreen(onBack: () -> Unit) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("我的预约", style = MaterialTheme.typography.titleMedium)
-                            if (appointments.isEmpty()) {
+                            val currentAppointments = appointments
+                            val appointmentStatus = when {
+                                pageLoading || initializing || appointmentsLoading -> "正在查询预约…"
+                                appointmentError != null -> "预约查询失败。$appointmentError" +
+                                    if (!currentAppointments.isNullOrEmpty()) "（下方为上次查询结果）" else ""
+                                pageError != null -> "学校服务未连接，暂时无法查询预约"
+                                currentAppointments == null -> "连接服务后显示"
+                                currentAppointments.isEmpty() -> "暂无预约"
+                                else -> null
+                            }
+                            if (appointmentStatus != null) {
                                 Text(
-                                    if (studentNo == null) "连接服务后显示" else "暂无预约",
+                                    appointmentStatus,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (appointmentError != null) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            appointments.forEach { appointment ->
+                            currentAppointments.orEmpty().forEach { appointment ->
 
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
@@ -291,18 +377,28 @@ fun BusBookingScreen(onBack: () -> Unit) {
                                     Text(appointment.boardingPoint, style = MaterialTheme.typography.bodySmall)
                                     Row {
                                         if (appointment.cancellable) {
-                                            TextButton(onClick = { cancelTarget = appointment }, enabled = !busy) { Text("取消预约") }
+                                            TextButton(onClick = { cancelTarget = appointment }, enabled = !busy && pageError == null && appointmentError == null) { Text("取消预约") }
                                         } else {
-                                            TextButton(onClick = {
-                                                browserExpanded = true
-                                                browser?.loadUrl(OfficialBusBookingRepository.ENTRY_URL)
-                                            }) { Text("去支付") }
+                                            TextButton(
+                                                enabled = !busy && !paymentOpen && pageError == null,
+                                                onClick = {
+                                                    val view = browser
+                                                    if (view != null && !isBusy() && !paymentOpen) {
+                                                        paymentOpen = true
+                                                        showPaymentPage = true
+                                                        view.hasPendingCampusPayment = true
+                                                        view.loadUrl(OfficialBusBookingRepository.ENTRY_URL)
+                                                    }
+                                                },
+                                            ) { Text("去支付") }
                                         }
                                     }
                                 }
                             }
                             if (studentNo != null) {
-                                TextButton(onClick = ::loadAppointments, enabled = !busy) { Text("刷新") }
+                                TextButton(onClick = ::loadAppointments, enabled = !busy && pageError == null) { Text("刷新预约") }
+                            } else if (appointmentError != null) {
+                                TextButton(onClick = ::reconnect, enabled = !busy) { Text("重新连接查询") }
                             }
                         }
                     }
@@ -312,9 +408,12 @@ fun BusBookingScreen(onBack: () -> Unit) {
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("预约班次", style = MaterialTheme.typography.titleMedium)
+                            ridesError?.let { error ->
+                                Text("班次查询失败。$error", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
                             if (studentNo == null) {
                                 Text(
-                                    "请先在下方完成登录/验证。预约开放时间以学校为准（每日 11:30 后开放后天车次）。",
+                                    "连接学校服务后可查询班次。",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -328,6 +427,7 @@ fun BusBookingScreen(onBack: () -> Unit) {
                                         FilterChip(
                                             selected = selectedDate == date,
                                             onClick = { selectedDate = date },
+                                            enabled = !writing && pageError == null,
                                             label = {
                                                 Text(
                                                     when (offset) {
@@ -340,18 +440,33 @@ fun BusBookingScreen(onBack: () -> Unit) {
                                         )
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     routes.forEach { route ->
                                         FilterChip(
                                             selected = selectedRoute?.id == route.id,
                                             onClick = { selectedRoute = route },
+                                            enabled = !writing && pageError == null,
                                             label = { Text(route.name) }
                                         )
                                     }
                                 }
+                                Text(
+                                    "${selectedDate.monthValue}月${selectedDate.dayOfMonth}日 · ${selectedRoute?.name ?: "请选择线路"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 val currentRides = rides
                                 if (currentRides == null) {
-                                    Text("正在查询班次…", style = MaterialTheme.typography.bodySmall)
+                                    if (ridesLoading || pageLoading) {
+                                        Text("正在查询班次…", style = MaterialTheme.typography.bodySmall)
+                                    } else if (selectedRoute != null) {
+                                        TextButton(onClick = { ridesReload++ }, enabled = !busy && pageError == null) {
+                                            Text("刷新班次")
+                                        }
+                                    }
                                 } else if (currentRides.isEmpty()) {
                                     Text(
                                         "该日期暂无可预约班次（未到开放时间的班次不会显示）",
@@ -366,12 +481,18 @@ fun BusBookingScreen(onBack: () -> Unit) {
                                     ) {
                                         Column(Modifier.weight(1f)) {
                                             Text(
-                                                ride.departTime,
+                                                "${ride.departTime} 出发",
                                                 style = MaterialTheme.typography.bodyLarge,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
+                                                if (ride.capacity > 0) "余位 ${ride.remaining} / 共 ${ride.capacity} 座" else "学校未返回座位数量",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (ride.open) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
                                                 listOfNotNull(
+                                                    ride.tip.ifBlank { null },
                                                     ride.cutoff.ifBlank { null },
                                                     ride.note.ifBlank { null }
                                                 ).joinToString(" · "),
@@ -380,10 +501,10 @@ fun BusBookingScreen(onBack: () -> Unit) {
                                             )
                                         }
                                         if (ride.open) {
-                                            Button(onClick = { pendingRide = ride }, enabled = !busy) { Text("预约") }
+                                            Button(onClick = { pendingRide = ride }, enabled = !busy && pageError == null && appointmentError == null) { Text("预约") }
                                         } else {
                                             Text(
-                                                "不可预约",
+                                                "暂不可约",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -395,22 +516,46 @@ fun BusBookingScreen(onBack: () -> Unit) {
                     }
                 }
             }
-        }
-
-        // 官方页面 WebView：常驻（高度可折叠）供登录、验证与支付；折叠时仍保留页面以执行接口请求。
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-        ) {
-            BusBookingBrowser(
-                url = OfficialBusBookingRepository.ENTRY_URL,
-                expanded = browserExpanded,
-                onBrowser = { browser = it },
-                onLoaded = { view ->
-                    CookieManager.getInstance().flush()
-                    onReady(view)
-                }
+            NwpuCampusServiceBrowser(
+                serviceKey = SERVICE_KEY_BUS,
+                entryUrl = OfficialBusBookingRepository.ENTRY_URL,
+                modifier = Modifier.fillMaxWidth().then(
+                    if (browserExpanded) Modifier.fillMaxHeight(0.56f) else Modifier.height(1.dp)
+                ),
+                isServicePage = repository::isReady,
+                allowPaymentNavigation = { paymentOpen && showPaymentPage },
+                allowSessionRefresh = !busy && pendingRide == null && cancelTarget == null && !verificationOpen && !paymentOpen,
+                onBrowser = {
+                    browser = it
+                    paymentOpen = it.hasPendingCampusPayment
+                },
+                onPageStarted = { url ->
+                    pageGeneration++
+                    initializationJob?.cancel()
+                    appointmentJob?.cancel()
+                    initializing = false
+                    appointmentsLoading = false
+                    pageUrl = url
+                    pageLoading = true
+                    pageError = null
+                    if (!repository.isReady(url)) {
+                        clearSession()
+                        appointmentError = null
+                        ridesError = null
+                    }
+                },
+                onPageLoaded = { view, url ->
+                    pageUrl = url
+                    pageLoading = false
+                    if (repository.isReady(url)) {
+                        loginSubmitted = false
+                        onReady(view)
+                    }
+                },
+                onPageFailure = {
+                    pageLoading = false
+                    pageError = if (paymentOpen) "$it。若已付款，请先返回预约列表确认。" else it
+                },
             )
         }
     }
@@ -418,15 +563,15 @@ fun BusBookingScreen(onBack: () -> Unit) {
     pendingRide?.let { ride ->
         AlertDialog(
             onDismissRequest = { pendingRide = null },
-            title = { Text("确认预约") },
+            title = { Text("核对校车预约") },
             text = {
                 Text(
-                    "${selectedRoute?.name ?: ""} · ${ride.departTime}\n" +
-                        "${selectedDate} 费用 ${selectedRoute?.studentCharge ?: ""} 元，确认提交预约？"
+                    "${selectedRoute?.name ?: ""}\n${selectedDate} · ${ride.departTime} 出发\n" +
+                        "费用 ${selectedRoute?.studentCharge ?: ""} 元，确认后提交此班次。"
                 )
             },
             confirmButton = {
-                TextButton(onClick = { confirmBooking(ride) }) { Text("预约") }
+                TextButton(onClick = { confirmBooking(ride) }, enabled = !busy && pageError == null) { Text("确认提交预约") }
             },
             dismissButton = {
                 TextButton(onClick = { pendingRide = null }) { Text("取消") }
@@ -439,72 +584,10 @@ fun BusBookingScreen(onBack: () -> Unit) {
             onDismissRequest = { cancelTarget = null },
             title = { Text("取消预约") },
             text = { Text("确认取消 ${appointment.origin} → ${appointment.destination}（${appointment.departText}）的预约？") },
-            confirmButton = { TextButton(onClick = { confirmCancel(appointment) }) { Text("确认取消") } },
-            dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text("保留") } }
-        )
-    }
-}
-
-@Composable
-private fun BusBookingBrowser(
-    url: String,
-    expanded: Boolean,
-    onBrowser: (WebView?) -> Unit,
-    onLoaded: (WebView) -> Unit,
-) {
-    val height = if (expanded) 420.dp else 1.dp
-    Column(Modifier.fillMaxWidth()) {
-        // 展开的官方页对新手就是"一张挤在一起的网页"：说清它是什么、要做什么
-        if (expanded) {
-            Text(
-                "这里是学校官方页面：请用学号+密码完成登录，登录成功后本页会自动收起",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
-        }
-        AndroidView(
-        factory = { context ->
-            // 常驻 WebView 池：校车 CAS 会话跨进程存活，避免重复登录
-            val reused = NwpuWebViewPool.peek(SERVICE_KEY_BUS) != null
-            NwpuWebViewPool.obtain(context, SERVICE_KEY_BUS, url).also { view ->
-                view.webViewClient = object : WebViewClient() {
-                    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                    }
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                        NwpuWebViewPool.shouldInterceptNavigation(view, request)
-                    override fun onPageFinished(view: WebView, url: String) {
-                        if (view.url != url) return
-                        if (NwpuAuthPolicy.isCasPasswordPage(url)) {
-                            val guard = context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() }
-                            view.evaluateJavascript(guard, null)
-                        }
-                        CookieManager.getInstance().flush()
-                        onLoaded(view)
-                    }
-                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                        // WAF 挑战会先返回 412 再自动重载；页面状态由 onLoaded 兜底刷新。
-                    }
-                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    }
-                    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
-                        handler.cancel()
-                    }
-                }
-                onBrowser(view)
-                // 复用缓存实例时没有新的 onPageFinished：主动补一次，避免会话状态永远不刷新
-                if (reused) {
-                    view.post {
-                        CookieManager.getInstance().flush()
-                        onLoaded(view)
-                    }
-                }
-            }
+            confirmButton = {
+                TextButton(onClick = { confirmCancel(appointment) }, enabled = !busy && pageError == null) { Text("确认取消") }
             },
-            modifier = Modifier.fillMaxWidth().height(height).heightIn(min = 1.dp),
+            dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text("保留") } }
         )
     }
 }

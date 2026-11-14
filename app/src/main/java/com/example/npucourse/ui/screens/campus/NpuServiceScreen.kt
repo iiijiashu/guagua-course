@@ -17,6 +17,8 @@ import androidx.compose.material.icons.outlined.Chair
 import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -24,8 +26,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,9 +39,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.npucourse.domain.campus.BusDirection
+import com.example.npucourse.domain.campus.CampusChannel
+import com.example.npucourse.domain.campus.CampusChannelState
 import com.example.npucourse.domain.campus.NpuBusSchedule
+import com.example.npucourse.domain.auth.NwpuSession
 import com.example.npucourse.domain.school.SchoolFeatures
+import com.example.npucourse.ui.screens.importer.NwpuLoginDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -51,6 +60,7 @@ private val HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
 @Composable
 fun NpuServiceScreen(
     features: SchoolFeatures,
+    campusStatuses: StateFlow<Map<CampusChannel, CampusChannelState>>,
     onBack: () -> Unit,
     onOpenBusSchedule: () -> Unit,
     onOpenBusBooking: () -> Unit,
@@ -62,6 +72,11 @@ fun NpuServiceScreen(
     onOpenParcels: () -> Unit,
 ) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
+    var showLogin by remember { mutableStateOf(false) }
+    var showStatuses by remember { mutableStateOf(false) }
+    val verifiedThisRun by NwpuSession.verifiedThisRun.collectAsState()
+    val statuses by campusStatuses.collectAsState()
+    if (showLogin) NwpuLoginDialog(onDismiss = { showLogin = false }, onAuthenticated = { showLogin = false })
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000)
@@ -83,6 +98,48 @@ fun NpuServiceScreen(
             Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("西工大统一身份认证", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            if (verifiedThisRun) "已完成统一身份验证。各渠道在后台核验连接。"
+                            else "登录后在后台核验所有校园渠道。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (verifiedThisRun && statuses.isNotEmpty()) {
+                            val checked = statuses.count { it.value != CampusChannelState.Checking }
+                            val ready = statuses.count { it.value == CampusChannelState.Ready }
+                            Text("已核验 $checked/${CampusChannel.entries.size} 个渠道", style = MaterialTheme.typography.titleSmall)
+                            Text("可用 $ready · 待处理 ${checked - ready}", style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { showStatuses = !showStatuses }) {
+                                    Text(if (showStatuses) "收起渠道状态" else "查看渠道状态")
+                                }
+                                TextButton(onClick = NwpuSession::recheckChannels, enabled = checked == statuses.size) {
+                                    Text("刷新渠道")
+                                }
+                            }
+                            if (showStatuses) {
+                                for (channel in CampusChannel.entries) {
+                                    val status = statuses[channel] ?: continue
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(channel.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                        Text(status.label, style = MaterialTheme.typography.bodySmall,
+                                            color = if (status == CampusChannelState.Ready) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                        Button(onClick = { showLogin = true }) { Text(if (verifiedThisRun) "重新检查登录" else "登录校园账号") }
+                    }
+                }
+            }
             item {
                 Card(Modifier.fillMaxWidth().clickable(onClick = onOpenBusSchedule)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -132,19 +189,19 @@ fun NpuServiceScreen(
                     ServiceRow(
                         Icons.Outlined.DirectionsBus,
                         "校车预约",
-                        "查班次余票、订票、取消，登录一次即可",
+                        "查余票和我的预约",
                         onOpenBusBooking
                     )
                     ServiceRow(
                         Icons.Outlined.MeetingRoom,
                         "研修间预约",
-                        "图书馆研讨间，可约 1-4 人或 4-8 人，支持取消",
+                        "查可约时段和人数要求",
                         onOpenIcSpace
                     )
                     ServiceRow(
                         Icons.Outlined.Chair,
                         "座位预约",
-                        "自修室、静音仓空位，选时段直接约",
+                        "按位置和时段查自修室、静音仓",
                         onOpenIcSeat
                     )
                     if (features.officialClassrooms) {
@@ -171,7 +228,7 @@ fun NpuServiceScreen(
                     ServiceRow(
                         Icons.Outlined.LocalShipping,
                         "菜鸟裹裹",
-                        "取件码与驿站信息",
+                        "取件码、驿站信息与淘宝身份码",
                         onOpenParcels
                     )
                 }
