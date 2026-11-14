@@ -3,6 +3,7 @@ package com.example.npucourse.domain.auth
 import java.net.URI
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Credential submission is narrower than ordinary official-page navigation. */
 object NwpuAuthPolicy {
@@ -37,6 +38,13 @@ object NwpuAuthPolicy {
             uri.port in listOf(-1, 443) && uri.rawUserInfo == null && uri.path == "/cas/login"
     }.getOrDefault(false)
 
+    fun isJwxtSsoReturn(url: String): Boolean = runCatching {
+        val uri = URI(url)
+        uri.scheme == "https" && uri.host == "jwxt.nwpu.edu.cn" &&
+            uri.port in listOf(-1, 443) && uri.rawUserInfo == null &&
+            uri.rawPath in setOf("/student", "/student/", "/student/home", "/student/sso-login")
+    }.getOrDefault(false)
+
     fun isOfficialPage(url: String): Boolean = runCatching {
         val uri = URI(url)
         uri.scheme == "https" && uri.port in listOf(-1, 443) && uri.rawUserInfo == null &&
@@ -47,6 +55,29 @@ object NwpuAuthPolicy {
 /** Cookies stay in WebView; this event contains no account, token or cookie. */
 object NwpuSession {
     private val generation = MutableStateFlow(0L)
+    private val verified = MutableStateFlow(false)
+    private val statusRefresh = MutableStateFlow<Long?>(null)
+    private val accountRevision = MutableStateFlow(0L)
+    private val refreshSequence = java.util.concurrent.atomic.AtomicLong()
     val events = generation.asStateFlow()
-    fun authenticated() { generation.value = generation.value + 1 }
+    val verifiedThisRun = verified.asStateFlow()
+    val statusRefreshRequests = statusRefresh.asStateFlow()
+    val accountChanges = accountRevision.asStateFlow()
+    fun authenticated() {
+        verified.value = true
+        generation.update { it + 1 }
+        statusRefresh.value = refreshSequence.incrementAndGet()
+    }
+
+    fun recheckChannels() {
+        if (verified.value) statusRefresh.value = refreshSequence.incrementAndGet()
+    }
+
+    fun signedOut() {
+        statusRefresh.value = null
+        verified.value = false
+        accountRevision.update { it + 1 }
+    }
+
+    fun networkAccountChanged() { accountRevision.update { it + 1 } }
 }

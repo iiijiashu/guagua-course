@@ -1,8 +1,8 @@
 package com.example.npucourse.data.auth
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.ViewGroup
@@ -14,11 +14,13 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.ValueCallback
 import android.webkit.WebView
-import android.webkit.RenderProcessGoneDetail
 import android.webkit.JsResult
 import android.webkit.WebChromeClient
-import android.webkit.WebViewClient
+import com.example.npucourse.data.preferences.CampusLifeStore
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
+import com.example.npucourse.domain.auth.NwpuSession
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * 长驻 WebView 池：每个学校服务域一个独立 WebView 实例，应用生命周期内复用。
@@ -37,31 +39,9 @@ import com.example.npucourse.domain.auth.NwpuAuthPolicy
 object NwpuWebViewPool {
 
     private val webViews = mutableMapOf<String, WebView>()
+    private val discardedViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
 
-    /**
-     * 文件选择启动器：由 MainActivity 用 ActivityResultContracts 注册后塞进来。
-     * （ActivityResult launcher 必须挂在 Activity 生命周期上，池是单例拿不到。）
-     * 未注册时 onShowFileChooser 返回 false —— 页面的文件选择不可用，但不崩。
-     */
-    @Volatile
-    var chooserLauncher: androidx.activity.result.ActivityResultLauncher<android.content.Intent>? = null
-
-    /** 网页文件选择的回调（等系统文件选择器返回后回传）。 */
-    @Volatile
-    private var fileChooserCallback: ValueCallback<Array<android.net.Uri>>? = null
-
-    /** 系统文件选择器返回结果时，由 MainActivity 调用。 */
-    fun onFileChooserResult(resultCode: Int, data: android.content.Intent?) {
-        val callback = fileChooserCallback
-        fileChooserCallback = null
-        val uris: Array<android.net.Uri>? =
-            if (resultCode == android.app.Activity.RESULT_OK && data?.data != null) {
-                arrayOf(data.data!!)
-            } else {
-                null // 用户取消也必须回传 null，否则网页侧永远在等
-            }
-        callback?.onReceiveValue(uris)
-    }
+    private val externalSchemes = setOf("http", "https", "alipay", "alipays", "weixin")
 
     /**
      * 取出（或创建）一个常驻 WebView。
@@ -81,6 +61,7 @@ object NwpuWebViewPool {
         serviceKey: String,
         homeUrl: String,
         desktopUserAgent: Boolean = false,
+        loadHome: Boolean = true,
     ): WebView {
         webViews[serviceKey]?.let { existing ->
             // 复用实例：先从旧父容器里摘下来，否则重新挂到新的 AndroidView 会抛
@@ -88,7 +69,7 @@ object NwpuWebViewPool {
             (existing.parent as? ViewGroup)?.removeView(existing)
             return existing
         }
-        return createWebView(context.applicationContext, homeUrl, desktopUserAgent).also { created ->
+        return createWebView(context.applicationContext, homeUrl, desktopUserAgent, loadHome).also { created ->
             webViews[serviceKey] = created
         }
     }
@@ -105,8 +86,9 @@ object NwpuWebViewPool {
      *
      * @return true 表示已由外部 App 接管；false 表示没有可用应用，交给 WebView 自己加载。
      */
-    fun openExternally(view: WebView, uri: Uri): Boolean = runCatching {
+    private fun openExternally(view: WebView, uri: Uri): Boolean = runCatching {
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         view.context.startActivity(intent)
@@ -115,18 +97,21 @@ object NwpuWebViewPool {
 
     /**
      * 统一的主框架跳转策略：学校域名放行；其它域名先尝试外部打开，
-     * 没有可用应用时返回 false 让 WebView 自己渲染（绝不静默丢弃）。
+     * 普通网页和校园支付协议可交给外部应用，其它协议直接拦截。
      */
     fun shouldInterceptNavigation(view: WebView, request: WebResourceRequest): Boolean {
         if (!request.isForMainFrame) return false
         if (NwpuAuthPolicy.isOfficialPage(request.url.toString())) return false
-        return openExternally(view, request.url)
+        val uri = request.url.normalizeScheme()
+        if (uri.scheme !in externalSchemes) return true
+        return openExternally(view, uri)
     }
 
     private fun createWebView(
         context: Context,
         homeUrl: String,
         desktopUserAgent: Boolean,
+        loadHome: Boolean,
     ): WebView = WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -155,7 +140,7 @@ object NwpuWebViewPool {
         CookieManager.getInstance().setAcceptCookie(true)
         // 学校门户/认证中心大量使用 iframe 做静默登录，禁止第三方 cookie 会让会话读不到（401）
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-        webViewClient = object : WebViewClient() {
+        webViewClient = object : NwpuWebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {}
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -182,23 +167,17 @@ object NwpuWebViewPool {
                 handler.cancel()
             }
 
-            // 渲染进程被系统回收时，默认行为是"连宿主进程一起杀掉"（用户看到闪退）。
-            // 这里返回 true 表示我们自己处理：丢掉这个实例，下次进入自然重建。
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
-                val keys = webViews.filterValues { it === view }.keys.toList()
-                keys.forEach { webViews.remove(it) }
-                runCatching {
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    view.destroy()
-                }
-                return true
-            }
         }
         // WebChromeClient 必须有：没有它时网页里的 alert/confirm 一律按"取消"处理 ——
         // 收银台"确认支付?"点确定等于取消，用户会以为支付失败了；文件选择/下载也全哑。
         webChromeClient = object : WebChromeClient() {
             override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
-                android.app.AlertDialog.Builder(context)
+                val activity = attachedWebActivity(view)?.takeUnless { it.isFinishing || it.isDestroyed }
+                if (activity == null) {
+                    result.cancel()
+                    return true
+                }
+                android.app.AlertDialog.Builder(activity)
                     .setMessage(message)
                     .setPositiveButton("知道了") { _, _ -> result.confirm() }
                     .setOnCancelListener { result.cancel() }
@@ -207,7 +186,12 @@ object NwpuWebViewPool {
             }
 
             override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
-                android.app.AlertDialog.Builder(context)
+                val activity = attachedWebActivity(view)?.takeUnless { it.isFinishing || it.isDestroyed }
+                if (activity == null) {
+                    result.cancel()
+                    return true
+                }
+                android.app.AlertDialog.Builder(activity)
                     .setMessage(message)
                     .setPositiveButton("确定") { _, _ -> result.confirm() }
                     .setNegativeButton("取消") { _, _ -> result.cancel() }
@@ -220,42 +204,37 @@ object NwpuWebViewPool {
                 view: WebView,
                 filePathCallback: ValueCallback<Array<android.net.Uri>>,
                 fileChooserParams: FileChooserParams,
-            ): Boolean {
-                val launcher = chooserLauncher ?: return false
-                return runCatching {
-                    fileChooserCallback = filePathCallback
-                    launcher.launch(fileChooserParams.createIntent())
-                    true
-                }.getOrElse {
-                    fileChooserCallback = null
-                    false
-                }
-            }
+            ): Boolean = (attachedWebActivity(view) as? NwpuWebFileChooserHost)
+                ?.chooseWebFiles(view, filePathCallback, fileChooserParams) ?: false
         }
-        // 门户里导出发票/成绩单等下载请求交给系统下载管理器（之前点了毫无反应）
+        // 受保护文件由当前页面的 Activity 下载并交给系统文档选择器保存。
         setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            runCatching {
-                val request = android.app.DownloadManager.Request(android.net.Uri.parse(url)).apply {
-                    addRequestHeader("User-Agent", userAgent)
-                    setMimeType(mimeType)
-                    setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                }
-                val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
-                manager.enqueue(request)
+            if (url != null) {
+                (attachedWebActivity(this) as? NwpuWebDownloadHost)
+                    ?.downloadCampusDocument(this, url, userAgent, contentDisposition, mimeType)
             }
         }
-        loadUrl(homeUrl)
+        if (loadHome) loadUrl(homeUrl)
     }
 
     /** 该服务 WebView 是否存在（不新建）。 */
     fun peek(serviceKey: String): WebView? = webViews[serviceKey]
 
+    /** Idempotent for pooled and standalone views, including AndroidView's later onRelease. */
+    fun discard(view: WebView) {
+        if (!discardedViews.add(view)) return
+        webViews.entries.removeAll { it.value === view }
+        runCatching { (attachedWebActivity(view) as? NwpuWebFileChooserHost)?.cancelWebFileSelection(view) }
+        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+        // A dead renderer cannot be reloaded or have its history queried.
+        runCatching { view.destroy() }
+    }
+
+    fun isDiscarded(view: WebView): Boolean = view in discardedViews
+
     /** 仅在退出账号等明确操作时清理单个服务会话；常规使用不调用。 */
     fun clearService(serviceKey: String) {
-        webViews.remove(serviceKey)?.let { view ->
-            (view.parent as? ViewGroup)?.removeView(view)
-            view.destroy()
-        }
+        webViews[serviceKey]?.let(::discard)
     }
 
     /** 清理全部服务会话（用于"退出登录"或内存紧张时释放渲染进程）。 */
@@ -270,6 +249,8 @@ object NwpuWebViewPool {
      * 直接就能看到上一个学生的预约、余额和订单。
      */
     fun logoutAll(context: Context) {
+        CampusLifeStore(context).invalidateNetworkAccount()
+        NwpuSession.signedOut()
         val cookies = CookieManager.getInstance()
         runCatching {
             cookies.removeAllCookies(null)

@@ -5,13 +5,20 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.net.Uri
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,12 +26,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.CalendarViewWeek
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,10 +59,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.toRoute
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.navDeepLink
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.npucourse.data.auth.NwpuWebFileChooser
+import com.example.npucourse.data.auth.NwpuWebFileChooserHost
+import com.example.npucourse.data.auth.NwpuWebDownload
+import com.example.npucourse.data.auth.NwpuWebDownloadHost
 import com.example.npucourse.data.cainiao.CainiaoRepository
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
@@ -91,20 +110,36 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloadHost {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
             (application as NpuCourseApp).reminderCoordinator.requestReconcile()
         }
 
-    // 网页里的文件选择（门户上传材料等）：launcher 必须在 Activity 生命周期上注册
+    private val webFileChooser: NwpuWebFileChooser by viewModels()
     private val webFileChooserLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            com.example.npucourse.data.auth.NwpuWebViewPool.chooserLauncher = null
-            // 结果回传给发起选择的 WebView 由 FileChooserParams 处理，这里仅转发
-            com.example.npucourse.data.auth.NwpuWebViewPool.onFileChooserResult(result.resultCode, result.data)
+            webFileChooser.complete(this, result.resultCode, result.data)
         }
+
+    override fun chooseWebFiles(
+        view: WebView,
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams,
+    ): Boolean = webFileChooser.open(webFileChooserLauncher, view, callback, params)
+
+    override fun cancelWebFileSelection(view: WebView) = webFileChooser.cancelFor(view)
+
+    private val webDownload: NwpuWebDownload by viewModels()
+    private val webDownloadLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            webDownload.complete(this, result.resultCode, result.data)
+        }
+
+    override fun downloadCampusDocument(
+        view: WebView, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?,
+    ) = webDownload.begin(this, webDownloadLauncher, view, url, userAgent, contentDisposition, mimeType)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -175,10 +210,50 @@ class MainActivity : ComponentActivity() {
                     val activeSemester by semesterRepo.currentSemester.collectAsState(initial = null)
                     val schoolFeatures = com.example.npucourse.domain.school.SchoolFeatures.forSchool(activeSemester?.schoolId)
                     val navController = rememberNavController()
+                    val backStackEntry by navController.currentBackStackEntryAsState()
+                    val destination = backStackEntry?.destination
+                    val onToday = destination?.hasRoute<Screen.Today>() == true
+                    val onTimetable = destination?.hasRoute<Screen.Timetable>() == true
+                    val onClassrooms = destination?.hasRoute<Screen.EmptyClassroom>() == true
+                    fun openTab(screen: Screen) {
+                        navController.navigate(screen) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
 
+                    Scaffold(
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        bottomBar = {
+                            if (onToday || onTimetable || (onClassrooms && schoolFeatures.officialClassrooms)) {
+                                NavigationBar {
+                                    NavigationBarItem(
+                                        selected = onToday,
+                                        onClick = { if (!onToday) openTab(Screen.Today) },
+                                        icon = { Icon(Icons.Outlined.Today, contentDescription = null) },
+                                        label = { Text("今天") }
+                                    )
+                                    NavigationBarItem(
+                                        selected = onTimetable,
+                                        onClick = { if (!onTimetable) openTab(Screen.Timetable) },
+                                        icon = { Icon(Icons.Outlined.CalendarViewWeek, contentDescription = null) },
+                                        label = { Text("课表") }
+                                    )
+                                    if (schoolFeatures.officialClassrooms) NavigationBarItem(
+                                        selected = onClassrooms,
+                                        onClick = { if (!onClassrooms) openTab(Screen.EmptyClassroom) },
+                                        icon = { Icon(Icons.Outlined.MeetingRoom, contentDescription = null) },
+                                        label = { Text("空教室") }
+                                    )
+                                }
+                            }
+                        }
+                    ) { padding ->
                     NavHost(
                         navController = navController,
-                        startDestination = Screen.Timetable
+                        startDestination = Screen.Today,
+                        modifier = Modifier.padding(padding).consumeWindowInsets(padding)
                     ) {
                         // 1. 课表主网格视图
                         composable<Screen.Timetable> {
@@ -196,15 +271,11 @@ class MainActivity : ComponentActivity() {
                             TimetableScreen(
                                 viewModel = screenViewModel,
                                 onNavigateToImport = { navController.navigate(Screen.Importer) },
-                                onNavigateToClassroom = {
-                                    if (schoolFeatures.officialClassrooms) navController.navigate(Screen.EmptyClassroom)
-                                },
                                 onNavigateToExam = { navController.navigate(Screen.Exam) },
                                 onNavigateToGroupFreeTime = {
                                     navController.navigate(Screen.GroupFreeTime)
                                 },
                                 onNavigateToSettings = { navController.navigate(Screen.Settings) },
-                                onNavigateToToday = { navController.navigate(Screen.Today) },
                                 onNavigateToServices = {
                                     // 不再按学校能力静默拦截：点了就要有反应，
                                     // 否则用户看到的是"点了没反应"（等于功能不存在）
@@ -246,8 +317,7 @@ class MainActivity : ComponentActivity() {
                             )
                             TodayScreen(
                                 viewModel = screenViewModel,
-                                onBack = { navController.popBackStack() },
-                                onNavigateToTimetable = { navController.popBackStack() }
+                                onNavigateToTimetable = { openTab(Screen.Timetable) }
                             )
                         }
 
@@ -278,10 +348,9 @@ class MainActivity : ComponentActivity() {
                             )
                             EmptyClassroomScreen(
                                 viewModel = screenViewModel,
-                                onBack = { navController.popBackStack() },
-                                onOpenAcademicSystem = {
-                                    navController.navigate(Screen.Importer)
-                                }
+                                onBack = if (navController.previousBackStackEntry?.destination?.hasRoute<Screen.NpuService>() == true) {
+                                    { navController.popBackStack() }
+                                } else null
                             )
                         }
 
@@ -356,6 +425,7 @@ class MainActivity : ComponentActivity() {
                             // 点进来就必须有东西看（各服务内部会自己要求学校账号登录）
                             NpuServiceScreen(
                                 features = schoolFeatures,
+                                campusStatuses = app.campusStatuses,
                                 onBack = { navController.popBackStack() },
                                 onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
                                 onOpenBusBooking = { navController.navigate(Screen.BusBooking) },
@@ -431,6 +501,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    }
                     if (showReminderPrompt) {
                         AlertDialog(
                             onDismissRequest = { showReminderPrompt = false; markNotificationPermissionAsked() },

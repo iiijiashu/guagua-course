@@ -6,6 +6,8 @@ import androidx.work.Configuration
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.example.npucourse.data.auth.NwpuWebDownload
+import com.example.npucourse.data.auth.CampusStatusChecks
 import com.example.npucourse.data.local.AppDatabase
 import com.example.npucourse.data.migration.LegacyV3Importer
 import com.example.npucourse.data.migration.LegacyV3MigrationStatus
@@ -17,6 +19,8 @@ import com.example.npucourse.data.repository.ClassroomRepository
 import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.SemesterRepository
+import com.example.npucourse.domain.auth.NwpuSession
+import com.example.npucourse.domain.campus.CampusChannelRefresh
 import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.notification.CourseAlarmReceiver
@@ -38,6 +42,9 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 class NpuCourseApp : Application(), Configuration.Provider {
+
+    private val campusRefresh by lazy { CampusChannelRefresh(CampusStatusChecks(this)::check) }
+    val campusStatuses get() = campusRefresh.statuses
 
     lateinit var database: AppDatabase
     lateinit var courseRepository: CourseRepository
@@ -78,6 +85,7 @@ class NpuCourseApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        applicationScope.launch { campusRefresh.observe(NwpuSession.statusRefreshRequests) }
         database = AppDatabase.getInstance(this)
         courseRepository = CourseRepository(database.courseDao())
         courseOverrideRepository = CourseOverrideRepository(database.courseOverrideDao())
@@ -128,6 +136,7 @@ class NpuCourseApp : Application(), Configuration.Provider {
         applicationScope.launch {
             var upgradeStatus = LegacyUpgradeStatus()
             try {
+                NwpuWebDownload.discardInterruptedDownloads(this@NpuCourseApp)
                 upgradeStatus = upgradeStatus.copy(
                     alarms = LegacyAlarmCleaner.cleanup(this@NpuCourseApp)
                 )
