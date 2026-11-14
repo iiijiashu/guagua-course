@@ -73,6 +73,7 @@ fun ParcelCenterScreen(
     onOpenScan: () -> Unit,
     onOpenIdentityCode: () -> Unit,
     onOpenCainiaoApp: () -> Unit,
+    onOpenBind: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
@@ -104,7 +105,7 @@ fun ParcelCenterScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
                 ) {
                     if (!state.bound) {
-                        item { BindPromptCard(viewModel) }
+                        item { BindPromptCard(onBind = onOpenBind, onRecheck = { viewModel.refresh() }) }
                     }
                     state.error?.let { message ->
                         item { ErrorCard(message) { viewModel.refresh() } }
@@ -201,18 +202,21 @@ fun ParcelCenterScreen(
 }
 
 @Composable
-private fun BindPromptCard(viewModel: ParcelCenterViewModel) {
+private fun BindPromptCard(onBind: () -> Unit, onRecheck: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
             Text("绑定淘宝账号后自动同步菜鸟包裹", style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(6.dp))
             Text(
-                "未绑定也能用：扫码或手动录入运单号即可跟踪柜机件。绑定入口在设置页的「菜鸟包裹」。",
+                "未绑定也能用：扫码或手动录入运单号即可跟踪柜机件。绑定后可自动同步菜鸟驿站的件与取件码。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
-            Button(onClick = { viewModel.refresh() }) { Text("检查绑定状态") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onBind) { Text("去绑定淘宝账号") }
+                TextButton(onClick = onRecheck) { Text("已绑定，重新检查") }
+            }
         }
     }
 }

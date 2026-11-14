@@ -413,7 +413,8 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                 onNavigateToShare = { navController.navigate(Screen.ShareExport) },
                                 // 设置页的"校园生活"已无条件显示，这里不能再静默拦截（否则是死点击）
                                 onNavigateToCampusLife = { navController.navigate("campus-life") },
-                                onNavigateToCainiao = { navController.navigate(Screen.ParcelCenter) }
+                                // 设置里的「菜鸟包裹」是绑定/解绑管理入口，保持指向原菜鸟页
+                                onNavigateToCainiao = { navController.navigate(Screen.CainiaoParcels) }
                             )
                         }
 
@@ -469,6 +470,8 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                         startActivity(packageManager.getLaunchIntentForPackage("com.cainiao.wireless"))
                                     }
                                 },
+                                // 绑定/解绑在菜鸟页完成（淘宝 WebView 登录），不能指回包裹中心自身。
+                                onOpenBind = { navController.navigate(Screen.CainiaoParcels) },
                             )
                         }
 
