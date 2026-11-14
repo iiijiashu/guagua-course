@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
 import {randomBytes,createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto';
+import {isIP} from 'node:net';
 import {createSqliteStorage,validateState,DEFAULT_LIMITS,envLimitOverrides} from './state.mjs';
 export {validateState,DEFAULT_LIMITS,emptyState,envLimitOverrides} from './state.mjs';
 const DAY=86400000,MAX_BODY=262144,HEALTH_TTL=30000;
@@ -9,6 +10,33 @@ const hash=value=>createHash('sha256').update(value).digest('hex');
 const hashEqual=(a,b)=>{const x=Buffer.from(a,'hex'),y=Buffer.from(b,'hex');return x.length===y.length&&timingSafeEqual(x,y);};
 class HttpError extends Error {constructor(status,code){super(code);this.status=status;this.code=code;}}
 const fail=(status,code)=>{throw new HttpError(status,code);};
+const rateBucket=(windowMs=60000,maxKeys=10000)=>({windowMs,maxKeys,counters:new Map(),nextExpiry:Infinity});
+function rateLimited(remainingMs){
+ const error=new HttpError(429,'RATE_LIMITED');
+ error.retryAfter=Math.max(1,Math.ceil(remainingMs/1000));
+ throw error;
+}
+function limit(bucket,key,max,time){
+ const {counters,windowMs,maxKeys}=bucket;
+ let counter=counters.get(key);
+ if(!counter&&counters.size>=maxKeys){
+  // Keep existing clients' counters and quotas intact when admission is full.
+  if(time>=bucket.nextExpiry){
+   bucket.nextExpiry=Infinity;
+   for(const [existing,value] of counters){
+    if(value.until<=time)counters.delete(existing);
+    else bucket.nextExpiry=Math.min(bucket.nextExpiry,value.until);
+   }
+  }
+  if(counters.size>=maxKeys)rateLimited(bucket.nextExpiry-time);
+ }
+ if(!counter||counter.until<=time){
+  counter={count:0,until:time+windowMs};
+  counters.set(key,counter);
+  bucket.nextExpiry=Math.min(bucket.nextExpiry,counter.until);
+ }
+ if(++counter.count>max)rateLimited(counter.until-time);
+}
 function fields(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k))||keys.some(k=>!(k in value)))fail(400,'INVALID_REQUEST');}
 const isCredential=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 const isUuid=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/.test(value);
@@ -23,12 +51,18 @@ export function createService({dbPath,storage,now=Date.now,rateLimit=120,inviteL
  const limits={...DEFAULT_LIMITS,...envLimitOverrides(),...quotas};
  if(Object.keys(limits).some(key=>!(key in DEFAULT_LIMITS)||!Number.isSafeInteger(limits[key])||limits[key]<1))throw new Error('Invalid service limits');
  storage??=createSqliteStorage(dbPath);
- const rateCounters=new Map(),trustXff=process.env.TRUST_XFF==='1';
- const clientIp=req=>{const xff=trustXff?req.headers['x-forwarded-for']:undefined;const hop=typeof xff==='string'?xff.split(',')[0].trim():'';return hop||req.socket.remoteAddress;};
+ const trustXff=process.env.TRUST_XFF==='1';
+ const ipRate=rateBucket(),registrationRate=rateBucket(),registrationHourRate=rateBucket(3600000);
+ const credentialRate=rateBucket(60000,limits.maxDevices);
+ function clientIp(req){
+  const xff=trustXff?req.headers['x-forwarded-for']:undefined;
+  // Container Apps appends the address it observed after any client-supplied entries.
+  const hop=typeof xff==='string'?xff.slice(xff.lastIndexOf(',')+1).trim():'';
+  return isIP(hop)&&!hop.includes('%')?hop:req.socket.remoteAddress;
+ }
  const budgetOverride=Number.parseInt(process.env.REGISTRATION_BUDGET_PER_IP_HOUR??'',10);
  const registrationBudget=Number.isSafeInteger(budgetOverride)&&budgetOverride>=1?budgetOverride:Math.max(60,Math.min(rateLimit,20)*60);
  const timeoutEnv=(name,fallback)=>{const value=Number.parseInt(process.env[name]??'',10);return Number.isSafeInteger(value)&&value>=1000?value:fallback;};
- function limit(key,max,windowMs=60000){const time=now();if(rateCounters.size>10000){for(const [k,v]of rateCounters)if(v.until<=time)rateCounters.delete(k);if(rateCounters.size>10000)fail(429,'RATE_LIMITED');}let value=rateCounters.get(key);if(!value||value.until<=time){value={count:0,until:time+windowMs};rateCounters.set(key,value);}if(++value.count>max){const error=new HttpError(429,'RATE_LIMITED');error.retryAfter=Math.ceil((value.until-time)/1000);throw error;}}
  let healthAt=-Infinity,healthOk=false,healthTask=null;
  async function health(){const time=now();if(time<healthAt+HEALTH_TTL){if(!healthOk)fail(503,'SERVICE_UNAVAILABLE');return;}healthTask??=(async()=>{try{await storage.transaction(state=>{validateState(state,limits);return null;});healthOk=true;}catch(error){healthOk=false;throw error;}finally{healthAt=now();healthTask=null;}})();await healthTask;}
  if(process.listenerCount('unhandledRejection')===0)process.on('unhandledRejection',reason=>{console.error(`unhandledRejection ${reason instanceof Error?`${reason.name}: ${reason.message}`:typeof reason}`);process.exit(1);});
@@ -37,13 +71,12 @@ export function createService({dbPath,storage,now=Date.now,rateLimit=120,inviteL
  const membership=m=>({groupId:m.groupId,memberId:m.id,displayName:m.name,role:m.role});
  function addMember(state,groupId,deviceId,displayName,role){const m={id:randomUUID(),groupId,deviceId,name:displayName,role,revision:0,updatedAt:null,coverageStart:null,coverageEnd:null,busy:[]};state.members.push(m);return m;}
  function member(state,groupId,deviceId){const m=state.members.find(m=>m.groupId===groupId&&m.deviceId===deviceId);if(!m)fail(404,'NOT_FOUND');return m;}
- function dispatch(state,method,path,data,token){
+ function dispatch(state,method,path,data,token,device){
   if(method==='POST'&&path==='/v1/devices'){
    fields(data,['credential']);if(!isCredential(data.credential))fail(400,'INVALID_REQUEST');
    const digest=hash(data.credential),existing=state.devices.find(d=>hashEqual(d.credentialHash,digest));if(existing)return [200,{deviceId:existing.id}];
    const device={id:randomUUID(),credentialHash:digest};state.devices.push(device);return [201,{deviceId:device.id}];
   }
-  const device=token?state.devices.find(d=>hashEqual(d.credentialHash,hash(token))):null;if(!device)fail(401,'UNAUTHORIZED');
   if(method==='GET'&&path==='/v1/groups')return [200,{groups:state.members.filter(m=>m.deviceId===device.id).map(m=>({...membership(m),ownerDisplayName:state.members.find(x=>x.groupId===m.groupId&&x.role==='owner').name}))}];
   if(method==='POST'&&path==='/v1/groups'){
    fields(data,['displayName','requestId']);const displayName=name(data.displayName);if(!isUuid(data.requestId))fail(400,'INVALID_REQUEST');
@@ -89,13 +122,32 @@ export function createService({dbPath,storage,now=Date.now,rateLimit=120,inviteL
    if((req.url?.length??0)>512)fail(414,'INVALID_REQUEST');if(req.url!==path)fail(400,'INVALID_REQUEST');
    if(req.method==='GET'&&path==='/livez'){send(200,{status:'ok'});return;}
    if(req.method==='GET'&&path==='/healthz'){await health();send(200,{status:'ok'});return;}
-   limit('ip:'+clientIp(req),rateLimit*10);
+   const ip=clientIp(req),time=now();
+   limit(ipRate,ip,rateLimit*10,time);
    if(req.headers['content-length']&&Number(req.headers['content-length'])>MAX_BODY)fail(413,'PAYLOAD_TOO_LARGE');
    const registration=req.method==='POST'&&path==='/v1/devices';
    const auth=req.headers.authorization,token=typeof auth==='string'&&auth.startsWith('Bearer ')&&isCredential(auth.slice(7))?auth.slice(7):null;
-   if(registration){limit('registration:'+clientIp(req),Math.min(rateLimit,20));limit('registration-hour:'+clientIp(req),registrationBudget,3600000);}else {if(!token)fail(401,'UNAUTHORIZED');limit('credential:'+hash(token),rateLimit);}
+   if(registration){
+    limit(registrationRate,ip,Math.min(rateLimit,20),time);
+    limit(registrationHourRate,ip,registrationBudget,time);
+   }else if(!token)fail(401,'UNAUTHORIZED');
+   const digest=!registration?hash(token):null;
+   let credentialCounted=digest!==null&&credentialRate.counters.has(digest);
+   if(credentialCounted)limit(credentialRate,digest,rateLimit,time);
    const data=['POST','PUT'].includes(req.method)?await body(req):undefined;
-   const result=await storage.transaction(state=>{validateState(state,limits);const result=dispatch(state,req.method,path,data,token);capacity(state);validateState(state,limits);return result;});send(...result);
+   const result=await storage.transaction(state=>{
+    validateState(state,limits);
+    const device=digest?state.devices.find(d=>hashEqual(d.credentialHash,digest)):null;
+    if(!registration&&!device)fail(401,'UNAUTHORIZED');
+    if(device&&!credentialCounted){
+     // Admit only verified credentials. An ETag retry still belongs to the same request.
+     limit(credentialRate,digest,rateLimit,now());
+     credentialCounted=true;
+    }
+    const result=dispatch(state,req.method,path,data,token,device);
+    capacity(state);validateState(state,limits);return result;
+   });
+   send(...result);
   }catch(error){const httpError=error instanceof HttpError,code=httpError?error.code:'SERVICE_UNAVAILABLE';console.error(`${req.method} ${path} ${code}${httpError?'':` ${error instanceof Error?error.name:'UNKNOWN'}`}`);if(!res.destroyed){if(httpError&&error.code==='RATE_LIMITED')res.setHeader('Retry-After',String(error.retryAfter??60));send(httpError?error.status:503,{error:{code}});}}
  });
  server.maxRequestsPerSocket=100;server.maxConnections=64;

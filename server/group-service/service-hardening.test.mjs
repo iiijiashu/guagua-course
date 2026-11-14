@@ -26,7 +26,7 @@ test('healthz caches the storage check, fails closed and is exempt from the ip b
  try{const statuses=[];for(let i=0;i<12;i++)statuses.push((await fetch(`http://127.0.0.1:${limited.server.address().port}/healthz`)).status);assert.deepEqual(statuses,Array(12).fill(200));}finally{await limited.close();}
 });
 
-test('TRUST_XFF switches the rate-limit key to the first forwarded hop',async()=>{
+test('TRUST_XFF trusts only a valid rightmost forwarded hop',async()=>{
  let now=Date.now();
  const post=(svc,xff)=>fetch(`http://127.0.0.1:${svc.server.address().port}/v1/devices`,{method:'POST',headers:{'Content-Type':'application/json',...(xff?{'X-Forwarded-For':xff}:{})},body:JSON.stringify({credential:credential()})});
  const off=createService({now:()=>now,rateLimit:1});await listen(off);
@@ -34,11 +34,81 @@ test('TRUST_XFF switches the rate-limit key to the first forwarded hop',async()=
  process.env.TRUST_XFF='1';
  const on=createService({now:()=>now,rateLimit:1});await listen(on);
  try{
-  assert.equal((await post(on,'9.9.9.9')).status,201);
-  assert.equal((await post(on,'9.9.9.9, 10.10.10.10')).status,429);
-  assert.equal((await post(on,'8.8.8.8')).status,201);
+  assert.equal((await post(on,'9.9.9.9, 10.10.10.10')).status,201);
+  assert.equal((await post(on,'8.8.8.8, 10.10.10.10')).status,429);
+  assert.equal((await post(on,'9.9.9.9, 2001:db8::1')).status,201);
   assert.equal((await post(on)).status,201);
+  assert.equal((await post(on,'9.9.9.9, invalid')).status,429);
+  assert.equal((await post(on,'9.9.9.9, ')).status,429);
  }finally{delete process.env.TRUST_XFF;await on.close();}
+});
+
+test('unknown bearer tokens cannot exhaust the credential rate-limit bucket',async t=>{
+ t.mock.method(console,'error',()=>{});
+ const now=Date.now(),svc=createService({now:()=>now,rateLimit:2000});
+ svc.server.maxRequestsPerSocket=0; // Keep the flood on reusable loopback connections.
+ await listen(svc);
+ const known=credential(),fresh=credential();
+ const get=token=>fetch(`http://127.0.0.1:${svc.server.address().port}/v1/groups`,{headers:{Authorization:`Bearer ${token}`}});
+ try{
+  assert.equal((await register(svc,known)).status,201);
+  assert.equal((await register(svc,fresh)).status,201);
+  assert.equal((await get(known)).status,200);
+  for(let i=0;i<10005;i++){
+   const response=await get(credential());
+   assert.equal(response.status,401);
+   await response.arrayBuffer();
+  }
+  assert.equal((await get(known)).status,200);
+  assert.equal((await get(fresh)).status,200);
+ }finally{await svc.close();}
+});
+
+test('a full source bucket preserves existing quotas and admits new sources after expiry',async t=>{
+ t.mock.method(console,'error',()=>{});
+ let now=Date.now();
+ process.env.TRUST_XFF='1';
+ const svc=createService({now:()=>now,rateLimit:2});
+ delete process.env.TRUST_XFF;
+ svc.server.maxRequestsPerSocket=0;
+ await listen(svc);
+ const token=credential(),home='2001:db8::a:1';
+ async function get(ip,credential){
+  const response=await fetch(`http://127.0.0.1:${svc.server.address().port}/v1/groups`,{
+   headers:{'X-Forwarded-For':ip,...(credential?{Authorization:`Bearer ${credential}`}:{})}
+  });
+  await response.arrayBuffer();
+  return response;
+ }
+ try{
+  assert.equal((await register(svc,token)).status,201);
+  assert.equal((await get(home,token)).status,200);
+  for(let i=1;i<=9998;i++)assert.equal((await get(`2001:db8:1::${i.toString(16)}`)).status,401);
+  const newIp='2001:db8:2::1';
+  const full=await get(newIp);
+  assert.equal(full.status,429);
+  assert.equal(full.headers.get('retry-after'),'60');
+  assert.equal((await get(home,token)).status,200);
+  assert.equal((await get(home,token)).status,429);
+  now+=60001;
+  assert.equal((await get(newIp)).status,401);
+  assert.equal((await get(home,token)).status,200);
+ }finally{await svc.close();}
+});
+
+test('a retried storage transaction spends the credential budget once',async()=>{
+ const state=emptyState();
+ let retry=false;
+ const storage={async transaction(fn){if(retry)fn(structuredClone(state));return fn(state);}};
+ const svc=createService({storage,rateLimit:1});await listen(svc);
+ const token=credential();
+ const get=()=>fetch(`http://127.0.0.1:${svc.server.address().port}/v1/groups`,{headers:{Authorization:`Bearer ${token}`}});
+ try{
+  assert.equal((await register(svc,token)).status,201);
+  retry=true;
+  assert.equal((await get()).status,200);
+  assert.equal((await get()).status,429);
+ }finally{await svc.close();}
 });
 
 test('registration hourly budget is independent of the minute bucket',async()=>{
