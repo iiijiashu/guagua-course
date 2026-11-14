@@ -167,7 +167,8 @@ fun CreateSemesterDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedIconButton(
                             onClick = { if (totalWeeks > 1) totalWeeks-- },
-                            modifier = Modifier.size(32.dp)
+                            // 视觉 32dp 但保住 48dp 最小触控目标
+                            modifier = Modifier.size(32.dp, 32.dp).minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Default.Remove, contentDescription = "减少周数")
                         }
@@ -179,7 +180,7 @@ fun CreateSemesterDialog(
                         )
                         OutlinedIconButton(
                             onClick = { if (totalWeeks < 30) totalWeeks++ },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(32.dp, 32.dp).minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Default.Add, contentDescription = "增加周数")
                         }
