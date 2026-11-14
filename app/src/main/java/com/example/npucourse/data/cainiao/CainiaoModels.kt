@@ -36,3 +36,11 @@ data class CainiaoAccount(
     val nick: String?,
     val userId: String?
 )
+
+/** 一条物流轨迹（来自 wapqueryLogisticPackageByMailNo）。 */
+data class CainiaoLogisticsEvent(
+    val mailNo: String,
+    val timeText: String?,
+    val remark: String,
+    val statusCode: String?,
+)

@@ -17,17 +17,77 @@ import org.json.JSONObject
  * }]
  * ```
  */
-internal object CainiaoParcelParser {
+/** Turns the `data` object of `querypacklist` into [CainiaoParcel] values. */
+object CainiaoParcelParser {
 
     const val ADDRESS_SEPARATOR = "^^^"
 
-    fun parse(data: JSONObject): List<CainiaoParcel> {
+    /** 解析诊断：条目被丢弃必须可观测，否则"有包裹但不显示"无法排查。 */
+    data class ParseReport(
+        val parcels: List<CainiaoParcel>,
+        val totalItems: Int,
+        val droppedItems: List<DroppedItem>,
+    ) {
+        data class DroppedItem(val reason: String, val raw: String)
+        val isLossless: Boolean get() = droppedItems.isEmpty()
+    }
+
+    fun parseWithReport(data: JSONObject): ParseReport {
         val items = data.optJSONArray("result") ?: data.optJSONArray("packageList") ?: JSONArray()
-        return (0 until items.length())
-            .mapNotNull { items.optJSONObject(it)?.let(::parseItem) }
-            .sortedWith(
+        val parcels = mutableListOf<CainiaoParcel>()
+        val dropped = mutableListOf<ParseReport.DroppedItem>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i)
+            if (item == null) {
+                dropped += ParseReport.DroppedItem("not_an_object", items.opt(i)?.toString().orEmpty().take(200))
+                continue
+            }
+            val parsed = parseItem(item)
+            if (parsed != null) parcels += parsed
+            else dropped += ParseReport.DroppedItem("missing_mail_no", item.toString().take(200))
+        }
+        return ParseReport(
+            parcels = parcels.sortedWith(
                 compareBy<CainiaoParcel> { it.pickedUp }.thenByDescending { it.occurTime.orEmpty() }
-            )
+            ),
+            totalItems = items.length(),
+            droppedItems = dropped,
+        )
+    }
+
+    fun parse(data: JSONObject): List<CainiaoParcel> = parseWithReport(data).parcels
+
+    /**
+     * 解析轨迹接口（wapqueryLogisticPackageByMailNo）的响应。
+     * 真实返回结构未长期验证：常见形状是 `data.module[].detail[]` 或 `data.result[]`，
+     * 每项含时间/描述字段。宽松解析 + 未知字段直接跳过，绝不因形状变化而崩溃。
+     */
+    fun parseEvents(data: JSONObject, mailNo: String): List<CainiaoLogisticsEvent> {
+        val containers = listOfNotNull(
+            data.optJSONArray("module"),
+            data.optJSONArray("result"),
+            data.optJSONArray("logisticsDetailList"),
+            data.optJSONArray("steps"),
+        )
+        val events = mutableListOf<CainiaoLogisticsEvent>()
+        for (container in containers) {
+            for (i in 0 until container.length()) {
+                val step = container.optJSONObject(i) ?: continue
+                val remark = step.text("remark")
+                    ?: step.text("desc")
+                    ?: step.text("content")
+                    ?: step.text("statusDesc")
+                    ?: continue
+                events += CainiaoLogisticsEvent(
+                    mailNo = mailNo,
+                    timeText = step.text("time") ?: step.text("createTime") ?: step.text("occurTime"),
+                    remark = remark,
+                    statusCode = step.text("statusCode") ?: step.text("status"),
+                )
+            }
+            if (events.isNotEmpty()) break
+        }
+        return events
     }
 
     private fun parseItem(item: JSONObject): CainiaoParcel? {
