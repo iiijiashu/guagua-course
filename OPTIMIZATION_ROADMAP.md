@@ -1,90 +1,45 @@
 # 瓜瓜课程表 优化清单 (v3.3.1+)
 
-基于源码深度分析，按优先级和实施难度分类。
+当前优先级根据 [2026-11-03 审计](docs/audit-20261103.md) 和后续源码复核确定。下方 P1–P3 的设计草案保留作候选项。
+
+2026-11-06 本轮已打入 C11 签名 Release：网费验证、退出余额、WebView 重建与读取、原生短信窄屏与系统边界、同行人和预约表达、东湖接口适配。最终模拟器回归通过；C11 真机复验因 ADB 断开待完成，东湖 App 完整预览受门户必要脚本 403 阻塞。具体通过项、跳过项与产物身份见 [最终验收记录](docs/campus-complete-release-20261106.md)。
 
 ---
 
-## 📊 优化框架分类
+## 本轮审计修复
 
-| 优先级 | 难度 | 范围 | 优化个数 |
-|-------|------|------|---------|
-| P0 | ⭐ | 技术债务 | 3 |
-| P1 | ⭐⭐ | 核心流程 | 12 |
-| P2 | ⭐⭐⭐ | 体验增强 | 18 |
-| P3 | ⭐⭐⭐⭐ | 高级特性 | 15 |
+| 事项 | 当前范围 | 验收边界 |
+|---|---|---|
+| 校园网页文件选择 | 主 Activity 接入系统文档选择器，验证结果授权并向发起页面回传 | 页面可选择文件，取消后可再次打开。具体门户上传需在可用的学校会话中验证。 |
+| 导入失败恢复 | 西工大教务失败提示提供重开登录和改用文件导入 | 在断网或登录失败时可直接打开文件导入面板。 |
+| 自动化门禁 | PR 和推送运行 Android 单测、Lint、Debug APK 与设备测试 APK 构建、Web 脚本测试、服务端测试 | GitHub 首次运行通过后，由仓库维护者将两个检查设为合并所需。 |
+| 组队服务限流 | 信任入口追加的最后一个有效地址，分离限流桶，仅为已验证的凭据创建计数 | 回环 HTTP 回归覆盖伪造前缀和伪造凭据耗尽。线上验收与部署单独处理。 |
+| 调试产物与说明 | 根目录调试捕获退出 Git 索引，保留本地文件。README 补齐共同空闲与验证命令 | 用 `git ls-files` 核对索引，原有提交历史保留。 |
 
----
+2026-11-04 本地验收使用 3.3.1 Debug（`com.example.npucourse.debug`，versionCode 8）与 Android API 36 模拟器。合成上传页面连续两次收到取消事件，第三次选择本地文本文件后读到预期内容。断网时从西工大在线导入错误提示进入文件导入面板。Android 单测 370 项通过、8 项跳过，Lint 0 错误，Web 脚本 35 项、组队服务 33 项通过。GitHub Actions 工作流已通过 actionlint，托管执行和校方链路待独立验收。
 
-## 🔴 P0 优先级 - 技术债务清理
+后续已修复校园网页受保护下载，并完成本机签名 Release 的安装、启动、文件选择与合成下载验证。原发行证书升级兼容性及学校账号链路的状态见 [Release 验收记录](docs/release-acceptance-20261104.md)。
 
-### 1. Cookie 域隔离方案 ⭐ 2-3周
-**位置**: `app/src/main/java/com/example/npucourse/ui/screens/importer/`
-**现状**: 西工大、淘宝/菜鸟、学习通 WebView 共用全局 CookieManager
-**问题**: P1 安全风险 - 登出逻辑仅清理指定域，可能发生跨域认证信息泄漏
+校园登录、考试和预约的客户端行为已结合 DSH 历史请求重新核对。接口字段、失败分支及本轮 Debug 验收见 [校园服务接口复核与验收](docs/campus-service-contracts-20261104.md)。
 
-**优化方案**:
-```kotlin
-// 建议方案：为每个学校创建隔离的 WebViewClient
-interface IsolatedWebViewPool {
-    fun getWebView(school: SchoolType): WebView  // 返回专用 WebView
-    fun clearCredentials(school: SchoolType)      // 独立清理
-    fun close()                                     // 全部清理
-}
+后续已接通登录后的应用级渠道核验。状态页、签名包验收和复核发现见 [校园渠道刷新 Release 验收](docs/campus-channel-refresh-release-20261104.md)。
 
-// 实施位置
-// app/src/main/java/com/example/npucourse/data/auth/IsolatedWebViewManager.kt (新建)
-```
+## 开源项目对照
 
-**影响范围**: 
-- NwpuLoginBrowser.kt
-- SchoolBrowserPanel.kt  
-- NwpuLoginDialog.kt
+星标为 2026-11-04 查询的 GitHub 元数据。对照范围为公开源码和官方说明。
 
-**验收标准**:
-- [ ] 登出时仅清理对应域的 Cookie
-- [ ] 红队验证无跨域认证泄漏
-- [ ] 现有登录流程不破坏
+| 项目 | 对瓜瓜课程表的取舍 | 依据 |
+|---|---|---|
+| 拾光课程表 · 1,034 星 | 将签名构建与发布分开，并绑定产物的构建记录。学校适配继续沿用本项目的目录和解析器，先补关键页面样本。 | [签名构建](https://github.com/ShiGuangSchedule/shiguangschedule/blob/feabb68f75c4058319b449287980b5f645eb8d61/.github/workflows/ci-build.yml#L126-L143) · [发布流程](https://github.com/ShiGuangSchedule/shiguangschedule/blob/feabb68f75c4058319b449287980b5f645eb8d61/.github/workflows/release.yml#L1-L18) · [学校适配目录](https://github.com/ShiGuangSchedule/shiguangschedule/blob/feabb68f75c4058319b449287980b5f645eb8d61/shared/src/commonMain/kotlin/com/xingheyuzhuan/shiguangschedule/data/repository/SchoolRepository.kt#L56-L115) |
+| HFUT-Schedule · 171 星 | 按服务收敛登录入口与页面状态。先从预约和充值逐屏迁移，并分别验证会话恢复。 | [CAS 仓库](https://github.com/Chiu-xaH/HFUT-Schedule/blob/107a9155504968b8ec7de3e109b6201a792ce607/app/src/main/java/com/hfut/schedule/logic/network/repo/CasLoginRepository.kt#L23-L61) · [页面状态](https://github.com/Chiu-xaH/HFUT-Schedule/blob/107a9155504968b8ec7de3e109b6201a792ce607/common-logic/src/main/java/com/xah/common/logic/state/NetworkUiState.kt#L3-L8) |
+| Sleepy · 85 星 | 先把 Android 和导入脚本回归放进 PR 门禁，后续补 Room schema 漂移检查。 | [CI 源码](https://github.com/lingion/sleepy/blob/58614c442d09de192f616547095b5f2024015e8e/.github/workflows/ci.yml#L71-L141) |
+| WakeUp 课程表 · 现行产品文档 | 沿用导入预览与回到本周，优先缩短从教务失败切到文件导入的路径。 | [导入方式](https://www.wakeup.fun/doc/import_schedule.html) · [课表操作](https://www.wakeup.fun/doc/main_interface.html) |
 
----
+## 后续验收顺序
 
-### 2. 后端异常处理优化 ⭐ 1周
-**位置**: `server/` 目录 (Node.js 后端)
-**现状**: `uncaughtException/unhandledRejection` 直接 `process.exit(1)`
-**问题**: P1 可用性 - 单个异常导致整个后端进程退出，group-service 容错能力差
-
-**优化方案**:
-```javascript
-// 建议：改为优雅降级
-process.on('uncaughtException', (error) => {
-    logger.error('Uncaught exception', error);
-    // 标记不健康状态，但不退出
-    healthStatus = 'degraded';
-    // 上报监控
-    metrics.increment('unhandled_exception');
-    // 给已有连接一个清理窗口
-    setTimeout(() => process.exit(1), 30000);
-});
-```
-
-**验收标准**:
-- [ ] 异常后，/healthz 返回 503 代替 504
-- [ ] 已建立的组操作能继续完成
-- [ ] 新请求在健康恢复前被拒绝
-
----
-
-### 3. 真实链路验收补齐 ⭐ 1-2周
-**位置**: `docs/school-functions-20260917.md` 标注未完成的项
-**现状**: 赣南医科大学的"教务首页"→个人课表→读取流程未验收
-**问题**: P1 功能不完整 - 学校适配声称支持但无真实验证
-
-**验收清单**:
-- [ ] 完成本人赣南教务登录（需要真实账号或测试账号）
-- [ ] 点击"教务首页"进入课程查询
-- [ ] 成功读取个人课表（≥3门真实课程）
-- [ ] 验证周次、分页完整性
-- [ ] ICS 本地导出成功
-- [ ] 对比官方网页下载结果
+1. 用有效学校会话验证真实上传、受保护下载，以及预约和充值页面的可见失败与恢复。赣南教务按 [已有课表读取记录](docs/gmu-selection-fix-20260917.md) 和 [首次登录记录](docs/gmu-account-bridge-20260917.md) 核对具体入口后复验。
+2. 使用原发行证书签名后，验证旧版覆盖安装和数据保留。
+3. 按服务验证登录态与退出边界。WebViewClient 实例与 Cookie 存储隔离分别验收。为组队服务补请求标识和耗时，保留致命异常退出并由运行平台重启的机制。
 
 ---
 
@@ -1481,23 +1436,13 @@ data class ConflictResolution(
 低价值 ██      1.2, 3.1      4.2, 8.2      
 ```
 
-**建议顺序**:
-1. **Week 1-2**: P0 安全债务 (1.1-1.3)
-2. **Week 3-4**: 高频痛点 (2.1, 3.1, 4.1)
-3. **Week 5-8**: 体验增强 (5.1-5.3, 6.1)
-4. **Week 9+**: 高级特性 (8.3, 9.1)
+本矩阵用于比较候选功能。实施顺序以本文开头的审计修复与后续验收为准。
 
 ---
 
-## 📊 质量指标
+## 质量验收
 
-| 指标 | 当前 | 目标 (3个月) | 目标 (6个月) |
-|------|------|----------|----------|
-| 导入成功率 | 87% | 94% | 97% |
-| 用户留存率 | 68% | 75% | 82% |
-| 平均使用时长 | 3.2分钟/天 | 5.5分钟/天 | 8分钟/天 |
-| 功能完成度 | 72% | 85% | 92% |
-| 崩溃率 | 0.3% | 0.1% | <0.05% |
+以测试报告、构建产物和设备实测记录作为依据。导入成功率、留存率、崩溃率暂缺可核验的采集基线。
 
 ---
 
