@@ -51,6 +51,7 @@ import com.google.mlkit.vision.common.InputImage
  * 快递面单/柜机二维码扫描页：手动触发、扫到首个可用结果即返回并停相机。
  * Bundled ML Kit（离线、无 GMS 依赖）；权限被拒时给引导而不是反复弹窗。
  */
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParcelScanScreen(
@@ -145,21 +146,24 @@ fun ParcelScanScreen(
                                 val analysis = ImageAnalysis.Builder()
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .build()
-                                analysis.setAnalyzer(ContextCompat.getMainExecutor(ctx)) { proxy ->
-                                    if (scanned) { proxy.close(); return@setAnalyzer }
-                                    val media = proxy.image
-                                    if (media == null) { proxy.close(); return@setAnalyzer }
-                                    val input = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
-                                    scanner.process(input)
-                                        .addOnSuccessListener { barcodes ->
-                                            val value = barcodes.firstNotNullOfOrNull { it.rawValue }
-                                            if (value != null && !scanned) {
-                                                scanned = true
-                                                onResult(value)
+                                fun analyzeFrames() {
+                                    analysis.setAnalyzer(ContextCompat.getMainExecutor(ctx)) { proxy ->
+                                        if (scanned) { proxy.close(); return@setAnalyzer }
+                                        val media = proxy.image
+                                        if (media == null) { proxy.close(); return@setAnalyzer }
+                                        val input = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
+                                        scanner.process(input)
+                                            .addOnSuccessListener { barcodes ->
+                                                val value = barcodes.firstNotNullOfOrNull { it.rawValue }
+                                                if (value != null && !scanned) {
+                                                    scanned = true
+                                                    onResult(value)
+                                                }
                                             }
-                                        }
-                                        .addOnCompleteListener { proxy.close() }
+                                            .addOnCompleteListener { proxy.close() }
+                                    }
                                 }
+                                analyzeFrames()
                                 runCatching {
                                     provider.unbindAll()
                                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
