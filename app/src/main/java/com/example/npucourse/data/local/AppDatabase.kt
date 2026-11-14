@@ -34,9 +34,11 @@ import com.example.npucourse.data.local.entity.TimetableImportRecordEntity
         ClassroomOccupancyEntity::class,
         ClassroomSyncMetadataEntity::class,
         TimetableImportRecordEntity::class,
-        TimetableArchiveEntity::class
+        TimetableArchiveEntity::class,
+        com.example.npucourse.data.local.entity.ParcelEntity::class,
+        com.example.npucourse.data.local.entity.ParcelEventEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -47,6 +49,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun courseOverrideDao(): CourseOverrideDao
     abstract fun classroomDao(): ClassroomDao
     abstract fun timetableArchiveDao(): TimetableArchiveDao
+    abstract fun parcelDao(): com.example.npucourse.data.local.dao.ParcelDao
 
     companion object {
         @Volatile
@@ -64,7 +67,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                 INSTANCE = instance

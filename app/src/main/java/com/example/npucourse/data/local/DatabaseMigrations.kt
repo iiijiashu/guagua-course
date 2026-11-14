@@ -168,8 +168,7 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
 }
 
 /** Adds school metadata plus durable, local timetable import and recovery records. */
-val MIGRATION_8_9 = object : Migration(8, 9) {
-    override fun migrate(database: SupportSQLiteDatabase) {
+val MIGRATION_8_9 = object : Migration(8, 9) {    override fun migrate(database: SupportSQLiteDatabase) {
         database.execSQL(
             "UPDATE semesters SET isCurrent = 0 WHERE isCurrent = 1 AND id != " +
                 "(SELECT id FROM semesters WHERE isCurrent = 1 ORDER BY id DESC LIMIT 1)"
@@ -213,6 +212,55 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
         database.execSQL(
             "CREATE INDEX IF NOT EXISTS `index_timetable_archives_expiresAtMillis` " +
                 "ON `timetable_archives` (`expiresAtMillis`)"
+        )
+    }
+}
+
+/**
+ * 包裹中心：统一包裹表 + 轨迹表。只新增表，不改任何旧表——
+ * 回滚只需 DROP 这两张表并把版本号还原（用户课表数据不受影响）。
+ */
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `parcels` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `trackingNumber` TEXT NOT NULL,
+                `carrierCode` TEXT NOT NULL DEFAULT 'UNKNOWN',
+                `carrierName` TEXT NOT NULL DEFAULT '',
+                `orderNumber` TEXT,
+                `source` TEXT NOT NULL,
+                `lastSource` TEXT NOT NULL,
+                `status` TEXT NOT NULL DEFAULT '未知',
+                `pickupCode` TEXT,
+                `stationName` TEXT,
+                `stationId` TEXT,
+                `arrivedAtMillis` INTEGER NOT NULL DEFAULT 0,
+                `pickedAtMillis` INTEGER NOT NULL DEFAULT 0,
+                `updatedAtMillis` INTEGER NOT NULL DEFAULT 0,
+                `latestRemark` TEXT,
+                `isArchived` INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_parcels_trackingNumber` ON `parcels` (`trackingNumber`)"
+        )
+        database.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `parcel_events` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `trackingNumber` TEXT NOT NULL,
+                `happenedAtMillis` INTEGER NOT NULL,
+                `remark` TEXT NOT NULL,
+                `source` TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+        database.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_parcel_events_trackingNumber_happenedAtMillis` " +
+                "ON `parcel_events` (`trackingNumber`, `happenedAtMillis`)"
         )
     }
 }
