@@ -1,37 +1,30 @@
 package com.example.npucourse.ui.screens.parcels
 
-import android.content.ClipData
+import androidx.compose.foundation.clickable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CenterFocusWeak
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,280 +40,333 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.npucourse.data.local.entity.ParcelEntity
-import com.example.npucourse.data.local.entity.ParcelStatuses
+import com.example.npucourse.domain.campus.PickupNotice
+import com.example.npucourse.domain.campus.PickupNoticeParser
 import kotlinx.coroutines.launch
 
-/**
- * 包裹中心：统一多来源列表（菜鸟同步 + 扫码/手动录入），
- * 待取件置顶；同步诊断与手动录入兜底"有件不显示"。
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParcelCenterScreen(
     viewModel: ParcelCenterViewModel,
     onBack: () -> Unit,
     onOpenScan: () -> Unit,
-    onOpenIdentityCode: () -> Unit,
-    onOpenCainiaoApp: () -> Unit,
     onOpenBind: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
-    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    var showManual by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    var showOfficial by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, topBar = {
-        TopAppBar(
-            title = { Text("包裹中心") },
-            navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            },
-            actions = {
-                IconButton(onClick = onOpenScan) { Icon(Icons.Outlined.CenterFocusWeak, "扫码录入") }
-                IconButton(onClick = { showManual = true }) { Icon(Icons.Outlined.Add, "手动录入") }
-                IconButton(onClick = { viewModel.refresh() }, enabled = !state.busy) {
-                    Icon(Icons.Outlined.Refresh, "刷新")
-                }
-            }
-        )
-    }) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when {
-                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                else -> LazyColumn(
-                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp),
-                ) {
-                    if (!state.bound) {
-                        item { BindPromptCard(onBind = onOpenBind, onRecheck = { viewModel.refresh() }) }
-                    }
-                    state.error?.let { message ->
-                        item { ErrorCard(message) { viewModel.refresh() } }
-                    }
-                    state.scanPrompt?.let { prompt ->
-                        item {
-                            Card(Modifier.fillMaxWidth()) {
-                                Text(
-                                    prompt,
-                                    Modifier.fillMaxWidth().padding(14.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "待取件",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                "${state.actionable.size} 件",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (state.actionable.isEmpty()) {
-                        item { EmptyCard("没有待取的包裹。柜机件或其他平台的件可点右上角扫码/手动添加。") }
-                    } else {
-                        items(state.actionable, key = { it.trackingNumber }) { parcel ->
-                            ParcelCard(
-                                parcel = parcel,
-                                highlighted = true,
-                                onCopy = {
-                                    clipboard.setText(AnnotatedString(parcel.pickupCode.orEmpty()))
-                                    scope.launch { snackbar.showSnackbar("已复制取件码 ${parcel.pickupCode}") }
-                                },
-                            )
-                        }
-                    }
-                    item {
-                        Text(
-                            "历史与跟踪中",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                    if (state.others.isEmpty()) {
-                        item { EmptyCard("暂无历史记录") }
-                    } else {
-                        items(state.others, key = { "h" + it.trackingNumber }) { parcel ->
-                            ParcelCard(parcel = parcel, highlighted = false, onCopy = {
-                                parcel.pickupCode?.let {
-                                    clipboard.setText(AnnotatedString(it))
-                                    scope.launch { snackbar.showSnackbar("已复制取件码 $it") }
-                                }
-                            })
-                        }
-                    }
-                    if (state.bound) {
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = onOpenIdentityCode) { Text("淘宝身份码") }
-                                TextButton(onClick = onOpenCainiaoApp) { Text("打开菜鸟 App") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    fun showMessage(message: String?) {
+        message?.let { scope.launch { snackbar.showSnackbar(it) } }
     }
 
-    if (showManual) {
-        ManualEntryDialog(
-            onDismiss = { showManual = false },
-            onConfirm = { number ->
-                showManual = false
-                viewModel.recordManual(number) { entity ->
-                    scope.launch {
-                        snackbar.showSnackbar(
-                            if (entity != null) "已添加 $number" else "未能添加该运单号"
-                        )
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { viewModel.importImage(context.applicationContext, it) }
+    }
+    val pickups = remember(state.parcels) { state.actionable }
+    val others = remember(state.parcels) { state.others }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = { Text("包裹中心") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
+                actions = {
+                    IconButton(onClick = { viewModel.refresh() }, enabled = !state.busy) {
+                        Icon(Icons.Outlined.Refresh, "刷新菜鸟")
                     }
                 }
-            },
-        )
-    }
-}
-
-@Composable
-private fun BindPromptCard(onBind: () -> Unit, onRecheck: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text("绑定淘宝账号后自动同步菜鸟包裹", style = MaterialTheme.typography.titleSmall)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "未绑定也能用：扫码或手动录入运单号即可跟踪柜机件。绑定后可自动同步菜鸟驿站的件与取件码。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onBind) { Text("去绑定淘宝账号") }
-                TextButton(onClick = onRecheck) { Text("已绑定，重新检查") }
-            }
         }
-    }
-}
-
-@Composable
-private fun ParcelCard(parcel: ParcelEntity, highlighted: Boolean, onCopy: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    if (parcel.pickupCode != null) {
-                        Text("取件码", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            parcel.pickupCode,
-                            fontSize = if (highlighted) 36.sp else 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Text(
-                            parcel.trackingNumber,
-                            fontSize = if (highlighted) 20.sp else 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                        )
+    ) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item { TaobaoIdentityButton(::showMessage) }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onOpenScan, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("扫码") }
+                    OutlinedButton(
+                        onClick = { viewModel.showImportOptions(true) },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        enabled = !state.importBusy
+                    ) { Text("导入取件信息") }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { showOfficial = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("官方取件入口")
+                    }
+                    if (!state.bound && !state.busy) {
+                        TextButton(onClick = onOpenBind, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("登录淘宝")
+                        }
                     }
                 }
-                AssistChip(onClick = {}, label = { Text(parcel.status) })
             }
-            Spacer(Modifier.height(6.dp))
-            parcel.stationName?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    listOfNotNull(
-                        parcel.carrierName.ifBlank { null },
-                        maskTracking(parcel.trackingNumber),
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+            if (state.busy || state.importBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            state.error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+            state.scanPrompt?.let { prompt ->
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(prompt)
+                            state.lockerUrl?.let { url ->
+                                TextButton(onClick = { showMessage(ParcelServiceLinks.locker(context, url)) }) {
+                                    Text("打开丰巢")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text("待取件 · ${pickups.size} 件", style = MaterialTheme.typography.titleMedium)
+                if (pickups.isEmpty()) {
+                    val emptyText = when {
+                        state.busy -> "正在查询待取包裹"
+                        state.error != null -> "同步失败，请刷新重试"
+                        !state.bound -> "登录淘宝后可同步菜鸟，也可直接导入取件信息"
+                        state.lastSyncAtMillis > 0 -> "菜鸟同步成功，当前没有待取包裹"
+                        else -> "刷新后查看菜鸟待取包裹"
+                    }
+                    Text(emptyText, Modifier.padding(vertical = 12.dp))
+                }
+            }
+            items(pickups, key = { it.id }) { parcel ->
+                ParcelCard(
+                    parcel = parcel,
+                    pending = true,
+                    onCopy = {
+                        parcel.pickupCode?.takeIf(String::isNotBlank)?.let {
+                            clipboard.setText(AnnotatedString(it))
+                            showMessage("已复制取件码")
+                        }
+                    },
+                    onPicked = { viewModel.markPicked(parcel.id) },
                 )
-                parcel.pickupCode?.let {
-                    IconButton(onClick = onCopy) {
-                        Icon(Icons.Outlined.ContentCopy, "复制取件码", modifier = Modifier.size(18.dp))
-                    }
+            }
+            if (others.isNotEmpty()) {
+                item {
+                    Text("运输中与历史", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(others, key = { it.id }) { parcel ->
+                    ParcelCard(parcel, pending = false, onCopy = {}, onPicked = {})
+                }
+            }
+            item {
+                HorizontalDivider(Modifier.padding(top = 8.dp))
+                Text("菜鸟同步", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+                state.diagnostics?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (!state.bound && !state.busy) {
+                    Text("绑定淘宝账号后，可同步该账号的菜鸟包裹。")
+                }
+                TextButton(onClick = { viewModel.showManualEntry(true) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("仅录入运单号")
                 }
             }
         }
     }
+
+    if (state.showImportOptions) {
+        var input by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { viewModel.showImportOptions(false) },
+            title = { Text("导入取件信息") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = input, onValueChange = { input = it.take(12_000) },
+                        label = { Text("粘贴丰巢、邮政或驿站消息") },
+                        minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(onClick = {
+                        viewModel.showImportOptions(false)
+                        photoPicker.launch("image/*")
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("选择截图") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.showImportOptions(false)
+                    viewModel.startImport(input)
+                }) { Text(if (input.isBlank()) "手动填写" else "识别文本") }
+            },
+            dismissButton = { TextButton(onClick = { viewModel.showImportOptions(false) }) { Text("取消") } }
+        )
+    }
+
+    state.pickupDraft?.let { draft ->
+        PickupReviewDialog(
+            draft, state.importBusy, state.importMessage, viewModel::editDraft, viewModel::removeDraft,
+            viewModel::cancelImport,
+            onSave = { viewModel.saveDraft { showMessage("已保存取件信息") } }
+        )
+    }
+
+    if (state.showManualEntry) {
+        var number by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { viewModel.showManualEntry(false) },
+            title = { Text("录入运单号") },
+            text = { OutlinedTextField(number, { number = it.take(30) }, label = { Text("运单号") }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.recordManual(number) { entity ->
+                        if (entity != null) viewModel.showManualEntry(false)
+                        showMessage(if (entity != null) "已保存运单号" else "请检查运单号")
+                    }
+                }, enabled = number.isNotBlank()) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { viewModel.showManualEntry(false) }) { Text("取消") } }
+        )
+    }
+
+    if (showOfficial) {
+        OfficialPickupDialog(
+            onDismiss = { showOfficial = false },
+            showMessage = ::showMessage
+        )
+    }
 }
 
 @Composable
-private fun ManualEntryDialog(onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var number by remember { mutableStateOf("") }
+internal fun TaobaoIdentityButton(showMessage: (String?) -> Unit) {
+    val context = LocalContext.current
+    Button(
+        onClick = { showMessage(ParcelServiceLinks.taobaoIdentity(context)) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) { Text("出示淘宝身份码") }
+}
+
+@Composable
+fun OfficialPickupDialog(onDismiss: () -> Unit, showMessage: (String?) -> Unit) {
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("手动录入运单号") },
+        title = { Text("官方取件入口") },
         text = {
             Column {
-                Text(
-                    "快递柜（如丰巢）与非菜鸟渠道的件不会自动同步，把面单上的运单号输入即可跟踪。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = number,
-                    onValueChange = { number = it.trim().uppercase() },
-                    label = { Text("运单号") },
-                    singleLine = true,
-                )
+                for ((label, action) in listOf<Pair<String, () -> String?>>(
+                    "拼多多身份码" to { ParcelServiceLinks.pinduoduo(context, identity = true) },
+                    "拼多多待取快递" to { ParcelServiceLinks.pinduoduo(context, identity = false) },
+                    "丰巢收件" to { ParcelServiceLinks.fengchao(context) },
+                    "打开菜鸟" to { ParcelServiceLinks.cainiao(context) }
+                )) {
+                    TextButton(onClick = { onDismiss(); showMessage(action()) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(label)
+                    }
+                }
+                Text("丰巢柜也可用微信或支付宝扫一扫柜机码。", style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = {
-            TextButton(onClick = { if (number.isNotBlank()) onConfirm(number) }, enabled = number.isNotBlank()) {
-                Text("添加")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } }
     )
 }
 
 @Composable
-private fun ErrorCard(message: String, onRetry: () -> Unit) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
-            TextButton(onClick = onRetry) { Text("重试") }
+private fun ParcelCard(parcel: ParcelEntity, pending: Boolean, onCopy: () -> Unit, onPicked: () -> Unit) {
+    val copyable = pending && !parcel.pickupCode.isNullOrBlank()
+    val pickupCode = parcel.pickupCode?.takeIf(String::isNotBlank)
+    val copyModifier = if (copyable) Modifier.clickable(onClickLabel = "复制取件码", onClick = onCopy) else Modifier
+    Card(Modifier.fillMaxWidth().then(copyModifier)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                pickupCode ?: parcel.trackingNumber?.let { maskTracking(it) } ?: parcel.status,
+                style = MaterialTheme.typography.headlineSmall,
+                fontSize = if (pending) 32.sp else 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+            val details = listOfNotNull(
+                parcel.stationName,
+                parcel.lockerNumber?.let { "${it}号柜" },
+                parcel.compartmentNumber?.let { "${it}格口" },
+                parcel.carrierName.ifBlank { null },
+                parcel.status.takeUnless { pending }
+            )
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            if (pending) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (copyable) {
+                        TextButton(onClick = onCopy, modifier = Modifier.heightIn(min = 48.dp)) { Text("复制取件码") }
+                    }
+                    TextButton(onClick = onPicked, modifier = Modifier.heightIn(min = 48.dp)) { Text("标记已取") }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun EmptyCard(text: String) {
-    Card(Modifier.fillMaxWidth()) {
-        Text(
-            text,
-            Modifier.fillMaxWidth().padding(18.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
+private fun PickupReviewDialog(
+    draft: List<PickupNotice>,
+    busy: Boolean,
+    message: String?,
+    onEdit: (Int, PickupNotice) -> Unit,
+    onRemove: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("确认取件信息") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                for ((index, notice) in draft.withIndex()) {
+                    if (index > 0) HorizontalDivider()
+                    OutlinedTextField(
+                        notice.code, { onEdit(index, notice.copy(code = it.take(24))) }, label = { Text("取件码") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !busy
+                    )
+                    OutlinedTextField(
+                        notice.place, { onEdit(index, notice.copy(place = it.take(120))) }, label = { Text("取件地点") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !busy
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            notice.locker, { onEdit(index, notice.copy(locker = it.take(24))) }, label = { Text("柜号") },
+                            singleLine = true, modifier = Modifier.weight(1f), enabled = !busy
+                        )
+                        OutlinedTextField(
+                            notice.compartment, { onEdit(index, notice.copy(compartment = it.take(24))) },
+                            label = { Text("格口") }, singleLine = true, modifier = Modifier.weight(1f), enabled = !busy
+                        )
+                    }
+                    OutlinedTextField(
+                        notice.tracking, { onEdit(index, notice.copy(tracking = it.take(30))) }, label = { Text("运单号（选填）") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !busy
+                    )
+                    if (draft.size > 1) TextButton(onClick = { onRemove(index) }, enabled = !busy) { Text("移除此条") }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = !busy && draft.all { PickupNoticeParser.validCode(it.code) != null }) {
+                Text("保存")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } }
+    )
 }
 
 private fun maskTracking(tracking: String): String =

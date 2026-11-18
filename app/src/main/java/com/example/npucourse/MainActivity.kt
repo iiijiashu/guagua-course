@@ -2,6 +2,7 @@ package com.example.npucourse
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -108,6 +110,7 @@ import com.example.npucourse.ui.theme.NpuCourseTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -117,6 +120,13 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloadHost {
+
+    private val parcelShare = MutableStateFlow<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_SEND) parcelShare.value = intent
+    }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -149,6 +159,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && intent.action == Intent.ACTION_SEND) parcelShare.value = intent
         enableEdgeToEdge()
 
         val app = application as NpuCourseApp
@@ -218,6 +229,12 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                     val navController = rememberNavController()
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val destination = backStackEntry?.destination
+                    val incomingShare by parcelShare.collectAsState()
+                    LaunchedEffect(incomingShare, destination) {
+                        if (incomingShare != null && destination != null && !destination.hasRoute<Screen.ParcelCenter>()) {
+                            navController.navigate(Screen.ParcelCenter) { launchSingleTop = true }
+                        }
+                    }
                     val onToday = destination?.hasRoute<Screen.Today>() == true
                     val onTimetable = destination?.hasRoute<Screen.Timetable>() == true
                     val onClassrooms = destination?.hasRoute<Screen.EmptyClassroom>() == true
@@ -432,7 +449,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         }
 
                         // 包裹中心：多来源聚合（菜鸟同步 + 扫码 + 手动录入）
-                        composable<Screen.ParcelCenter> {
+                        composable<Screen.ParcelCenter> { backEntry ->
                             val screenViewModel: ParcelCenterViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     ParcelCenterViewModel(
@@ -441,35 +458,57 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                     )
                                 }
                             )
-                            val backEntry = navController.currentBackStackEntry
-                            androidx.compose.runtime.LaunchedEffect(backEntry) {
-                                backEntry?.savedStateHandle?.getStateFlow<String?>("parcel_scan_result", null)
-                                    ?.collect { raw ->
+                            LaunchedEffect(backEntry) {
+                                backEntry.savedStateHandle.getStateFlow<String?>("parcel_scan_result", null)
+                                    .collect { raw ->
                                         if (raw != null) {
-                                            screenViewModel.handleScan(raw) { }
+                                            screenViewModel.handleScan(raw)
                                             backEntry.savedStateHandle["parcel_scan_result"] = null
                                         }
                                     }
+                            }
+                            LaunchedEffect(backEntry) {
+                                backEntry.savedStateHandle.getStateFlow("parcel_open_import", false).collect { open ->
+                                    if (open) {
+                                        screenViewModel.showImportOptions(true)
+                                        backEntry.savedStateHandle["parcel_open_import"] = false
+                                    }
+                                }
+                            }
+                            LaunchedEffect(backEntry) {
+                                backEntry.savedStateHandle.getStateFlow("parcel_open_manual", false).collect { open ->
+                                    if (open) {
+                                        screenViewModel.showManualEntry(true)
+                                        backEntry.savedStateHandle["parcel_open_manual"] = false
+                                    }
+                                }
+                            }
+                            LaunchedEffect(destination) {
+                                if (destination?.hasRoute<Screen.ParcelCenter>() == true) screenViewModel.refresh(silent = true)
+                            }
+                            LaunchedEffect(incomingShare, destination) {
+                                val shared = incomingShare ?: return@LaunchedEffect
+                                if (destination?.hasRoute<Screen.ParcelCenter>() != true) return@LaunchedEffect
+                                val type = shared.type.orEmpty()
+                                if (type.startsWith("image/")) {
+                                    val uri = runCatching {
+                                        IntentCompat.getParcelableExtra(shared, Intent.EXTRA_STREAM, Uri::class.java)
+                                            ?: shared.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                                    }.getOrNull()
+                                    if (uri != null) screenViewModel.importImage(app, uri)
+                                } else if (type == "text/plain") {
+                                    val raw = runCatching {
+                                        shared.getCharSequenceExtra(Intent.EXTRA_TEXT)
+                                            ?: shared.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+                                    }.getOrNull()
+                                    screenViewModel.startImport(raw?.take(12_000)?.toString().orEmpty())
+                                }
+                                parcelShare.compareAndSet(shared, null)
                             }
                             ParcelCenterScreen(
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() },
                                 onOpenScan = { navController.navigate(Screen.ParcelScan) },
-                                onOpenIdentityCode = {
-                                    runCatching {
-                                        val route = android.net.Uri.Builder().scheme("taobao").authority("m.taobao.com")
-                                            .path("/tbopen/index.html").appendQueryParameter(
-                                                "h5Url",
-                                                "https://pages-fast.m.taobao.com/wow/z/uniapp/1011717/last-mile-fe/end-collect-platform/identity-code"
-                                            ).build()
-                                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, route).setPackage("com.taobao.taobao"))
-                                    }
-                                },
-                                onOpenCainiaoApp = {
-                                    runCatching {
-                                        startActivity(packageManager.getLaunchIntentForPackage("com.cainiao.wireless"))
-                                    }
-                                },
                                 // 绑定/解绑在菜鸟页完成（淘宝 WebView 登录），不能指回包裹中心自身。
                                 onOpenBind = { navController.navigate(Screen.CainiaoParcels) },
                             )
@@ -484,6 +523,10 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                     navController.currentBackStackEntry?.savedStateHandle?.set("parcel_scan_result", raw)
                                 },
                                 onBack = { navController.popBackStack() },
+                                onManualEntry = {
+                                    navController.popBackStack()
+                                    navController.currentBackStackEntry?.savedStateHandle?.set("parcel_open_manual", true)
+                                },
                             )
                         }
 

@@ -13,6 +13,7 @@
     <queries>
         <package android:name="com.cainiao.wireless" />
         <package android:name="com.taobao.taobao" />
+        <package android:name="com.xunmeng.pinduoduo" />
     </queries>
 
     <application
@@ -34,6 +35,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:label="导入取件信息">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
             </intent-filter>
             <!-- Deep Link for widget and notification clicks -->
             <intent-filter>

@@ -15,7 +15,7 @@ interface ParcelDao {
     @Query("SELECT * FROM parcels WHERE isArchived = 0 ORDER BY updatedAtMillis DESC")
     fun observeActive(): Flow<List<ParcelEntity>>
 
-    @Query("SELECT * FROM parcels WHERE isArchived = 0 AND status IN ('已到站', '派送中') ORDER BY arrivedAtMillis DESC")
+    @Query("SELECT * FROM parcels WHERE isArchived = 0 AND status = '已到站' ORDER BY arrivedAtMillis DESC, id DESC")
     fun observeActionable(): Flow<List<ParcelEntity>>
 
     @Query("SELECT * FROM parcels WHERE trackingNumber = :trackingNumber LIMIT 1")
@@ -27,17 +27,17 @@ interface ParcelDao {
     @Upsert
     suspend fun upsert(parcel: ParcelEntity): Long
 
-    @Query("UPDATE parcels SET status = :status, pickupCode = :pickupCode, stationName = :stationName, updatedAtMillis = :updatedAtMillis WHERE trackingNumber = :trackingNumber")
-    suspend fun updateStatus(trackingNumber: String, status: String, pickupCode: String?, stationName: String?, updatedAtMillis: Long)
+    @Query("""
+        SELECT * FROM parcels WHERE isArchived = 0 AND status IN ('已到站', '已取件')
+        AND pickupCode = :code AND stationName = :station AND arrivedAtMillis >= :since
+    """)
+    suspend fun findRecentPickups(code: String, station: String, since: Long): List<ParcelEntity>
 
-    @Query("UPDATE parcels SET isArchived = :archived WHERE trackingNumber = :trackingNumber")
-    suspend fun setArchived(trackingNumber: String, archived: Boolean)
+    @Query("UPDATE parcels SET status = '已取件', lastSource = 'MANUAL', pickedAtMillis = :now, updatedAtMillis = :now WHERE id = :id")
+    suspend fun markPicked(id: Long, now: Long)
 
-    @Query("DELETE FROM parcels WHERE trackingNumber = :trackingNumber")
-    suspend fun delete(trackingNumber: String)
-
-    @Query("SELECT COUNT(*) FROM parcels WHERE isArchived = 0 AND status IN ('已到站', '派送中')")
-    fun observeActionableCount(): Flow<Int>
+    @Query("DELETE FROM parcels WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     // 轨迹
 

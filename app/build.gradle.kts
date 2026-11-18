@@ -126,6 +126,7 @@ dependencies {
 
     // Parcel center: offline barcode scanning (bundled model, no GMS) + CameraX
     implementation(libs.mlkit.barcode.scanning)
+    implementation(libs.mlkit.text.chinese)
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

@@ -264,3 +264,40 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
         )
     }
 }
+
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL(
+            """
+            CREATE TABLE parcels_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                trackingNumber TEXT,
+                carrierCode TEXT NOT NULL,
+                carrierName TEXT NOT NULL,
+                orderNumber TEXT,
+                source TEXT NOT NULL,
+                lastSource TEXT NOT NULL,
+                status TEXT NOT NULL,
+                pickupCode TEXT,
+                stationName TEXT,
+                stationId TEXT,
+                lockerNumber TEXT,
+                compartmentNumber TEXT,
+                pickupObservedAtMillis INTEGER,
+                arrivedAtMillis INTEGER NOT NULL,
+                pickedAtMillis INTEGER NOT NULL,
+                updatedAtMillis INTEGER NOT NULL,
+                latestRemark TEXT,
+                isArchived INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        val columns = "id, trackingNumber, carrierCode, carrierName, orderNumber, source, lastSource, " +
+            "status, pickupCode, stationName, stationId, arrivedAtMillis, pickedAtMillis, " +
+            "updatedAtMillis, latestRemark, isArchived"
+        database.execSQL("INSERT INTO parcels_new ($columns) SELECT $columns FROM parcels")
+        database.execSQL("DROP TABLE parcels")
+        database.execSQL("ALTER TABLE parcels_new RENAME TO parcels")
+        database.execSQL("CREATE UNIQUE INDEX index_parcels_trackingNumber ON parcels (trackingNumber)")
+    }
+}

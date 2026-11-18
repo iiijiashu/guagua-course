@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 /**
  * 统一包裹模型：多来源（菜鸟 mtop / 手动录入 / 扫码 / 通知解析）聚合到一张表。
  *
- * 去重键是 `trackingNumber`（唯一索引）：同一单无论从哪个来源到达都归并到一行；
+ * 已知运单号时用唯一索引归并；取件通知没有单号时保留本地记录 ID。
  * `source` 记录首次入库来源，`lastSource` 记录最近一次更新来源。
  * 电商订单号（拼多多/淘宝）允许为空——柜机件与扫码件可能只有运单号。
  */
@@ -18,7 +18,7 @@ import androidx.room.PrimaryKey
 data class ParcelEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** 快递运单号；菜鸟件的 mailNo，扫码/手动录入的面单号。 */
-    val trackingNumber: String,
+    val trackingNumber: String?,
     /** 承运商代码：SF/ZTO/YTO/YUNDA/STO/POSTA/UNKNOWN，字符串不硬编码进 DB enum。 */
     val carrierCode: String = "UNKNOWN",
     /** 承运商显示名（韵达快递…），未识别时为空。 */
@@ -36,6 +36,9 @@ data class ParcelEntity(
     /** 驿站/柜机位置描述。 */
     val stationName: String? = null,
     val stationId: String? = null,
+    val lockerNumber: String? = null,
+    val compartmentNumber: String? = null,
+    val pickupObservedAtMillis: Long? = null,
     /** 入柜/到站时间（epoch millis），0 表示未知。 */
     val arrivedAtMillis: Long = 0,
     /** 取件时间（epoch millis），0 表示未取。 */
@@ -77,7 +80,7 @@ object ParcelStatuses {
     val ALL = listOf(PRE_TRANSIT, IN_TRANSIT, DELIVERING, IN_STATION, PICKED, PROBLEM, UNKNOWN)
 
     /** 待取集合（首页红点与提醒的口径）。 */
-    val ACTIONABLE = setOf(IN_STATION, DELIVERING)
+    val ACTIONABLE = setOf(IN_STATION)
 
     fun isValid(value: String): Boolean = value in ALL
 }
@@ -88,4 +91,5 @@ object ParcelSources {
     const val MANUAL = "MANUAL"
     const val SCAN = "SCAN"
     const val NOTIFICATION = "NOTIFICATION"
+    const val IMPORT = "IMPORT"
 }

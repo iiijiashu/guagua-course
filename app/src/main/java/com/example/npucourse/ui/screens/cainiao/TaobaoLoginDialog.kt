@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -42,6 +45,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.npucourse.data.auth.NwpuWebViewClient
 import com.example.npucourse.data.auth.NwpuWebViewPool
+import com.example.npucourse.data.cainiao.CainiaoMtopClient
 import kotlinx.coroutines.delay
 
 /**
@@ -63,13 +67,22 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
     var mode by remember { mutableIntStateOf(MODE_SMS) }
     var generation by remember { mutableIntStateOf(0) }
     var manualHint by remember { mutableStateOf<String?>(null) }
+    var completed by remember { mutableStateOf(false) }
+    fun finishIfReady(): Boolean {
+        if (completed) return true
+        if (!hasCainiaoLoginCookie()) return false
+        completed = true
+        CookieManager.getInstance().flush()
+        finish()
+        return true
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -92,50 +105,58 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                 ) {
                     FilterChip(
                         selected = mode == MODE_SMS,
-                        onClick = { if (mode != MODE_SMS) { mode = MODE_SMS; generation++ } },
+                        onClick = {
+                            if (mode != MODE_SMS) {
+                                mode = MODE_SMS
+                                loading = true
+                                manualHint = null
+                                generation++
+                            }
+                        },
                         label = { Text("短信登录") }
                     )
                     FilterChip(
                         selected = mode == MODE_QR,
-                        onClick = { if (mode != MODE_QR) { mode = MODE_QR; generation++ } },
+                        onClick = {
+                            if (mode != MODE_QR) {
+                                mode = MODE_QR
+                                loading = true
+                                manualHint = null
+                                generation++
+                            }
+                        },
                         label = { Text("扫码登录") }
                     )
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    manualHint?.let { hint ->
+                        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }
+                        TextButton(onClick = { generation++; loading = true; manualHint = null },
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text("重新打开") }
+                        Spacer(Modifier.width(4.dp))
+                        Button(onClick = {
+                            if (!finishIfReady()) manualHint = "还没检测到淘宝登录，请完成登录后再点"
+                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("我已登录") }
+                    }
+                }
+                if (loading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
                 TaobaoLoginWebView(
                     mode = mode,
                     generation = generation,
                     modifier = Modifier.weight(1f),
                     onLoading = { loading = it },
                     onRendererGone = { manualHint = "淘宝登录网页已停止，请重新完成登录。" },
+                    onLoadFailed = { manualHint = "淘宝登录页连接失败，可切换登录方式或重新打开。" },
                 )
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "登录成功后会自动继续",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (manualHint != null) {
-                            Text(
-                                manualHint.orEmpty(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    TextButton(onClick = { generation++; loading = true; manualHint = null }) { Text("重新打开") }
-                    Spacer(Modifier.width(4.dp))
-                    Button(onClick = {
-                        CookieManager.getInstance().flush()
-                        if (currentUnb() != null) finish()
-                        else manualHint = "还没检测到淘宝登录，请完成登录后再点"
-                    }) { Text("我已登录") }
-                }
             }
         }
     }
@@ -143,11 +164,7 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
     LaunchedEffect(Unit) {
         repeat(LOGIN_POLL_ATTEMPTS) {
             delay(LOGIN_POLL_INTERVAL_MS)
-            if (currentUnb() != null) {
-                CookieManager.getInstance().flush()
-                finish()
-                return@LaunchedEffect
-            }
+            if (finishIfReady()) return@LaunchedEffect
         }
     }
 }
@@ -160,6 +177,7 @@ private fun TaobaoLoginWebView(
     modifier: Modifier,
     onLoading: (Boolean) -> Unit,
     onRendererGone: () -> Unit,
+    onLoadFailed: () -> Unit,
 ) {
     var rendererGeneration by remember(mode, generation) { mutableIntStateOf(0) }
     var rendererExits by remember(mode, generation) { mutableIntStateOf(0) }
@@ -198,6 +216,12 @@ private fun TaobaoLoginWebView(
                         CookieManager.getInstance().flush()
                     }
 
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                        if (!request.isForMainFrame || NwpuWebViewPool.isDiscarded(view)) return
+                        onLoading(false)
+                        onLoadFailed()
+                    }
+
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                         val scheme = request.url.scheme?.lowercase()
                         // Keep app-launch schemes (taobao://, alipays://, cainiao://) out of the WebView.
@@ -215,14 +239,9 @@ private fun TaobaoLoginWebView(
     }
 }
 
-private fun currentUnb(): String? {
-    val manager = CookieManager.getInstance()
-    for (host in UNB_HOSTS) {
-        val cookies = manager.getCookie(host) ?: continue
-        UNB.find(cookies)?.let { return it.groupValues[1] }
-    }
-    return null
-}
+private fun hasCainiaoLoginCookie(): Boolean =
+    CookieManager.getInstance().getCookie(CainiaoMtopClient.API_ORIGIN)
+        ?.let(CainiaoMtopClient.UNB::containsMatchIn) == true
 
 private const val MODE_QR = 0
 private const val MODE_SMS = 1
@@ -235,13 +254,5 @@ private const val MOBILE_LOGIN_URL =
 private const val DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 
-/** Any of these surfaces the `.taobao.com` login cookies; the API host comes first. */
-private val UNB_HOSTS = listOf(
-    "https://acs.m.taobao.com/",
-    "https://page.cainiao.com/",
-    "https://www.taobao.com/",
-    "https://login.taobao.com/"
-)
-private val UNB = Regex("(?:^|;)\\s*unb=([0-9]+)")
 private const val LOGIN_POLL_INTERVAL_MS = 1_000L
 private const val LOGIN_POLL_ATTEMPTS = 600

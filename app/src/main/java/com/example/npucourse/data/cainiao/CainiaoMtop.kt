@@ -117,10 +117,13 @@ internal class CainiaoMtopClient(
             if (!tokenProblem || attempt == MAX_ATTEMPTS - 1) break
             // The failed attempt handed us a fresh _m_h5_tk; loop once more with it.
         }
+        if (last.any { line -> AUTH_ERRORS.any { code -> line.substringBefore("::") == code } }) {
+            throw CainiaoAuthException("淘宝登录已过期，请重新绑定")
+        }
         throw CainiaoApiException(last, describe(last))
     }
 
-    suspend fun hasSession(): Boolean = cookies.cookie(API_ORIGIN)?.contains("unb=") == true
+    suspend fun hasSession(): Boolean = cookies.cookie(API_ORIGIN)?.let(UNB::containsMatchIn) == true
 
     /** Drops the 淘宝 cookies used here without touching the 教务/电费 web sessions. */
     suspend fun logout() {
@@ -136,10 +139,13 @@ internal class CainiaoMtopClient(
 
     /** The signature is validated against the `_m_h5_tk` cookie, so it must be sent too. */
     private fun withToken(jar: String, token: String): String {
-        if (token.isEmpty() || TOKEN_IN_COOKIES.containsMatchIn(jar)) return jar
-        val enc = store.h5TokenEnc
-        return if (enc.isNullOrEmpty()) "$jar; _m_h5_tk=$token"
-        else "$jar; _m_h5_tk=$token; _m_h5_tk_enc=$enc"
+        if (token.isEmpty() || TOKEN_IN_COOKIES.find(jar)?.groupValues?.get(1) == token) return jar
+        val cookiesWithoutOldToken = jar.split(';').map(String::trim).filterNot {
+            it.startsWith("_m_h5_tk=") || it.startsWith("_m_h5_tk_enc=")
+        }
+        return (cookiesWithoutOldToken + "_m_h5_tk=$token" +
+            listOfNotNull(store.h5TokenEnc?.takeIf(String::isNotBlank)?.let { "_m_h5_tk_enc=$it" }))
+            .joinToString("; ")
     }
 
     private suspend fun request(url: String, jar: String): String = withContext(Dispatchers.IO) {
@@ -206,9 +212,7 @@ internal class CainiaoMtopClient(
     }.getOrNull()
 
     private fun describe(ret: List<String>): String = when {
-        ret.any { it.contains("SESSION_EXPIRED") || it.contains("TOKEN_EXOIRED") } ->
-            "淘宝登录已过期，请重新绑定"
-        ret.any { it.contains("TOKEN_EMPTY") || it.contains("TOKEN_ILLEGAL") } ->
+        ret.any { line -> TOKEN_ERRORS.any(line::contains) } ->
             "菜鸟会话初始化失败，请重试"
         ret.any { it.contains("NOT_FOUNDED") } -> "菜鸟接口不可用"
         else -> ret.joinToString("; ").ifBlank { "菜鸟服务请求失败" }
@@ -244,9 +248,12 @@ internal class CainiaoMtopClient(
         val H5_TOKEN = Regex("_m_h5_tk=([^;,\\s]+)")
         val H5_TOKEN_ENC = Regex("_m_h5_tk_enc=([^;,\\s]+)")
         val TOKEN_ERRORS = listOf("TOKEN_EMPTY", "TOKEN_ILLEGAL", "TOKEN_EXOIRED")
+        val AUTH_ERRORS = setOf("FAIL_SYS_SESSION_EXPIRED", "FAIL_SYS_SESSION_EXOIRED", "FAIL_SYS_NEED_LOGIN", "FAIL_SYS_SESSION_INVALID")
         val COOKIE_HOSTS = listOf(
             "https://acs.m.taobao.com/",
             "https://login.taobao.com/",
+            "https://login.m.taobao.com/",
+            "https://www.taobao.com/",
             "https://page.cainiao.com/"
         )
     }
@@ -262,8 +269,12 @@ internal class WebViewCookieSource : CainiaoCookieSource {
     override suspend fun expire(hosts: List<String>, names: List<String>) {
         withContext(Dispatchers.Main) {
             val manager = CookieManager.getInstance()
-            names.forEach { name ->
-                hosts.forEach { host -> manager.setCookie(host, "$name=; Max-Age=0; Path=/") }
+            names.filter { it.matches(Regex("[A-Za-z0-9_.-]+")) }.forEach { name ->
+                hosts.forEach { host ->
+                    manager.setCookie(host, "$name=; Max-Age=0; Path=/")
+                    val domain = if (host.endsWith(".taobao.com/")) "taobao.com" else "cainiao.com"
+                    manager.setCookie(host, "$name=; Max-Age=0; Path=/; Domain=$domain")
+                }
             }
             manager.flush()
         }

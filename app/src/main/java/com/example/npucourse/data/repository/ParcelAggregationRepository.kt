@@ -1,6 +1,8 @@
 package com.example.npucourse.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
+import com.example.npucourse.data.local.AppDatabase
 import com.example.npucourse.data.cainiao.CainiaoParcel
 import com.example.npucourse.data.cainiao.CainiaoParcelParser
 import com.example.npucourse.data.cainiao.CainiaoRepository
@@ -9,9 +11,12 @@ import com.example.npucourse.data.local.entity.ParcelEntity
 import com.example.npucourse.data.local.entity.ParcelEventEntity
 import com.example.npucourse.data.local.entity.ParcelSources
 import com.example.npucourse.data.local.entity.ParcelStatuses
+import com.example.npucourse.domain.campus.PickupNotice
+import com.example.npucourse.domain.campus.PickupNoticeParser
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * 多来源包裹聚合：菜鸟查询结果 merge 进统一表（按运单号去重），
@@ -24,9 +29,8 @@ class ParcelAggregationRepository(
     context: Context,
     private val cainiao: CainiaoRepository = CainiaoRepository(context),
 ) {
-    val dao: ParcelDao = (context.applicationContext as? android.content.Context)?.let { app ->
-        com.example.npucourse.data.local.AppDatabase.getInstance(app).parcelDao()
-    } ?: throw IllegalArgumentException("application context required")
+    private val db = AppDatabase.getInstance(context)
+    val dao: ParcelDao = db.parcelDao()
 
     data class SyncReport(
         val totalFromSource: Int,
@@ -41,19 +45,37 @@ class ParcelAggregationRepository(
         var added = 0
         var merged = 0
         val now = System.currentTimeMillis()
-        for (parcel in report.parcels) {
-            val existing = dao.findByTrackingNumber(parcel.mailNo)
-            if (existing == null) {
-                dao.upsert(parcel.toEntity(now))
-                added++
-            } else {
-                dao.updateStatus(
-                    trackingNumber = parcel.mailNo,
-                    status = parcel.mapStatus(),
-                    pickupCode = parcel.pickupCode ?: existing.pickupCode,
-                    stationName = parcel.stationName ?: existing.stationName,
-                    updatedAtMillis = now,
-                )
+        db.withTransaction {
+            for (parcel in report.parcels) {
+                val incoming = parcel.toEntity(now)
+                val existing = matchingParcel(incoming, now)
+                if (existing == null) {
+                    dao.upsert(incoming)
+                    added++
+                    continue
+                }
+                val locallyPicked = existing.status == ParcelStatuses.PICKED && existing.lastSource == ParcelSources.MANUAL
+                val hasPickupNotice = existing.pickupObservedAtMillis != null
+                val confirmedPickup = incoming.pickedAtMillis > 0 &&
+                    incoming.pickedAtMillis >= existing.arrivedAtMillis
+                val keepExistingStatus = locallyPicked || (hasPickupNotice && !confirmedPickup)
+                dao.upsert(incoming.copy(
+                    id = existing.id,
+                    source = existing.source,
+                    lastSource = if (locallyPicked) existing.lastSource else incoming.lastSource,
+                    status = if (keepExistingStatus) existing.status else incoming.status,
+                    pickupCode = if (keepExistingStatus) existing.pickupCode ?: incoming.pickupCode
+                        else incoming.pickupCode ?: existing.pickupCode,
+                    stationName = if (keepExistingStatus) existing.stationName ?: incoming.stationName
+                        else incoming.stationName ?: existing.stationName,
+                    stationId = incoming.stationId ?: existing.stationId,
+                    lockerNumber = existing.lockerNumber,
+                    compartmentNumber = existing.compartmentNumber,
+                    pickupObservedAtMillis = existing.pickupObservedAtMillis,
+                    arrivedAtMillis = incoming.arrivedAtMillis.takeIf { it > 0 } ?: existing.arrivedAtMillis,
+                    pickedAtMillis = if (locallyPicked) existing.pickedAtMillis else incoming.pickedAtMillis,
+                    isArchived = existing.isArchived,
+                ))
                 merged++
             }
         }
@@ -74,60 +96,78 @@ class ParcelAggregationRepository(
         pickupCode: String? = null,
         stationName: String? = null,
     ): ParcelEntity {
-        val trimmed = trackingNumber.trim()
+        val trimmed = trackingNumber.trim().uppercase(Locale.ROOT)
         require(trimmed.length in 6..30) { "运单号长度应为 6-30 位" }
         require(trimmed.all { it.isLetterOrDigit() }) { "运单号只能包含字母和数字" }
-        dao.findByTrackingNumber(trimmed)?.let { return it }
-        val entity = ParcelEntity(
-            trackingNumber = trimmed,
-            carrierCode = carrierCode,
-            carrierName = carrierName,
-            source = source,
-            lastSource = source,
-            status = ParcelStatuses.UNKNOWN,
-            pickupCode = pickupCode,
-            stationName = stationName,
-            updatedAtMillis = System.currentTimeMillis(),
-        )
-        dao.upsert(entity)
-        return entity
+        return db.withTransaction {
+            dao.findByTrackingNumber(trimmed)?.let { return@withTransaction it }
+            val entity = ParcelEntity(
+                trackingNumber = trimmed,
+                carrierCode = carrierCode,
+                carrierName = carrierName,
+                source = source,
+                lastSource = source,
+                status = ParcelStatuses.UNKNOWN,
+                pickupCode = pickupCode,
+                stationName = stationName,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+            entity.copy(id = dao.upsert(entity))
+        }
     }
 
-    /** 扫码结果解析：从条码/二维码文本提取运单号，识别失败返回 null。 */
-    fun parseScanResult(raw: String): ScanResult {
-        val text = raw.trim()
-        if (text.isEmpty()) return ScanResult.invalid("未识别到内容")
-        // 二维码面单（菜鸟电子面单）可能是 JSON：{"mailNo": "..."} 或 {"code": "..."}
-        if (text.startsWith("{")) {
-            runCatching {
-                val obj = org.json.JSONObject(text)
-                val mail = obj.optString("mailNo").ifBlank { obj.optString("code") }.ifBlank { null }
-                if (mail != null) return ScanResult.tracking(mail, "SCAN", "菜鸟电子面单")
+    suspend fun recordPickups(notices: List<PickupNotice>, source: String) {
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            for (notice in notices) {
+                val code = requireNotNull(PickupNoticeParser.validCode(notice.code)) { "请检查取件码" }
+                val tracking = notice.tracking.trim().uppercase(Locale.ROOT).ifEmpty { null }
+                require(tracking == null || tracking.matches(Regex("[A-Z0-9]{6,30}"))) { "请检查运单号" }
+                require(tracking != null || notice.place.isNotBlank()) { "没有运单号时请填写取件地点" }
+                val incoming = ParcelEntity(
+                    trackingNumber = tracking,
+                    stationName = notice.place.trim().take(120).ifEmpty { null },
+                    lockerNumber = PickupNoticeParser.lockerNumber(notice.locker).take(24).ifEmpty { null },
+                    compartmentNumber = notice.compartment.trim().take(24).ifEmpty { null },
+                    pickupCode = code,
+                    source = source,
+                    lastSource = source,
+                    status = ParcelStatuses.IN_STATION,
+                    arrivedAtMillis = now,
+                    pickupObservedAtMillis = now,
+                    updatedAtMillis = now
+                )
+                val existing = matchingParcel(incoming, now)
+                dao.upsert(if (existing == null) incoming else existing.copy(
+                    trackingNumber = existing.trackingNumber ?: incoming.trackingNumber,
+                    status = if (existing.pickedAtMillis > 0) existing.status else incoming.status,
+                    lastSource = if (existing.pickedAtMillis > 0) existing.lastSource else source,
+                    stationName = incoming.stationName ?: existing.stationName,
+                    lockerNumber = incoming.lockerNumber ?: existing.lockerNumber,
+                    compartmentNumber = incoming.compartmentNumber ?: existing.compartmentNumber,
+                    pickupCode = incoming.pickupCode,
+                    arrivedAtMillis = existing.arrivedAtMillis.takeIf { it > 0 } ?: now,
+                    pickupObservedAtMillis = now,
+                    updatedAtMillis = now
+                ))
             }
         }
-        // 柜机二维码多为 URL：提取其中的单号参数或原样提示
-        if (text.startsWith("http")) {
-            return ScanResult.lockerUrl(text)
-        }
-        // 一维码（Code128/Code39）：面单号一般 8-22 位字母数字
-        val cleaned = text.filter { it.isLetterOrDigit() }
-        if (cleaned.length in 8..22) {
-            return ScanResult.tracking(cleaned, "SCAN", guessCarrier(cleaned))
-        }
-        return ScanResult.invalid("无法识别快递单号；请在快递面单上扫描条码或手动输入")
     }
 
-    /** 中国大陆常见运单号前缀 → 承运商。 */
-    fun guessCarrier(trackingNumber: String): String = when {
-        trackingNumber.startsWith("SF") -> "顺丰速运"
-        trackingNumber.startsWith("ZTO") || trackingNumber.length == 12 && trackingNumber.all { it.isDigit() } -> "中通快递"
-        trackingNumber.startsWith("YT") -> "圆通速递"
-        trackingNumber.startsWith("YD") || trackingNumber.length == 13 && trackingNumber.all { it.isDigit() } -> "韵达快递"
-        trackingNumber.startsWith("STO") || trackingNumber.startsWith("773") -> "申通快递"
-        trackingNumber.startsWith("JD") -> "京东物流"
-        trackingNumber.startsWith("EMS") || trackingNumber.startsWith("97") -> "邮政 EMS"
-        else -> ""
+    private suspend fun matchingParcel(incoming: ParcelEntity, now: Long): ParcelEntity? {
+        incoming.trackingNumber?.let { dao.findByTrackingNumber(it) }?.let { return it }
+        val code = incoming.pickupCode ?: return null
+        val station = incoming.stationName ?: return null
+        return dao.findRecentPickups(code, station, now - 7 * 86_400_000L).singleOrNull {
+            (incoming.trackingNumber == null || it.trackingNumber == null) &&
+                (incoming.trackingNumber == null || it.status != ParcelStatuses.PICKED) &&
+                (incoming.lockerNumber == null || it.lockerNumber == null || it.lockerNumber == incoming.lockerNumber) &&
+                (incoming.compartmentNumber == null || it.compartmentNumber == null ||
+                    it.compartmentNumber == incoming.compartmentNumber)
+        }
     }
+
+    suspend fun markPicked(id: Long) = dao.markPicked(id, System.currentTimeMillis())
 
     /** 同步或录入后，刷新一件包裹的轨迹（降级安全：失败只返回已有轨迹）。 */
     suspend fun refreshEvents(trackingNumber: String): List<ParcelEventEntity> {
@@ -153,6 +193,8 @@ class ParcelAggregationRepository(
     }
 
     private fun CainiaoParcel.mapStatus(): String = when {
+        gotDate != null -> ParcelStatuses.PICKED
+        Regex("待取件|待领取|已入柜|已到站|已到达?(?:菜鸟)?驿站").containsMatchIn(statusText) -> ParcelStatuses.IN_STATION
         pickedUp -> ParcelStatuses.PICKED
         statusCode == "SIGNED" || statusCode == "SIGN" -> ParcelStatuses.PICKED
         // 已到驿站/柜机且有待取码
@@ -172,7 +214,7 @@ class ParcelAggregationRepository(
             gotDate?.let { LocalDateTime.parse(it, formatter).atZone(zone).toInstant().toEpochMilli() }
         }.getOrNull() ?: 0L
         return ParcelEntity(
-            trackingNumber = mailNo,
+            trackingNumber = mailNo.trim().uppercase(Locale.ROOT),
             carrierCode = company ?: "UNKNOWN",
             carrierName = company.orEmpty(),
             source = ParcelSources.CAINIAO,
@@ -186,18 +228,5 @@ class ParcelAggregationRepository(
             updatedAtMillis = now,
             latestRemark = detail,
         )
-    }
-}
-
-/** 扫码解析结果。 */
-sealed class ScanResult {
-    data class Tracking(val trackingNumber: String, val source: String, val carrierName: String) : ScanResult()
-    data class LockerUrl(val url: String) : ScanResult()
-    data class Invalid(val reason: String) : ScanResult()
-
-    companion object {
-        fun tracking(number: String, source: String, carrier: String) = Tracking(number, source, carrier)
-        fun lockerUrl(url: String) = LockerUrl(url)
-        fun invalid(reason: String) = Invalid(reason)
     }
 }
