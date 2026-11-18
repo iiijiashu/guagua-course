@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import com.example.npucourse.BuildConfig
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
@@ -13,6 +15,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal fun screenshotImportError(failure: Exception): String {
+    if (BuildConfig.COMPACT_PARCEL_OCR && (failure as? MlKitException)?.errorCode == MlKitException.UNAVAILABLE) {
+        return "截图识别组件尚未就绪。请联网并启用 Google Play 服务后重试，也可以手动填写。"
+    }
+    return "无法读取截图，请换一张或手动填写"
+}
 
 internal suspend fun readPickupScreenshot(context: Context, uri: Uri): String {
     require(uri.scheme == "content")

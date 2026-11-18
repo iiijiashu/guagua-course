@@ -32,6 +32,13 @@ check(!hasPartialReleaseSigning) {
     "Release signing requires store file, store password, key alias, and key password"
 }
 
+val releaseAbi = providers.gradleProperty("releaseAbi").orNull
+require(releaseAbi == null || releaseAbi in setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")) {
+    "releaseAbi must be a supported Android ABI"
+}
+val compactParcelOcr = providers.gradleProperty("compactParcelOcr")
+    .map(String::toBooleanStrict).orElse(false).get()
+
 android {
     namespace = "com.example.npucourse"
     compileSdk = 36
@@ -40,8 +47,10 @@ android {
         applicationId = "com.example.npucourse"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "3.4.0"
+        versionCode = 11
+        versionName = "3.4.2"
+        manifestPlaceholders["parcelOcrDependencies"] = ""
+        buildConfigField("boolean", "COMPACT_PARCEL_OCR", "false")
         val groupServiceUrl = providers.gradleProperty("groupServiceUrl")
             .orElse("https://ca-npucourse-groups.icyfield-b7bbeb88.polandcentral.azurecontainerapps.io").get()
         require(groupServiceUrl.isEmpty() || groupServiceUrl.matches(Regex("https://[a-zA-Z0-9.-]+"))) {
@@ -66,7 +75,13 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.findByName("release")
+            releaseAbi?.let { abi -> ndk { abiFilters.add(abi) } }
+            if (compactParcelOcr) {
+                manifestPlaceholders["parcelOcrDependencies"] = "ocr_chinese"
+                buildConfigField("boolean", "COMPACT_PARCEL_OCR", "true")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -88,6 +103,10 @@ android {
         buildConfig = true
     }
     sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    if (compactParcelOcr) variant.packaging.jniLibs.useLegacyPackaging.set(true)
 }
 
 ksp {
@@ -126,7 +145,8 @@ dependencies {
 
     // Parcel center: offline barcode scanning (bundled model, no GMS) + CameraX
     implementation(libs.mlkit.barcode.scanning)
-    implementation(libs.mlkit.text.chinese)
+    debugImplementation(libs.mlkit.text.chinese)
+    releaseImplementation(if (compactParcelOcr) libs.mlkit.text.downloadable.chinese else libs.mlkit.text.chinese)
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

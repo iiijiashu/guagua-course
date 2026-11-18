@@ -165,9 +165,9 @@ class ParcelCenterViewModel(
                 startImport(readPickupScreenshot(context, uri))
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 startImport("")
-                _state.value = _state.value.copy(importMessage = "无法读取截图，请换一张或手动填写")
+                _state.value = _state.value.copy(importMessage = screenshotImportError(failure))
             } finally {
                 _state.value = _state.value.copy(importBusy = false)
             }
