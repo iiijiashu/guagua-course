@@ -187,6 +187,8 @@ object IcSpaceJson {
         val roomName: String,     // resvDevInfoList[0].devName
         val statusBits: Int,      // resvStatus 位掩码（2=未开始 4=已开始 16=违约 128=已结束…）
         val memberCount: Int,     // resvMemberInfoList.length
+        val roomId: Long? = null,
+        val memberAccounts: Set<Long>? = null,
     ) {
         /** 未开始且未过期才可取消（官方取消按钮只对“未开始”展示）。 */
         val cancellable: Boolean get() = (statusBits and 2) != 0
@@ -212,6 +214,33 @@ object IcSpaceJson {
         val success: Boolean,     // successfullyInserted
         val error: String?,       // errorMsg（成功时为 null）
     )
+
+    data class RoomBookingReceipt(
+        val roomId: Long,
+        val roomName: String,
+        val date: LocalDate,
+        val begin: String,
+        val end: String,
+        val theme: String,
+        val memberAccounts: Set<Long>,
+    ) {
+        fun matchingReservation(records: List<Reservation>): Reservation? {
+            fun time(value: String): Long =
+                (if (value == "24:00") date.plusDays(1).atStartOfDay() else date.atTime(java.time.LocalTime.parse(value)))
+                    .atZone(SCHOOL_ZONE).toInstant().toEpochMilli()
+            val start = time(begin)
+            val finish = time(end)
+            return records.filter { record ->
+                (record.resvId > 0 || record.uuid.isNotBlank()) &&
+                    (record.upcoming || record.ongoing) &&
+                    (record.roomId?.let { it == roomId } ?: (record.roomName == roomName)) &&
+                    record.beginTimeMillis == start && record.endTimeMillis == finish &&
+                    (record.theme.isBlank() || record.theme == theme) &&
+                    (record.memberCount == 0 || record.memberCount == memberAccounts.size) &&
+                    (record.memberAccounts == null || record.memberAccounts == memberAccounts)
+            }.distinctBy { it.resvId.takeIf { id -> id > 0 }?.toString() ?: it.uuid }.singleOrNull()
+        }
+    }
 
     /** 座位区域（自修室/静音仓），来自 seatMenu 三级树。 */
     data class SeatArea(
@@ -329,27 +358,70 @@ object IcSpaceJson {
         else -> null
     }
 
-    /** 官方前端使用 data 数组；此查询返回形状仍需真实账号回读确认。只接受完整学号匹配。 */
-    fun parseMemberIdentity(raw: String, studentId: String): MemberIdentity {
-        val data = envelope(raw, "查询同行同学").optJSONArray("data")
-            ?: throw IcSpaceException("学校没有返回同行同学的查询结果")
-        val matches = (0 until data.length()).mapNotNull { data.optJSONObject(it) }
-            .filter { it.optString("logonName") == studentId }
-        val member = matches.singleOrNull()
-            ?: throw IcSpaceException("无法确认学号 $studentId 的图书馆账号，请核对后重试")
+    fun memberSearchQuery(input: String): String = input.trim().takeIf {
+        it.isNotBlank() && it.length <= 64 && it.none(Char::isISOControl)
+    } ?: throw IcSpaceException("请输入一位同学的完整学号或姓名")
+
+    private fun memberRows(raw: String, input: String): List<JSONObject> {
+        val query = memberSearchQuery(input)
+        val data = dataList(raw, "查询同行同学")
+        return (0 until data.length()).mapNotNull(data::optJSONObject)
+            .filter { memberStudentId(it) == query || memberName(it) == query }
+    }
+
+    private fun memberStudentId(row: JSONObject): String? =
+        row.optString("logonName").trim().takeUnless { it.isBlank() || it == "null" }
+
+    private fun memberName(row: JSONObject): String? =
+        (row.opt("trueName") as? String)?.trim()?.takeIf(String::isNotBlank)
+
+    private fun memberIdentity(member: JSONObject): MemberIdentity {
         if (member.optInt("localstatus") == 2 || member.optInt("status") == 2) {
-            throw IcSpaceException("学号 $studentId 的图书馆账号当前不可预约")
+            throw IcSpaceException("该同学的图书馆账号当前不可预约")
         }
-        val accNo = member.optLong("accNo").takeIf { it > 0 }
-            ?: throw IcSpaceException("学号 $studentId 的图书馆账号信息不完整")
+        val accNo = member.optLong("accNo").takeIf { it > 0 } ?: throw IcSpaceException("学校返回的图书馆账号信息不完整")
+        val studentId = memberStudentId(member) ?: throw IcSpaceException("学校没有返回完整学号")
         return MemberIdentity(
             accNo = accNo,
             studentId = studentId,
-            trueName = (member.opt("trueName") as? String)?.trim()?.takeIf { it.isNotBlank() },
+            trueName = memberName(member),
         )
     }
 
+    fun parseMemberIdentity(raw: String, studentId: String): MemberIdentity =
+        memberIdentity(memberRows(raw, studentId).singleOrNull()
+            ?: throw IcSpaceException("无法确认该学号或姓名对应的图书馆账号"))
+
+    /** Keep exact matches distinct so users can select among classmates with the same name. */
+    fun parseMemberCandidates(raw: String, input: String): List<MemberIdentity> {
+        val matched = memberRows(raw, input)
+        if (matched.isEmpty()) return emptyList()
+        val candidates = matched.mapNotNull { row ->
+            try {
+                memberIdentity(row).takeIf { !it.trueName.isNullOrBlank() }
+            } catch (_: IcSpaceException) {
+                null
+            }
+        }.distinct()
+        if (candidates.isEmpty()) {
+            if (matched.all { it.optInt("localstatus") == 2 || it.optInt("status") == 2 }) {
+                throw IcSpaceException("匹配的图书馆账号当前不可预约")
+            }
+            throw IcSpaceException("学校返回的身份信息不完整，请在官方页面核对")
+        }
+        if (candidates.distinctBy { it.studentId }.size != candidates.size ||
+            candidates.distinctBy { it.accNo }.size != candidates.size
+        ) throw IcSpaceException("学校返回的学号与图书馆账号有冲突，请在官方页面核对")
+        return candidates
+    }
+
     fun parseMemberAccountNumber(raw: String, studentId: String): Long = parseMemberIdentity(raw, studentId).accNo
+
+    fun roomCompanionSelectionError(room: Room, organizer: Long, selected: List<MemberIdentity>, candidate: MemberIdentity): String? {
+        val next = selected + candidate
+        return roomCompanionIdentityError(organizer, next.map { it.studentId }, next)
+            ?: "该房间最多可预约 ${room.maxUsers} 人（含本人）".takeIf { next.size >= room.maxUsers }
+    }
 
     fun roomCompanionIdentityError(organizer: Long, studentIds: List<String>, members: List<MemberIdentity>): String? = when {
         members.map { it.studentId } != studentIds -> "学号已变更，请重新查询同行同学"
@@ -440,6 +512,11 @@ object IcSpaceJson {
             for (i in 0 until data.length()) {
                 val o = data.optJSONObject(i) ?: continue
                 val dev = o.optJSONArray("resvDevInfoList")?.optJSONObject(0)
+                val memberRows = o.optJSONArray("resvMemberInfoList")
+                val memberAccounts = memberRows?.let { rows ->
+                    (0 until rows.length()).mapNotNull { rows.optJSONObject(it)?.optLong("accNo")?.takeIf { id -> id > 0 } }
+                        .toSet().takeIf { it.isNotEmpty() && it.size == rows.length() }
+                }
                 add(
                     Reservation(
                         uuid = o.optString("uuid"),
@@ -449,7 +526,9 @@ object IcSpaceJson {
                         endTimeMillis = o.optLong("resvEndTime"),
                         roomName = dev?.optString("devName").orEmpty(),
                         statusBits = o.optInt("resvStatus", 0),
-                        memberCount = o.optJSONArray("resvMemberInfoList")?.length() ?: 0,
+                        memberCount = memberRows?.length() ?: 0,
+                        roomId = dev?.optLong("devId")?.takeIf { it > 0 },
+                        memberAccounts = memberAccounts,
                     )
                 )
             }

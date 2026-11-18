@@ -1,5 +1,6 @@
 package com.example.npucourse.data.repository
 
+import android.os.SystemClock
 import android.webkit.WebView
 import com.example.npucourse.domain.campus.IcSpaceJson
 import java.nio.charset.Charset
@@ -11,6 +12,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -35,6 +38,8 @@ import kotlin.coroutines.resume
  */
 class OfficialIcSpaceRepository {
     internal class VerificationRequired(message: String) : IllegalStateException(message)
+    private val memberLookupLock = Mutex()
+    private var nextMemberLookupAt = 0L
 
     /** 官方拦截器读取 sessionStorage.userInfo；兼容仍挂载 Vuex 的页面。 */
     suspend fun pageToken(view: WebView): String? = withContext(Dispatchers.Main) {
@@ -255,35 +260,23 @@ class OfficialIcSpaceRepository {
         return if (captcha.secretKey.isBlank()) verification else aesEcb(verification, captcha.secretKey)
     }
 
-    /** 提交前由用户主动查询，保留官方姓名、学号与预约用账号编号供确认。 */
-    suspend fun resolveRoomCompanions(
+    /** A lookup is independent of the room's minimum party size. */
+    suspend fun searchRoomCompanions(
         view: WebView,
-        room: IcSpaceJson.Room,
-        organizer: Long,
-        studentIds: List<String>,
+        input: String,
     ): List<IcSpaceJson.MemberIdentity> {
-        IcSpaceJson.roomMemberCountError(room, studentIds.size + 1)?.let { throw IcSpaceJson.IcSpaceException(it) }
-        if (studentIds.distinct().size != studentIds.size) {
-            throw IcSpaceJson.IcSpaceException("同行同学的学号不能重复")
-        }
-        val seen = mutableSetOf(organizer)
-        return studentIds.mapIndexed { index, studentId ->
-            // account/getMembers 受"短窗 2 次"限流，3 人房连发第 3 次必撞；
-            // 走带退避的重试并在两人之间留出限流窗口。
-            if (index > 0) delay(2_100L)
-            val raw = getWithRetry(view, "account/getMembers", companionSearchParams(studentId))
-            val member = IcSpaceJson.parseMemberIdentity(raw, studentId)
-            if (!seen.add(member.accNo)) {
-                throw IcSpaceJson.IcSpaceException(
-                    if (member.accNo == organizer) "学号 $studentId 已作为发起人，无需重复填写" else "学号 $studentId 对应的图书馆账号已添加",
-                )
-            }
-            member
+        val query = IcSpaceJson.memberSearchQuery(input)
+        return memberLookupLock.withLock {
+            val remaining = nextMemberLookupAt - SystemClock.elapsedRealtime()
+            if (remaining > 0) delay(remaining)
+            nextMemberLookupAt = SystemClock.elapsedRealtime() + 2_100L
+            val raw = getWithRetry(view, "account/getMembers", companionSearchParams(query))
+            IcSpaceJson.parseMemberCandidates(raw, query)
         }
     }
 
-    internal fun companionSearchParams(studentId: String): Map<String, String> =
-        mapOf("key" to studentId, "page" to "1", "pageNum" to "10")
+    internal fun companionSearchParams(query: String): Map<String, String> =
+        mapOf("key" to query, "page" to "1", "pageNum" to "10")
 
     /** 提交一笔研修间预约，包含发起人及同行成员。 */
     suspend fun book(

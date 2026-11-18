@@ -81,6 +81,57 @@ class IcSpaceJsonTest {
     }
 
     @Test
+    fun `full name and full school ID resolve the same library account`() {
+        val raw = """{"code":0,"data":[
+            {"logonName":"020002","trueName":"李同学甲","accNo":9001},
+            {"logonName":"020001","trueName":"李同学","accNo":9002}
+        ]}"""
+        assertEquals(
+            IcSpaceJson.parseMemberIdentity(raw, "020001"),
+            IcSpaceJson.parseMemberIdentity(raw, " 李同学 "),
+        )
+    }
+
+    @Test
+    fun `exact same name returns both usable candidates and the room minimum does not block adding the first`() {
+        val reply = """{"code":0,"data":[
+            {"logonName":"020001","trueName":"李同学","accNo":9001},
+            {"logonName":"020002","trueName":"李同学","accNo":9002},
+            {"logonName":"020003","trueName":"李同学","accNo":9003,"localstatus":2},
+            {"logonName":"020004","trueName":"李同学甲","accNo":9004}
+        ]}"""
+        val matches = IcSpaceJson.parseMemberCandidates(reply, "李同学")
+        assertEquals(listOf("020001", "020002"), matches.map { it.studentId })
+        assertTrue(IcSpaceJson.parseMemberCandidates(reply, "李").isEmpty())
+
+        val room = IcSpaceJson.parseRooms("""{"code":0,"data":[{"devId":70,"minUser":3,"maxUser":3}]}""").single()
+        val first = matches.first()
+        assertEquals(null, IcSpaceJson.roomCompanionSelectionError(room, 9000, emptyList(), first))
+        assertTrue(IcSpaceJson.roomMemberCountError(room, 2) != null)
+        assertEquals(null, IcSpaceJson.roomCompanionSelectionError(room, 9000, listOf(first), matches.last()))
+        assertEquals(null, IcSpaceJson.roomMemberCountError(room, 3))
+        assertTrue(IcSpaceJson.roomCompanionSelectionError(room, 9000, listOf(first), first) != null)
+        assertTrue(IcSpaceJson.roomCompanionSelectionError(room, 9001, emptyList(), first) != null)
+    }
+
+    @Test
+    fun `booking confirmation requires the matching server record and rejects mismatched members`() {
+        val date = LocalDate.of(2026, 11, 18)
+        val start = date.atTime(10, 0).atZone(IcSpaceJson.SCHOOL_ZONE).toInstant().toEpochMilli()
+        val end = date.atTime(11, 0).atZone(IcSpaceJson.SCHOOL_ZONE).toInstant().toEpochMilli()
+        val booking = IcSpaceJson.RoomBookingReceipt(70, "研修间", date, "10:00", "11:00", "小组学习", setOf(9000L, 9001L))
+        val payload = """{"code":0,"data":[{"resvId":17,"resvBeginTime":$start,"resvEndTime":$end,
+            "resvStatus":2,"testName":"小组学习","resvDevInfoList":[{"devId":70,"devName":"研修间"}],
+            "resvMemberInfoList":[{"accNo":9000},{"accNo":9001}]}]}"""
+        val record = IcSpaceJson.parseReservations(payload).single()
+        assertEquals(17L, booking.matchingReservation(listOf(record))?.resvId)
+        assertEquals(null, booking.matchingReservation(emptyList()))
+        assertEquals(null, booking.matchingReservation(listOf(record.copy(roomId = 71))))
+        assertEquals(null, booking.matchingReservation(listOf(record.copy(memberAccounts = setOf(9000, 9002)))))
+        assertEquals(null, booking.matchingReservation(listOf(record.copy(statusBits = 16))))
+    }
+
+    @Test
     fun `missing official member name remains unknown and cannot be confirmed`() {
         for (name in listOf("", ",\"trueName\":null", ",\"trueName\":\"  \"")) {
             val raw = """{"code":0,"data":[{"logonName":"020001","accNo":9001$name}]}"""
