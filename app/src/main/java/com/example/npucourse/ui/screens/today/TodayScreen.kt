@@ -135,7 +135,9 @@ private data class TodayData(
 @Composable
 fun TodayScreen(
     viewModel: TodayViewModel,
-    onNavigateToTimetable: () -> Unit
+    onNavigateToTimetable: () -> Unit,
+    actionableParcels: List<com.example.npucourse.data.local.entity.ParcelEntity> = emptyList(),
+    onNavigateToParcels: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -166,6 +168,13 @@ fun TodayScreen(
                 modifier = Modifier
                     .fillMaxSize()
             ) {
+                // 待取包裹：首页第一层信息（有待取件才出现，不占空态空间）
+                if (actionableParcels.isNotEmpty()) {
+                    item(key = "parcel-status") {
+                        ParcelStatusCard(parcels = actionableParcels, onClick = onNavigateToParcels)
+                    }
+                }
+
                 // 下一课倒计时（每分钟随 minuteTicks 刷新）
                 nextCourse?.let { next ->
                     item(key = "next-course-countdown") {
@@ -535,6 +544,72 @@ fun TodayTimelineItem(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 首页待取包裹卡只统计已到站的包裹。
+ * 取件码单列大字号便于在驿站直接对照；多件时给出总数并引导进包裹中心。
+ */
+@Composable
+private fun ParcelStatusCard(
+    parcels: List<com.example.npucourse.data.local.entity.ParcelEntity>,
+    onClick: () -> Unit
+) {
+    val primary = parcels.minWith(com.example.npucourse.domain.campus.PickupNoticeParser.pickupOrder)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Outlined.LocalShipping,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (parcels.size == 1) "有 1 件待取包裹" else "有 ${parcels.size} 件待取包裹",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    primary.pickupCode?.let { code ->
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            code,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+                Text(
+                    listOfNotNull(
+                        primary.stationName,
+                        primary.carrierName.ifBlank { null },
+                        primary.status,
+                    ).joinToString(" · ").ifBlank { "点按查看详情与全部包裹" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
         }
     }
 }

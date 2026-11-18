@@ -345,9 +345,15 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                     TodayViewModel(courseRepo, courseOverrideRepo, semesterRepo, settingsRepo)
                                 }
                             )
+                            // 首页待取包裹：直接观察本地聚合表，不触发网络请求
+                            val actionableParcels by remember {
+                                db.parcelDao().observeActionable()
+                            }.collectAsState(initial = emptyList())
                             TodayScreen(
                                 viewModel = screenViewModel,
-                                onNavigateToTimetable = { openTab(Screen.Timetable) }
+                                onNavigateToTimetable = { openTab(Screen.Timetable) },
+                                actionableParcels = actionableParcels,
+                                onNavigateToParcels = { navController.navigate(Screen.ParcelCenter) }
                             )
                         }
 
@@ -534,7 +540,20 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         composable<Screen.Mine>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://mine" })
                         ) {
+                            val readyPickups by remember { db.parcelDao().observeActionable() }.collectAsState(initial = emptyList())
+                            val parcelRepository = remember { ParcelAggregationRepository(app) }
+                            val scope = androidx.compose.runtime.rememberCoroutineScope()
                             MineScreen(
+                                pickups = readyPickups,
+                                onMarkPicked = { id -> scope.launch { parcelRepository.markPicked(id) } },
+                                onOpenScan = {
+                                    navController.navigate(Screen.ParcelCenter)
+                                    navController.navigate(Screen.ParcelScan)
+                                },
+                                onOpenImport = {
+                                    navController.navigate(Screen.ParcelCenter)
+                                    navController.currentBackStackEntry?.savedStateHandle?.set("parcel_open_import", true)
+                                },
                                 campusStatuses = app.campusStatuses,
                                 campusLifeStore = com.example.npucourse.data.preferences.CampusLifeStore(app),
                                 onBack = { navController.popBackStack() },
