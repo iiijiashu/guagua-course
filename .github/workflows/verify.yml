@@ -23,7 +23,9 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
       - name: Verify Android
-        run: bash gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --max-workers=1
+        run: |
+          bash gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --max-workers=1
+          bash gradlew :app:assembleDebugAndroidTest --no-daemon --max-workers=1
 
   javascript:
     name: Web import scripts and group service
