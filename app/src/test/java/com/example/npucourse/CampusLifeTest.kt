@@ -42,9 +42,14 @@ class CampusLifeTest {
     }
 
     @Test fun networkBalanceNeedsExplicitRenminbiLabelAndValue() {
+        for (value in listOf("¥12.50", "￥ 12.50", "12.50RMB", "￥12.50 CNY")) {
+            assertEquals(value, "12.50", CampusBalanceParser.networkVisible("账户余额", value, 123).amount)
+        }
         assertEquals("12.50", CampusBalanceParser.networkVisible("账户余额", "12.50 元", 123).amount)
+        assertEquals("50", CampusBalanceParser.networkVisible("账户总余额", "¥50", 123).amount)
         assertThrows(Exception::class.java) { CampusBalanceParser.networkVisible("套餐费用", "12元", 123) }
         assertThrows(Exception::class.java) { CampusBalanceParser.networkVisible("账户余额", "12.50", 123) }
+        assertThrows(Exception::class.java) { CampusBalanceParser.networkVisible("账户总余额", "50", 123) }
         assertThrows(Exception::class.java) { CampusBalanceParser.networkVisible("账户余额", "NaN元", 123) }
     }
 
@@ -56,6 +61,29 @@ class CampusLifeTest {
         assertTrue(notify(yuan)); assertFalse(notify(kwh)); assertFalse(notify(null))
         assertFalse(notify(yuan, "2026-09-15")); assertTrue(notify(yuan, "2026-09-14"))
         assertFalse(notify(yuan.copy(amount = "10")))
+    }
+
+    @Test fun visibleBalancesCompareByAmountAndRejectConflictingOrMissingValues() {
+        fun read(vararg values: String) = com.example.npucourse.data.repository.OfficialCampusLifeRepository
+            .uniqueVisibleNetworkBalance(values.joinToString(",", "[", "]") { """{"label":"账户余额","value":"$it"}""" }, 7)
+        assertEquals("12.5", read("￥12.5", "12.50元")?.amount)
+        assertNull(read("￥12.5", "12.51元"))
+        assertNull(read("12.50"))
+        assertNull(read())
+    }
+
+    @Test fun portalRequiresAnActualDecimalAndPreservesPackageAndSource() {
+        fun parse(balance: String) = CampusBalanceParser.networkFromPortal(NetworkFeeAccount(balance, "  学生包  ", ""), 7)
+        assertEquals(CampusBalance("-0.0100", BalanceUnit.YUAN, 7, source = "翱翔门户", detail = "学生包"), parse("  -0.0100 "))
+        for (bad in listOf("", " ", "null", "NaN", "1e3", "+1", "1234567890", "0.12345", "10元")) {
+            assertThrows(bad, IllegalArgumentException::class.java) { parse(bad) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CampusBalanceParser.networkFromPortal(ECardJson.parseNetworkFee("""{"code":0,"data":null}"""), 7)
+        }
+        assertEquals("深澜自助", CampusBalanceParser.networkVisible("账号余额", "￥0", 7).source)
+        val legacy = CampusBalanceParser.json.decodeFromString<CampusBalance>("""{"amount":"12.50","unit":"YUAN","fetchedAt":5}""")
+        assertEquals(CampusBalance("12.50", BalanceUnit.YUAN, 5), legacy)
     }
     @Test fun oldRoomRepliesCannotWriteCacheOrConsumeNewRoomNotificationQuota() {
         val oldBalance = CampusBalanceParser.electricity(electric("2"), dorm, 100)

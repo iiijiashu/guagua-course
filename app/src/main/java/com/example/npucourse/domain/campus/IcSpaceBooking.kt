@@ -178,6 +178,8 @@ object IcSpaceJson {
     }
 
     /** 我的预约列表项。 */
+    enum class ReservationKind { Room, Seat, Unknown }
+
     data class Reservation(
         val uuid: String,         // 取消预约时使用
         val resvId: Long,
@@ -189,6 +191,7 @@ object IcSpaceJson {
         val memberCount: Int,     // resvMemberInfoList.length
         val roomId: Long? = null,
         val memberAccounts: Set<Long>? = null,
+        val kind: ReservationKind = ReservationKind.Unknown,
     ) {
         /** 未开始且未过期才可取消（官方取消按钮只对“未开始”展示）。 */
         val cancellable: Boolean get() = (statusBits and 2) != 0
@@ -529,6 +532,11 @@ object IcSpaceJson {
                         memberCount = memberRows?.length() ?: 0,
                         roomId = dev?.optLong("devId")?.takeIf { it > 0 },
                         memberAccounts = memberAccounts,
+                        kind = when (dev?.optInt("sysKind", 0)?.takeIf { it != 0 } ?: o.optInt("sysKind", 0)) {
+                            1 -> ReservationKind.Room
+                            8, 32 -> ReservationKind.Seat
+                            else -> if (o.optInt("resvKind") == 2) ReservationKind.Room else ReservationKind.Unknown
+                        },
                     )
                 )
             }
@@ -595,6 +603,38 @@ object IcSpaceJson {
                 }
             }
         }
+    }
+
+    internal fun firstExtensionMinutes(raw: String): Int {
+        val data = envelope(raw, "续时查询").optJSONObject("data") ?: throw IcSpaceException("未获取到可续时范围")
+        val min = data.optInt("min", -1)
+        val duration = if (min == 0) data.optInt("timeInterval", 1).coerceAtLeast(1) else min
+        if (min < 0 || duration !in 1..data.optInt("max", 0)) throw IcSpaceException("当前没有可用续时时长")
+        return duration
+    }
+
+    internal fun tempLeaveUntil(raw: String, devId: Long): Long? =
+        envelope(raw, "暂离状态").optJSONArray("data")?.objects()?.firstNotNullOfOrNull {
+            it.field(devId.toString()).toLongOrNull()?.takeIf { millis -> millis > 0 }
+        }
+
+    internal fun quickActionMessage(raw: String, success: String): String =
+        envelope(raw, "预约操作").field("message", "msg").ifBlank { success }
+
+    fun parseCommonSeats(raw: String): List<Seat> {
+        val root = envelope(raw, "常用座位")
+        val data = root.opt("data")
+        val rows = data as? JSONArray ?: (data as? JSONObject)?.optJSONArray("records") ?: return emptyList()
+        val normalized = JSONArray()
+        for (row in rows.objects()) {
+            val location = row.optJSONObject("location") ?: row
+            val id = location.optLong("devId", row.optLong("devId"))
+            val name = location.field("devName", "seatName", "name")
+            if (id > 0 && name.isNotBlank()) {
+                normalized.put(row.put("devId", id).put("devName", name))
+            }
+        }
+        return parseSeats(JSONObject().put("code", 0).put("data", normalized).toString())
     }
 
     /** 座位列表（GET /reserve?sysKind=8&roomIds=…，结构同房间但无人数限制语义）。 */

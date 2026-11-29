@@ -3,6 +3,7 @@ package com.example.npucourse.ui.screens.timetable
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.npucourse.data.local.dao.ExamDao
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.data.preferences.SettingsRepository
 import com.example.npucourse.data.repository.CourseOverrideRepository
@@ -16,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import com.example.npucourse.domain.model.CampusType
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseOverride
+import com.example.npucourse.domain.model.Exam
 import com.example.npucourse.domain.model.ScheduleProfile
 import com.example.npucourse.domain.model.Semester
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +36,7 @@ data class TimetableUiState(
     val selectedCourseForDetail: Course? = null,
     val isLoading: Boolean = true,
     val importRecords: List<ImportedRecord> = emptyList(),
+    val exams: List<Exam> = emptyList(),
     val actionError: String? = null,
     val actionBusy: Boolean = false
 )
@@ -43,7 +46,8 @@ class TimetableViewModel(
     private val courseOverrideRepository: CourseOverrideRepository,
     private val semesterRepository: SemesterRepository,
     private val settingsRepository: SettingsRepository,
-    private val archiveRepository: TimetableArchiveRepository
+    private val archiveRepository: TimetableArchiveRepository,
+    private val examDao: ExamDao? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TimetableUiState())
@@ -78,8 +82,9 @@ class TimetableViewModel(
                         courseOverrideRepository.getOverridesBySemester(semester.id),
                         archiveRepository.observeImportRecords(semester.id).distinctUntilChanged().map { records ->
                             runCatching { Json { ignoreUnknownKeys = true }.decodeFromString<List<ImportedRecord>>(records) }
-                        }.flowOn(Dispatchers.Default)
-                    ) { courses, overrides, decoded ->
+                        }.flowOn(Dispatchers.Default),
+                        examDao?.getExamsBySemester(semester.id) ?: flowOf(emptyList())
+                    ) { courses, overrides, decoded, exams ->
                         TimetableData(
                             semester = semester,
                             activeSemesterId = activeId,
@@ -87,6 +92,7 @@ class TimetableViewModel(
                             courses = courses,
                             overrides = overrides,
                             importRecords = decoded.getOrDefault(emptyList()),
+                            exams = exams.map { it.toDomain() },
                             recordsError = if (decoded.isFailure) "导入原始记录无法读取；课程仍可使用，原始记录已保留。" else null
                         )
                     }
@@ -116,6 +122,7 @@ class TimetableViewModel(
                             courses = data.courses,
                             overrides = data.overrides,
                             importRecords = data.importRecords,
+                            exams = data.exams,
                             actionError = data.recordsError ?: previous.actionError?.takeUnless {
                                 it == "导入原始记录无法读取；课程仍可使用，原始记录已保留。"
                             },
@@ -224,6 +231,7 @@ private data class TimetableData(
     val courses: List<Course> = emptyList(),
     val overrides: List<CourseOverride> = emptyList(),
     val importRecords: List<ImportedRecord> = emptyList(),
+    val exams: List<Exam> = emptyList(),
     val recordsError: String? = null
 )
 

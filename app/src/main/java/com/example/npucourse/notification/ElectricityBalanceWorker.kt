@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.*
+import androidx.core.net.toUri
 import com.example.npucourse.MainActivity
 import com.example.npucourse.R
 import com.example.npucourse.data.repository.OfficialCampusLifeRepository
@@ -27,15 +28,22 @@ class ElectricityBalanceWorker(context: Context, params: WorkerParameters) : Cor
         if (!com.example.npucourse.domain.school.SchoolFeatures.forSchool(semester?.schoolId).campusLife) return Result.success()
         val repository = OfficialCampusLifeRepository(applicationContext)
         if (!repository.store.remindersEnabled || repository.store.selection == null) return Result.success()
+        val accountRevision = com.example.npucourse.domain.auth.NwpuSession.accountChanges.value
         return try {
             val result = repository.electricity()
-            if (app.semesterRepository.getCurrentSemesterSync() != semester) return Result.success()
+            if (com.example.npucourse.domain.auth.NwpuSession.accountChanges.value != accountRevision ||
+                app.semesterRepository.getCurrentSemesterSync() != semester
+            ) {
+                return Result.success()
+            }
             repository.store.lastElectricityError = null
             notifyIfLow(applicationContext, result)
             Result.success()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) {
-            repository.store.lastElectricityError = failure.message ?: "后台电费查询失败，上次余额保持不变"
+            if (com.example.npucourse.domain.auth.NwpuSession.accountChanges.value == accountRevision) {
+                repository.store.lastElectricityError = failure.message ?: "后台电费查询失败，上次余额保持不变"
+            }
             Result.success() // No zero inference, stale reminder or retry storm after login expiry.
         }
     }
@@ -62,7 +70,7 @@ class ElectricityBalanceWorker(context: Context, params: WorkerParameters) : Cor
             val manager = context.getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "宿舍低电费提醒", NotificationManager.IMPORTANCE_DEFAULT))
             if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return@synchronized
-            val intent = Intent(context, MainActivity::class.java).setData(android.net.Uri.parse("npucourse://campus-life"))
+            val intent = Intent(context, MainActivity::class.java).setData("npucourse://campus-life".toUri())
             val pending = PendingIntent.getActivity(context, 410, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             manager.notify(410, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle("宿舍电费不足提醒").setContentText("${balance.location} 剩余 ${balance.amount}${balance.unit.label}")

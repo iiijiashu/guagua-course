@@ -1,5 +1,10 @@
 package com.example.npucourse
 
+import com.example.npucourse.data.auth.SportsSessionStore
+import com.example.npucourse.data.location.SportsLocationSource
+import com.example.npucourse.data.repository.SportsAttendanceRepository
+import com.example.npucourse.ui.screens.sports.SportsAttendanceViewModel
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MeetingRoom
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.CalendarViewWeek
 import androidx.compose.material.icons.outlined.Today
@@ -42,6 +48,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -54,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -64,6 +72,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.toRoute
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -121,11 +131,15 @@ import java.time.LocalTime
 
 class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloadHost {
 
+    private var pendingPickupReview: List<com.example.npucourse.domain.campus.PickupNotice>? = null
+    private var pendingPickupDismiss: (() -> Unit)? = null
     private val parcelShare = MutableStateFlow<Intent?>(null)
+    private val campusDeepLink = MutableStateFlow<Intent?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_SEND) parcelShare.value = intent
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "npucourse") campusDeepLink.value = intent
     }
 
     private val notificationPermissionLauncher =
@@ -178,15 +192,19 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
             NpuCourseTheme(
                 themeMode = settings.themeMode,
                 themeStyle = settings.themeStyle,
-                dynamicColor = settings.useDynamicColor
+                dynamicColor = settings.useDynamicColor,
+                backgroundTexture = settings.backgroundTexture,
+                customAccentColor = settings.customAccentColor,
+                cardCornerRadiusDp = settings.cardCornerRadiusDp,
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    // 首次通知权限询问：等到课表里真的有课程（导入或手动添加成功）再问，
+                    // 首次通知权限询问：等到课表里真的有课程或考试安排后再问，
                     // 避免用户在获得任何价值之前被系统权限框打断。
                     val hasAnyCourse by app.courseRepository.hasAnyCourse.collectAsState(initial = false)
+                    val hasAnyExam by app.database.examDao().hasAnyExam().collectAsState(initial = false)
                     var showReminderPrompt by remember { mutableStateOf(false) }
-                    LaunchedEffect(databaseReady, hasAnyCourse) {
-                        if (databaseReady && hasAnyCourse && shouldAskNotificationPermission()) {
+                    LaunchedEffect(databaseReady, hasAnyCourse, hasAnyExam) {
+                        if (databaseReady && (hasAnyCourse || hasAnyExam) && shouldAskNotificationPermission()) {
                             showReminderPrompt = true
                         }
                     }
@@ -226,9 +244,22 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                     }
                     val activeSemester by semesterRepo.currentSemester.collectAsState(initial = null)
                     val schoolFeatures = com.example.npucourse.domain.school.SchoolFeatures.forSchool(activeSemester?.schoolId)
+                    val sportsFactory = remember(app) {
+                        simpleViewModelFactory {
+                            val sessions = SportsSessionStore(app)
+                            SportsAttendanceViewModel(sessions, SportsAttendanceRepository(sessions::load), SportsLocationSource(app))
+                        }
+                    }
                     val navController = rememberNavController()
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val destination = backStackEntry?.destination
+                    val shortcut by campusDeepLink.collectAsState()
+                    LaunchedEffect(shortcut, destination) {
+                        if (shortcut != null && destination != null) {
+                            campusDeepLink.value = null
+                            navController.handleDeepLink(shortcut)
+                        }
+                    }
                     val incomingShare by parcelShare.collectAsState()
                     LaunchedEffect(incomingShare, destination) {
                         if (incomingShare != null && destination != null && !destination.hasRoute<Screen.ParcelCenter>()) {
@@ -237,7 +268,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                     }
                     val onToday = destination?.hasRoute<Screen.Today>() == true
                     val onTimetable = destination?.hasRoute<Screen.Timetable>() == true
-                    val onClassrooms = destination?.hasRoute<Screen.EmptyClassroom>() == true
+                    val onCampus = destination?.hasRoute<Screen.Campus>() == true
                     val onMine = destination?.hasRoute<Screen.Mine>() == true
                     fun openTab(screen: Screen) {
                         navController.navigate(screen) {
@@ -246,11 +277,14 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                             restoreState = true
                         }
                     }
+                    fun navigateBackOrToday() {
+                        if (!navController.popBackStack()) openTab(Screen.Today)
+                    }
 
                     Scaffold(
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         bottomBar = {
-                            if (onToday || onTimetable || onMine || (onClassrooms && schoolFeatures.officialClassrooms)) {
+                            if (onToday || onTimetable || onMine || (onCampus && schoolFeatures.nwpuServices)) {
                                 NavigationBar {
                                     NavigationBarItem(
                                         selected = onToday,
@@ -264,11 +298,11 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                         icon = { Icon(Icons.Outlined.CalendarViewWeek, contentDescription = null) },
                                         label = { Text("课表") }
                                     )
-                                    if (schoolFeatures.officialClassrooms) NavigationBarItem(
-                                        selected = onClassrooms,
-                                        onClick = { if (!onClassrooms) openTab(Screen.EmptyClassroom) },
-                                        icon = { Icon(Icons.Outlined.MeetingRoom, contentDescription = null) },
-                                        label = { Text("空教室") }
+                                    if (schoolFeatures.nwpuServices) NavigationBarItem(
+                                        selected = onCampus,
+                                        onClick = { if (!onCampus) openTab(Screen.Campus) },
+                                        icon = { Icon(Icons.Outlined.School, contentDescription = null) },
+                                        label = { Text("校园") }
                                     )
                                     NavigationBarItem(
                                         selected = onMine,
@@ -286,7 +320,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         modifier = Modifier.padding(padding).consumeWindowInsets(padding)
                     ) {
                         // 1. 课表主网格视图
-                        composable<Screen.Timetable> {
+                        composable<Screen.Timetable>(deepLinks = listOf(navDeepLink { uriPattern = "npucourse://timetable" })) {
                             val screenViewModel: TimetableViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     TimetableViewModel(
@@ -294,26 +328,23 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                         courseOverrideRepo,
                                         semesterRepo,
                                         settingsRepo,
-                                        app.archiveRepository
+                                        app.archiveRepository,
+                                        db.examDao()
                                     )
                                 }
                             )
                             TimetableScreen(
                                 viewModel = screenViewModel,
+                                sports = if (schoolFeatures.nwpuServices) viewModel<SportsAttendanceViewModel>(factory = sportsFactory) else null,
                                 onNavigateToImport = { navController.navigate(Screen.Importer) },
                                 onNavigateToExam = { navController.navigate(Screen.Exam) },
                                 onNavigateToGroupFreeTime = {
                                     navController.navigate(Screen.GroupFreeTime)
                                 },
-                                onNavigateToSettings = { navController.navigate(Screen.Settings) },
-                                onNavigateToServices = {
-                                    // 不再按学校能力静默拦截：点了就要有反应，
-                                    // 否则用户看到的是"点了没反应"（等于功能不存在）
-                                    navController.navigate(Screen.NpuService)
-                                },
                                 onEditCourse = { courseId, semesterId, week ->
                                     navController.navigate(Screen.CourseEdit(courseId, semesterId, week))
-                                }
+                                },
+                                onNavigateToThemeStudio = { navController.navigate(Screen.ThemeStudio) },
                             )
                         }
 
@@ -342,7 +373,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         ) {
                             val screenViewModel: TodayViewModel = viewModel(
                                 factory = simpleViewModelFactory {
-                                    TodayViewModel(courseRepo, courseOverrideRepo, semesterRepo, settingsRepo)
+                                    TodayViewModel(courseRepo, courseOverrideRepo, semesterRepo, settingsRepo, db.examDao())
                                 }
                             )
                             // 首页待取包裹：直接观察本地聚合表，不触发网络请求
@@ -351,9 +382,18 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                             }.collectAsState(initial = emptyList())
                             TodayScreen(
                                 viewModel = screenViewModel,
+                                sports = if (schoolFeatures.nwpuServices) viewModel<SportsAttendanceViewModel>(factory = sportsFactory) else null,
                                 onNavigateToTimetable = { openTab(Screen.Timetable) },
                                 actionableParcels = actionableParcels,
-                                onNavigateToParcels = { navController.navigate(Screen.ParcelCenter) }
+                                onNavigateToParcels = { navController.navigate(Screen.ParcelCenter) },
+                                schoolFeatures = schoolFeatures,
+                                onBusSchedule = { navController.navigate(Screen.BusSchedule) },
+                                onBusBooking = { navController.navigate(Screen.BusBooking) },
+                                onRooms = { navController.navigate(Screen.IcSpaceBooking) },
+                                onSeats = { navController.navigate(Screen.IcSeatBooking) },
+                                onElectricity = { navController.navigate("campus-life") },
+                                onExams = { navController.navigate(Screen.Exam) },
+                                onOpenPortalHub = { tab -> navController.navigate(Screen.PortalHub(tab)) },
                             )
                         }
 
@@ -372,26 +412,26 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         }
 
                         // 4. 西工大空闲自习教室查询
-                        composable<Screen.EmptyClassroom> {
+                        composable<Screen.EmptyClassroom>(deepLinks = listOf(navDeepLink { uriPattern = "npucourse://classrooms" })) {
                             if (!schoolFeatures.officialClassrooms) {
-                                UnsupportedSchoolFeature { navController.popBackStack() }
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
                                 return@composable
                             }
                             val screenViewModel: EmptyClassroomViewModel = viewModel(
                                 factory = simpleViewModelFactory {
-                                    EmptyClassroomViewModel(com.example.npucourse.data.repository.OfficialClassroomRepository(app), settings.defaultCampus.displayName)
+                                    EmptyClassroomViewModel(app.officialClassrooms, settings.defaultCampus.displayName, closeRepository = false)
                                 }
                             )
                             EmptyClassroomScreen(
                                 viewModel = screenViewModel,
-                                onBack = if (navController.previousBackStackEntry?.destination?.hasRoute<Screen.NpuService>() == true) {
-                                    { navController.popBackStack() }
-                                } else null
+                                onBack = {
+                                    if (!navController.popBackStack()) openTab(Screen.Today)
+                                },
                             )
                         }
 
                         // 5. 期末考程安排与座位号看板
-                        composable<Screen.Exam> {
+                        composable<Screen.Exam>(deepLinks = listOf(navDeepLink { uriPattern = "npucourse://exams" })) {
                             val screenViewModel: ExamViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     ExamViewModel(db.examDao(), semesterRepo)
@@ -412,7 +452,8 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                             )
                             GroupFreeTimeScreen(
                                 viewModel = screenViewModel,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenRooms = { navController.navigate(Screen.IcSpaceBooking) },
                             )
                         }
 
@@ -434,10 +475,27 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                                 viewModel = screenViewModel,
                                 onBack = { navController.popBackStack() },
                                 onNavigateToShare = { navController.navigate(Screen.ShareExport) },
-                                // 设置页的"校园生活"已无条件显示，这里不能再静默拦截（否则是死点击）
-                                onNavigateToCampusLife = { navController.navigate("campus-life") },
                                 // 设置里的「菜鸟包裹」是绑定/解绑管理入口，保持指向原菜鸟页
-                                onNavigateToCainiao = { navController.navigate(Screen.CainiaoParcels) }
+                                onNavigateToCainiao = { navController.navigate(Screen.CainiaoParcels) },
+                                onOpenThemeStudio = { navController.navigate(Screen.ThemeStudio) },
+                            )
+                        }
+
+                        composable<Screen.ThemeStudio> {
+                            val screenViewModel: SettingsViewModel = viewModel(
+                                factory = simpleViewModelFactory {
+                                    SettingsViewModel(
+                                        settingsRepository = settingsRepo,
+                                        semesterRepository = semesterRepo,
+                                        reminderScheduleStatus = app.reminderCoordinator.status,
+                                        legacyUpgradeStatus = app.legacyUpgradeStatus,
+                                        requestReminderReconcile = app.reminderCoordinator::requestReconcile
+                                    )
+                                }
+                            )
+                            com.example.npucourse.ui.screens.settings.ThemeStudioScreen(
+                                viewModel = screenViewModel,
+                                onBack = { navController.popBackStack() },
                             )
                         }
 
@@ -455,7 +513,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         }
 
                         // 包裹中心：多来源聚合（菜鸟同步 + 扫码 + 手动录入）
-                        composable<Screen.ParcelCenter> { backEntry ->
+                        composable<Screen.ParcelCenter>(deepLinks = listOf(navDeepLink { uriPattern = "npucourse://parcels" })) { backEntry ->
                             val screenViewModel: ParcelCenterViewModel = viewModel(
                                 factory = simpleViewModelFactory {
                                     ParcelCenterViewModel(
@@ -476,7 +534,12 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                             LaunchedEffect(backEntry) {
                                 backEntry.savedStateHandle.getStateFlow("parcel_open_import", false).collect { open ->
                                     if (open) {
-                                        screenViewModel.showImportOptions(true)
+                                        val notices = pendingPickupReview
+                                        val onDismiss = pendingPickupDismiss
+                                        pendingPickupReview = null
+                                        pendingPickupDismiss = null
+                                        if (notices == null) screenViewModel.showImportOptions(true)
+                                        else screenViewModel.addClipboardPickups(notices, onDismissed = { onDismiss?.invoke() }) {}
                                         backEntry.savedStateHandle["parcel_open_import"] = false
                                     }
                                 }
@@ -521,80 +584,117 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         }
 
                         // 扫码录入
-                        composable<Screen.ParcelScan> {
+                        composable<Screen.ParcelScan>(deepLinks = listOf(navDeepLink { uriPattern = "npucourse://parcel-scan" })) {
+                            fun openParcelCenter() {
+                                if (navController.previousBackStackEntry?.destination?.hasRoute<Screen.ParcelCenter>() == true) {
+                                    navController.popBackStack()
+                                } else {
+                                    navController.navigate(Screen.ParcelCenter) {
+                                        popUpTo<Screen.ParcelScan> { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
                             ParcelScanScreen(
                                 onResult = { raw ->
-                                    navController.popBackStack()
-                                    // 扫描结果交回包裹中心处理
+                                    openParcelCenter()
                                     navController.currentBackStackEntry?.savedStateHandle?.set("parcel_scan_result", raw)
                                 },
                                 onBack = { navController.popBackStack() },
                                 onManualEntry = {
-                                    navController.popBackStack()
+                                    openParcelCenter()
                                     navController.currentBackStackEntry?.savedStateHandle?.set("parcel_open_manual", true)
                                 },
                             )
                         }
 
-                        // 我的：账号/服务状态中心 + 常用服务宫格
+                        // 我的：账号与渠道诊断中心 + 资产概览 + 绑定设置
                         composable<Screen.Mine>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://mine" })
                         ) {
                             val readyPickups by remember { db.parcelDao().observeActionable() }.collectAsState(initial = emptyList())
                             val parcelRepository = remember { ParcelAggregationRepository(app) }
-                            val scope = androidx.compose.runtime.rememberCoroutineScope()
                             MineScreen(
+                                features = schoolFeatures,
+                                campusDetails = app.campusChannelDetails,
+                                campusChannelsPaused = app.campusChannelsPaused,
                                 pickups = readyPickups,
-                                onMarkPicked = { id -> scope.launch { parcelRepository.markPicked(id) } },
+                                parcelRepository = parcelRepository,
+                                campusLifeStore = remember { com.example.npucourse.data.preferences.CampusLifeStore(app) },
                                 onOpenScan = {
                                     navController.navigate(Screen.ParcelCenter)
                                     navController.navigate(Screen.ParcelScan)
                                 },
-                                onOpenImport = {
+                                onOpenImport = { notices, onDismiss ->
+                                    pendingPickupReview = notices
+                                    pendingPickupDismiss = onDismiss
                                     navController.navigate(Screen.ParcelCenter)
                                     navController.currentBackStackEntry?.savedStateHandle?.set("parcel_open_import", true)
                                 },
-                                campusStatuses = app.campusStatuses,
-                                campusLifeStore = com.example.npucourse.data.preferences.CampusLifeStore(app),
-                                onBack = { navController.popBackStack() },
                                 onOpenSettings = { navController.navigate(Screen.Settings) },
+                                onOpenThemeStudio = { navController.navigate(Screen.ThemeStudio) },
+                                clipboardAutoDetect = settings.clipboardPickupAutoDetect,
+                                onOpenCainiao = { navController.navigate(Screen.CainiaoParcels) },
                                 onOpenParcels = { navController.navigate(Screen.ParcelCenter) },
-                                onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
+                                onOpenTimetable = { navController.navigate(Screen.Importer) },
                                 onOpenBusBooking = { navController.navigate(Screen.BusBooking) },
                                 onOpenIcSpace = { navController.navigate(Screen.IcSpaceBooking) },
                                 onOpenIcSeat = { navController.navigate(Screen.IcSeatBooking) },
                                 onOpenExams = { navController.navigate(Screen.Exam) },
                                 onOpenCampusLife = { navController.navigate("campus-life") },
+                                onOpenNetwork = { navController.navigate(Screen.NetworkCenter) },
+                                onOpenClassrooms = { navController.navigate(Screen.EmptyClassroom) },
+                                onOpenRecharge = { navController.navigate(Screen.CardRecharge) },
                             )
                         }
 
-                        // 8. 校园服务面板（校车时刻 / 图书馆 / 校园卡等聚合入口）
-                        composable<Screen.NpuService>(
-                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://services" })
+                        composable<Screen.Campus>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://services" }),
                         ) {
-                            // 不再按学校能力拦截整个页面：入口既然对所有人可见，
-                            // 点进来就必须有东西看（各服务内部会自己要求学校账号登录）
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
                             NpuServiceScreen(
                                 features = schoolFeatures,
-                                campusStatuses = app.campusStatuses,
-                                onBack = { navController.popBackStack() },
+                                onBack = null,
                                 onOpenBusSchedule = { navController.navigate(Screen.BusSchedule) },
                                 onOpenBusBooking = { navController.navigate(Screen.BusBooking) },
                                 onOpenIcSpace = { navController.navigate(Screen.IcSpaceBooking) },
                                 onOpenIcSeat = { navController.navigate(Screen.IcSeatBooking) },
                                 onOpenClassrooms = { navController.navigate(Screen.EmptyClassroom) },
-                                onOpenExams = { navController.navigate(Screen.Exam) },
                                 onOpenCampusLife = { navController.navigate("campus-life") },
-                                onOpenParcels = { navController.navigate(Screen.ParcelCenter) }
+                                onOpenNetwork = { navController.navigate(Screen.NetworkCenter) },
+                                onOpenParcels = { navController.navigate(Screen.ParcelCenter) },
+                                onOpenRecharge = { navController.navigate(Screen.CardRecharge) },
+                                onOpenGrades = { navController.navigate(Screen.Grades) },
+                                onOpenExams = { navController.navigate(Screen.Exam) },
+                                onOpenPortalHub = { tab -> navController.navigate(Screen.PortalHub(tab)) },
+                                onOpenSubSystem = { id -> navController.navigate(Screen.CampusSubSystem(id)) },
+                                onOpenSportsVenue = { navController.navigate(Screen.SportsVenue) },
                             )
+                        }
+                        composable<Screen.NpuService> {
+                            if (schoolFeatures.nwpuServices) {
+                                LaunchedEffect(Unit) {
+                                    navController.popBackStack()
+                                    openTab(Screen.Campus)
+                                }
+                            } else {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                            }
                         }
 
                         // 9. 校车时刻（友谊 ⇄ 长安）
                         composable<Screen.BusSchedule>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://bus" })
                         ) {
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
                             BusScheduleScreen(
-                                onBack = { navController.popBackStack() },
+                                onBack = ::navigateBackOrToday,
                                 onOpenBusBooking = { navController.navigate(Screen.BusBooking) }
                             )
                         }
@@ -603,34 +703,111 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                         composable<Screen.BusBooking>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://bus-booking" })
                         ) {
-                            BusBookingScreen(onBack = { navController.popBackStack() })
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            BusBookingScreen(onBack = ::navigateBackOrToday, onOpenSchedule = { navController.navigate(Screen.BusSchedule) })
+                        }
+
+                        composable<Screen.SportsVenue>(
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://sports-venue" }),
+                        ) {
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            com.example.npucourse.ui.screens.campus.SportsVenueScreen(
+                                onBack = ::navigateBackOrToday,
+                                onOpenSubSystem = { id -> navController.navigate(Screen.CampusSubSystem(id)) },
+                            )
                         }
 
                         // 9.2 研修间预约（图书馆空间管理系统官方接口）
                         composable<Screen.IcSpaceBooking>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://ic-space" })
                         ) {
-                            com.example.npucourse.ui.screens.campus.IcSpaceBookingScreen(onBack = { navController.popBackStack() })
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            com.example.npucourse.ui.screens.campus.IcSpaceBookingScreen(onBack = ::navigateBackOrToday)
                         }
 
                         // 9.3 自修室座位预约（同一系统 sysKind=8/32）
                         composable<Screen.IcSeatBooking>(
                             deepLinks = listOf(navDeepLink { uriPattern = "npucourse://ic-seat" })
                         ) {
-                            com.example.npucourse.ui.screens.campus.IcSeatBookingScreen(onBack = { navController.popBackStack() })
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            com.example.npucourse.ui.screens.campus.IcSeatBookingScreen(onBack = ::navigateBackOrToday)
                         }
 
-                        composable("campus-life", deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" })) {
-                            // 入口已无条件显示，这里不能再拦（否则是"点了看到暂不支持"的死路）
+                        composable(
+                            "campus-life?network={network}",
+                            arguments = listOf(navArgument("network") { type = NavType.BoolType; defaultValue = false }),
+                            deepLinks = listOf(navDeepLink { uriPattern = "npucourse://campus-life" }),
+                        ) { entry ->
+                            if (!schoolFeatures.campusLife) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
                             com.example.npucourse.ui.screens.campuslife.CampusLifeScreen(
-                                onBack = { navController.popBackStack() },
-                                onOpenRecharge = { navController.navigate(Screen.CardRecharge) }
+                                onBack = ::navigateBackOrToday,
+                                onOpenRecharge = { navController.navigate(Screen.CardRecharge) },
+                                focusNetwork = entry.arguments?.getBoolean("network") == true,
                             )
                         }
 
                         // 9.4 校园卡充值（门户 SSO 免密 → 一卡通聚合支付）
                         composable<Screen.CardRecharge> {
-                            com.example.npucourse.ui.screens.campuslife.CardRechargeScreen(onBack = { navController.popBackStack() })
+                            if (!schoolFeatures.campusLife) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            com.example.npucourse.ui.screens.campuslife.CardRechargeScreen(onBack = ::navigateBackOrToday)
+                        }
+
+                        composable<Screen.NetworkCenter> {
+                            if (!schoolFeatures.campusLife) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            com.example.npucourse.ui.screens.campuslife.NetworkCenterScreen(onBack = ::navigateBackOrToday)
+                        }
+
+                        composable<Screen.Grades> {
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            com.example.npucourse.ui.screens.academic.GradesScreen(onBack = ::navigateBackOrToday)
+                        }
+
+                        composable<Screen.PortalHub> { backStackEntry ->
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            val route = backStackEntry.toRoute<Screen.PortalHub>()
+                            com.example.npucourse.ui.screens.campus.CampusPortalHubScreen(
+                                initialTab = route.initialTab,
+                                onBack = ::navigateBackOrToday,
+                            )
+                        }
+
+                        composable<Screen.CampusSubSystem> { backStackEntry ->
+                            if (!schoolFeatures.nwpuServices) {
+                                UnsupportedSchoolFeature { navigateBackOrToday() }
+                                return@composable
+                            }
+                            val route = backStackEntry.toRoute<Screen.CampusSubSystem>()
+                            com.example.npucourse.ui.screens.campus.CampusSubSystemScreen(
+                                serviceId = route.serviceId,
+                                onBack = ::navigateBackOrToday,
+                            )
                         }
 
                         // 8. 锁屏壁纸生成与日历 ICS 导出
@@ -656,13 +833,15 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
                     if (showReminderPrompt) {
                         AlertDialog(
                             onDismissRequest = { showReminderPrompt = false; markNotificationPermissionAsked() },
-                            title = { Text("开启课前提醒？") },
-                            text = { Text("课表已就绪。开启通知权限后，可以在上课前收到提醒；之后可在系统设置中更改。") },
+                            title = { Text("开启上课与考试提醒？") },
+                            text = { Text("日程已就绪。开启通知权限后，可以在课前和考前收到提醒；之后可在系统设置中更改。") },
                             confirmButton = {
                                 TextButton(onClick = {
                                     showReminderPrompt = false
                                     markNotificationPermissionAsked()
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
                                 }) { Text("开启提醒") }
                             },
                             dismissButton = {
@@ -701,7 +880,7 @@ class MainActivity : ComponentActivity(), NwpuWebFileChooserHost, NwpuWebDownloa
 
     private fun markNotificationPermissionAsked() {
         getSharedPreferences(RUNTIME_FLAGS_PREFS, Context.MODE_PRIVATE)
-            .edit().putBoolean(KEY_ASKED_POST_NOTIFICATIONS, true).apply()
+            .edit { putBoolean(KEY_ASKED_POST_NOTIFICATIONS, true) }
     }
 
     private companion object {

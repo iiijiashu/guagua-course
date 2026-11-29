@@ -1,7 +1,10 @@
 package com.example.npucourse.data.repository
 
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import android.os.SystemClock
 import android.webkit.WebView
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.domain.campus.IcSpaceJson
 import java.nio.charset.Charset
 import java.time.LocalDate
@@ -47,6 +50,7 @@ class OfficialIcSpaceRepository {
             view,
             """
             (()=>{
+              if(!${NwpuWebVpnRouter.originGuard("ic.nwpu.edu.cn")})return '';
               try{
                 const user=JSON.parse(sessionStorage.getItem('userInfo')||'null');
                 if(user&&user.token)return String(user.token);
@@ -181,20 +185,21 @@ class OfficialIcSpaceRepository {
         // headers 必须以 JS 对象字面量嵌入（quote 会生成字符串字面量，fetch 直接抛 Request 构造错误）
         val head = headers(view).toJsObject()
         val origin = icOrigin(view)
-        val start = evaluate(
+        val start = mutationReply { evaluate(
             view,
             """
             (function(){
               if(location.origin!=='$origin')return 'blocked';
-              var slot=window['$key']={result:null};
-              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
-              fetch('$origin/ic-web/reserve/quickResv?$qs',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head})
+              var controller=new AbortController();
+              var slot=window['$key']={result:null,controller:controller};
+              var timer=setTimeout(function(){controller.abort();},${CampusNetworkAdvisor.API_MILLIS - 500});
+              fetch('$origin/ic-web/reserve/quickResv?$qs',{method:'POST',signal:controller.signal,credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head})
                 .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
                 .catch(function(){slot.result={status:0};clearTimeout(timer);});
               return 'started';
             })()
             """.trimIndent()
-        )
+        ) }
         val root = mutationReply { JSONObject(awaitSlot(view, key, start, "座位预约")) }
         val code = root.optInt("code", Int.MIN_VALUE)
         if (code == Int.MIN_VALUE) throw IcSpaceJson.BookingUnconfirmedException()
@@ -361,11 +366,52 @@ class OfficialIcSpaceRepository {
     } catch (rejected: VerificationRequired) {
         throw rejected
     } catch (failure: IllegalStateException) {
-        if (failure.message?.contains("页面尚未就绪") == true) throw failure
+        if (failure.message?.contains("页面尚未就绪") == true) throw IcSpaceJson.IcSpaceException(requireNotNull(failure.message))
         throw IcSpaceJson.BookingUnconfirmedException()
     } catch (failure: Exception) {
         throw IcSpaceJson.BookingUnconfirmedException()
     }
+
+    suspend fun commonSeats(view: WebView): List<IcSpaceJson.Seat> = IcSpaceJson.parseCommonSeats(
+        get(view, "seat/common/use", mapOf("pastTime" to "7", "sortEnum" to "RESERVE_DURATION", "page" to "1", "pageNum" to "20"))
+    )
+
+    // H5 index_1791875373286 passes these commands as {method:"post", url, params}.
+    // Shared module b480 calls axios[method](url, params): each POST sends a JSON body.
+    // The duration GET instead receives {params:{resvId}}, producing a query string.
+    suspend fun expandReservation(view: WebView, resvId: Long): Result<String> = campusAction {
+        require(resvId > 0)
+        val response = get(view, "reserve/time/expand/duration", mapOf("resvId" to resvId.toString()))
+        val duration = IcSpaceJson.firstExtensionMinutes(response)
+        val body = JSONObject().put("resvId", resvId).put("duration", duration)
+        IcSpaceJson.quickActionMessage(postJson(view, "reserve/time/expand", body), "已续时 ${duration} 分钟")
+    }
+
+    suspend fun tempLeave(view: WebView, resvId: Long): Result<String> = campusAction {
+        require(resvId > 0)
+        val raw = postJson(view, "seatOperation/tempLeave", JSONObject().put("resvId", resvId))
+        IcSpaceJson.quickActionMessage(raw, "已登记暂离")
+    }
+
+    /** Official seatDevice/tempLeave is a status lookup keyed by device ID. */
+    suspend fun readTempLeaveUntil(view: WebView, devId: Long): Long? {
+        require(devId > 0)
+        return IcSpaceJson.tempLeaveUntil(get(view, "seatDevice/tempLeave", mapOf("devId" to devId.toString())), devId)
+    }
+
+    suspend fun endEarly(view: WebView, resvId: Long): Result<String> = endEarly(view, resvId, null)
+
+    /** The older endAhaed endpoint identifies a reservation by UUID, the newer one by numeric ID. */
+    suspend fun endEarly(view: WebView, resvId: Long, uuid: String?): Result<String> = campusAction {
+        require(resvId > 0)
+        val legacy = if (uuid.isNullOrBlank()) null else try {
+            postJson(view, "reserve/endAhaed", JSONObject().put("uuid", uuid))
+        } catch (_: EndpointMissing) { null }
+        val raw = legacy ?: postJson(view, "reserve/endReserve", JSONObject().put("resvId", resvId))
+        IcSpaceJson.quickActionMessage(raw, "预约已提前结束")
+    }
+
+    private class EndpointMissing : IllegalStateException("当前校园系统未提供该接口")
 
     /** 取消预约。 */
     suspend fun cancel(view: WebView, reservation: IcSpaceJson.Reservation): String =
@@ -384,6 +430,7 @@ class OfficialIcSpaceRepository {
             view,
             """
             (()=>{
+              if(!${NwpuWebVpnRouter.originGuard("ic.nwpu.edu.cn")})return '';
               try{
                 const user=JSON.parse(sessionStorage.getItem('userInfo')||'null');
                 if(user&&user.accNo)return String(user.accNo);
@@ -405,23 +452,12 @@ class OfficialIcSpaceRepository {
     }
 
     /** WebView 是否已停在可调用接口的 ic 页面（直连或 WebVPN 包裹域名均可）。 */
-    fun isReady(url: String?): Boolean = runCatching {
-        val uri = java.net.URI(url.orEmpty())
-        uri.scheme == "https" && uri.port in listOf(-1, 443) && uri.userInfo == null &&
-            (uri.host == "ic.nwpu.edu.cn" ||
-                // 学校 WebVPN 对 ic 的包裹域名：校外/移动网络下经 WebVPN 代理访问
-                (uri.host.endsWith(".webvpn.nwpu.edu.cn") && uri.host.startsWith("https-ic-nwpu-edu-cn")))
-    }.getOrDefault(false)
+    fun isReady(url: String?): Boolean = NwpuWebVpnRouter.host(url) == "ic.nwpu.edu.cn"
 
-    /** 当前 WebView 的 ic 接口 origin：直连域名或 WebVPN 包裹域名（相对路径 fetch 的基准）。 */
     private suspend fun icOrigin(view: WebView): String = withContext(Dispatchers.Main) {
-        val url = view.url.orEmpty()
-        if (url.contains(".webvpn.nwpu.edu.cn")) {
-            // WebVPN 包裹域名：https-ic-nwpu-edu-cn-443.webvpn.nwpu.edu.cn
-            "https://" + java.net.URI(url).host
-        } else {
-            "https://ic.nwpu.edu.cn"
-        }
+        val url = view.url
+        check(isReady(url)) { "请先打开学校图书馆并完成验证" }
+        "https://" + requireNotNull(NwpuWebVpnRouter.httpsUri(url)).host
     }
 
     private suspend fun headers(view: WebView): JSONObject {
@@ -443,9 +479,10 @@ class OfficialIcSpaceRepository {
             """
             (function(){
               if(location.origin!=='$origin')return 'blocked';
-              var slot=window['$key']={result:null};
-              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
-              fetch('$origin/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head})
+              var controller=new AbortController();
+              var slot=window['$key']={result:null,controller:controller};
+              var timer=setTimeout(function(){controller.abort();},${CampusNetworkAdvisor.API_MILLIS - 500});
+              fetch('$origin/ic-web/$path${if (query.isBlank()) "" else "?$query"}',{method:'GET',signal:controller.signal,credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head})
                 .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
                 .catch(function(){slot.result={status:0};clearTimeout(timer);});
               return 'started';
@@ -487,9 +524,10 @@ class OfficialIcSpaceRepository {
             """
             (function(){
               if(location.origin!=='$origin')return 'blocked';
-              var slot=window['$key']={result:null};
-              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
-              fetch('$origin/ic-web/$path',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())}})
+              var controller=new AbortController();
+              var slot=window['$key']={result:null,controller:controller};
+              var timer=setTimeout(function(){controller.abort();},${CampusNetworkAdvisor.API_MILLIS - 500});
+              fetch('$origin/ic-web/$path',{method:'POST',signal:controller.signal,credentials:'same-origin',mode:'same-origin',redirect:'error',headers:$head,body:${JSONObject.quote(body.toString())}})
                 .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
                 .catch(function(){slot.result={status:0};clearTimeout(timer);});
               return 'started';
@@ -509,31 +547,32 @@ class OfficialIcSpaceRepository {
     private suspend fun awaitSlot(view: WebView, key: String, start: String, what: String): String {
         check(start == "started") { "$what 页面尚未就绪，请在应用内打开该页面完成登录" }
         try {
-            return withTimeout(12_000) {
+            return withTimeout(CampusNetworkAdvisor.API_MILLIS) {
                 while (true) {
                     // ES5：老版本 WebView（Chrome<80）不支持可选链，脚本会语法错误导致永久静默
                     val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
                     if (result != "null" && result.isNotBlank()) {
                         val reply = JSONObject(result)
                         val status = reply.getInt("status")
+                        if (status == 404 || status == 405) throw EndpointMissing()
                         if (status == 412) throw VerificationRequired("$what 需要安全验证，请在应用内打开该页面后重试")
                         if (status == 401 || status == 403) throw VerificationRequired("$what 登录已过期，请退出校园账号后重新登录")
                         check(status == 200) {
                             when (status) {
                                 0 -> "$what 没有响应：可能登录已过期或网络中断，请点「重试」；多次失败请退出校园账号后重新登录"
-                                else -> "$what 暂时无法响应（状态 $status），请稍后重试"
+                                else -> CampusNetworkAdvisor.http(status)
                             }
                         }
                         return@withTimeout reply.getString("raw")
                     }
-                    delay(120)
+                    delay(225)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             }
         } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
             throw IcSpaceJson.IcSpaceException("$what 响应超时，请检查网络后重试")
         } finally {
-            view.evaluateJavascript("delete window['$key'];", null)
+            if (!NwpuWebViewPool.isDiscarded(view)) view.evaluateJavascript("if(window['$key'])window['$key'].controller.abort(); delete window['$key'];", null)
         }
     }
 
@@ -551,7 +590,8 @@ class OfficialIcSpaceRepository {
     }
 
     private suspend fun evaluate(view: WebView, script: String): String =
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Main.immediate) {
+            if (NwpuWebViewPool.isDiscarded(view)) throw CancellationException("学校页面已关闭")
             suspendCancellableCoroutine { continuation ->
                 view.evaluateJavascript(script) { raw ->
                     if (continuation.isActive) {

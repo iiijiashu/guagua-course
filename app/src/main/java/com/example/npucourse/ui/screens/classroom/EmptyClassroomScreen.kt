@@ -13,6 +13,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.npucourse.ui.theme.Spacing
+import com.example.npucourse.ui.theme.tabularNumbers
 import com.example.npucourse.domain.auth.NwpuSession
 import com.example.npucourse.domain.classroom.*
 import java.time.Instant
@@ -20,6 +22,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
+import com.example.npucourse.ui.screens.campus.CampusConnectionActions
+import com.example.npucourse.domain.classroom.ClassroomFreeStreak
 import com.example.npucourse.ui.screens.importer.NwpuLoginDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -54,7 +58,7 @@ fun EmptyClassroomScreen(
         showLogin = true
     }
     Scaffold(topBar = {
-        TopAppBar(title = { Text("空教室", fontWeight = FontWeight.Bold) }, navigationIcon = {
+        TopAppBar(title = { Text("空教室") }, navigationIcon = {
             if (onBack != null) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
             }
@@ -69,11 +73,10 @@ fun EmptyClassroomScreen(
             }
         })
     }) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             item {
                 OutlinedButton(
                     onClick = { showFilters = true },
-                    enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium
                 ) {
@@ -84,40 +87,49 @@ fun EmptyClassroomScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.padding(start = Spacing.sm))
                 }
-                ClassroomTimeChooser(state.units, state.sections, state.date == today.toString(), !state.busy,
+                if (building != null) TextButton(onClick = { viewModel.toggleFavoriteBuilding(building.id) }) {
+                    Text(if (building.id in state.favoriteBuildings) "★ 已收藏 ${building.name}" else "☆ 收藏 ${building.name}")
+                }
+                ClassroomTimeChooser(state.units, state.sections, state.date == today.toString(), true,
                     onCurrent = viewModel::selectCurrentOrNext, onPreset = viewModel::selectPreset, onSelect = viewModel::selectSections)
                 Button(onClick = viewModel::refresh, enabled = ready && !state.busy,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) { Text("查询空闲教室") }
-                if (state.busy) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.md).heightIn(min = 48.dp), shape = MaterialTheme.shapes.medium) { Text("查询空闲教室") }
+                if (state.busy || state.supplementing) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm))
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Text(if (state.batch) "缓存进度 ${state.completed}/${state.total}" else if (snapshot != null) "正在补齐当天时段 · ${state.completed}/${state.total} 节" else "正在读取教务数据", style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = viewModel::cancel) { Text("取消") }
                     }
                 }
-                state.message?.let { Text(it, modifier = Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                if (state.loginSuggested && !state.busy) TextButton(onClick = ::login) { Text("登录教务") }
+                CampusConnectionActions("https://jwxt.nwpu.edu.cn/student/for-std/room-free",
+                    state.busy || state.supplementing, state.message != null, onReload = { viewModel.reconnect() })
+                state.message?.let { Text(it, modifier = Modifier.padding(vertical = Spacing.sm), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                if (state.loginSuggested && !state.busy) OutlinedButton(onClick = ::login, modifier = Modifier.fillMaxWidth()) { Text("登录学校账号并连接教务") }
             }
             if (snapshot != null) {
                 val cached = state.fromCache || !snapshot.isFresh(now)
                 item {
                     Text("${if (cached) "缓存结果" else "官方查询结果"} · ${snapshot.freeRooms.size} 间空闲", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Text("${snapshot.query.date} · 按节次确认，课间单独未知", style = MaterialTheme.typography.bodySmall)
-                    Text("查询于 ${Instant.ofEpochMilli(snapshot.fetchedAt).atZone(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}" + if (cached) " · 历史结果" else " · 教务排课", style = MaterialTheme.typography.bodySmall)
+                    Text("查询于 ${Instant.ofEpochMilli(snapshot.fetchedAt).atZone(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))}" + if (cached) " · 历史结果" else " · 教务排课", style = MaterialTheme.typography.bodySmall.tabularNumbers)
                     if (snapshot.freeRooms.isEmpty()) Text(if (cached) "该次缓存没有符合条件的教室，请联网重查" else "本次未返回符合所选时间的空闲教室")
                     val remaining = (snapshot.catalogCount - snapshot.freeRooms.size).coerceAtLeast(0)
                     if (remaining > 0) Text("另有 $remaining 间未出现在本次空闲结果中，状态未判定。", style = MaterialTheme.typography.bodySmall)
                 }
-                items(snapshot.freeRooms, key = { it.id }) { room ->
+                val first = state.sections.minByOrNull { it.toIntOrNull() ?: Int.MAX_VALUE }
+                val results = snapshot.freeRooms.map { room ->
                     val slots = ClassroomDayAvailability.slots(snapshot, room.id, state.units, state.dayObservations, state.fromCache, now)
-                    ClassroomAvailabilityCard(room, slots, state.sections, onDetails = { detailRoom = room.id })
+                    Triple(room, slots, first?.let { ClassroomFreeStreak.from(slots, it) })
+                }.sortedWith(compareByDescending { it.third?.sections ?: 0 })
+                items(results, key = { it.first.id }) { (room, slots, streak) ->
+                    ClassroomAvailabilityCard(room, slots, state.sections, streak, onDetails = { detailRoom = room.id })
                 }
             } else if (!state.busy) {
                 item { Text("选择校区、教学楼、日期和节次后查询。未查询的范围保持未知。", style = MaterialTheme.typography.bodySmall) }
             }
-            item { Spacer(Modifier.height(12.dp)) }
+            item { Spacer(Modifier.height(Spacing.md)) }
         }
     }
     snapshot?.freeRooms?.firstOrNull { it.id == detailRoom }?.let { room ->

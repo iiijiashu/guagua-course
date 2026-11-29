@@ -2,6 +2,7 @@ package com.example.npucourse.domain.importer
 
 import android.net.Uri
 import android.webkit.WebView
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import com.example.npucourse.domain.auth.NwpuAuthContextWaiter
 import com.example.npucourse.domain.model.ScheduleProfile
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +19,7 @@ import kotlin.coroutines.resume
 /** Read-only, same-origin adapter for the verified 翱翔教务 print-data request. */
 object NwpuJwxtExtractor {
     private const val OFFICIAL_HOST = "jwxt.nwpu.edu.cn"
-    private const val EXTRACT_TIMEOUT_MILLIS = 15_000L
+    private const val EXTRACT_TIMEOUT_MILLIS = 9_000L
     private const val POLL_INTERVAL_MILLIS = 150L
 
     private const val START_EXTRACTOR_JS = """
@@ -34,7 +35,9 @@ object NwpuJwxtExtractor {
                 return /^\d{1,20}$/.test(value) ? value : null;
             }
             try {
-                if (window.location.origin !== "https://jwxt.nwpu.edu.cn") {
+                var origin = window.location.origin;
+                if (origin !== "https://jwxt.nwpu.edu.cn" &&
+                    origin !== "https://https-jwxt-nwpu-edu-cn-443.webvpn.nwpu.edu.cn") {
                     finish({ok:false, code:"UNSUPPORTED_PAGE"});
                     return "rejected";
                 }
@@ -47,7 +50,7 @@ object NwpuJwxtExtractor {
                         courseWindow = iframe.contentWindow;
                     }
                 }
-                if (!courseWindow) {
+                if (!courseWindow || courseWindow.location.origin !== origin) {
                     finish({ok:false, code:"MISSING_PAGE_CONTEXT"});
                     return "missing-course-page";
                 }
@@ -66,11 +69,12 @@ object NwpuJwxtExtractor {
                 fetch(path, {
                     method: "GET",
                     credentials: "same-origin",
+                    mode: "same-origin",
                     redirect: "follow",
                     headers: {"Accept":"application/json, text/plain;q=0.9"}
                 }).then(function(response) {
                     var finalUrl = new URL(response.url, window.location.origin);
-                    if (finalUrl.origin !== "https://jwxt.nwpu.edu.cn") {
+                    if (finalUrl.origin !== origin) {
                         throw {code:"AUTH_REQUIRED"};
                     }
                     if (response.status === 401 || response.status === 403) {
@@ -174,9 +178,7 @@ object NwpuJwxtExtractor {
                 NwpuExtractFailureReason.MISSING_PAGE_CONTEXT,
                 "教务页面尚未加载完成，请稍后重试"
             )
-        if (!uri.scheme.equals("https", ignoreCase = true) ||
-            !uri.host.equals(OFFICIAL_HOST, ignoreCase = true)
-        ) {
+        if (NwpuWebVpnRouter.host(rawUrl) != OFFICIAL_HOST) {
             throw NwpuExtractException(
                 if (uri.host?.endsWith(".nwpu.edu.cn", ignoreCase = true) == true) {
                     NwpuExtractFailureReason.AUTH_REQUIRED

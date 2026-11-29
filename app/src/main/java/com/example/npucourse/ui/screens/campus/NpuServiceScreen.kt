@@ -1,8 +1,9 @@
 package com.example.npucourse.ui.screens.campus
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,72 +12,119 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Assignment
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Chair
-import androidx.compose.material.icons.outlined.DirectionsBus
-import androidx.compose.material.icons.outlined.LocalShipping
-import androidx.compose.material.icons.outlined.MeetingRoom
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.npucourse.domain.campus.BusDirection
-import com.example.npucourse.domain.campus.CampusChannel
-import com.example.npucourse.domain.campus.CampusChannelState
-import com.example.npucourse.domain.campus.NpuBusSchedule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.npucourse.data.preferences.CampusDisplayStore
+import com.example.npucourse.data.preferences.CampusLifeStore
+import com.example.npucourse.data.preferences.CardDisplay
 import com.example.npucourse.domain.auth.NwpuSession
+import com.example.npucourse.domain.campus.BusDirection
+import com.example.npucourse.domain.campus.CampusServiceCatalog
+import com.example.npucourse.domain.campus.NpuBusSchedule
 import com.example.npucourse.domain.school.SchoolFeatures
-import com.example.npucourse.ui.screens.importer.NwpuLoginDialog
+import com.example.npucourse.ui.components.MetricItem
+import com.example.npucourse.ui.components.ResponsiveMetricGrid
+import com.example.npucourse.ui.components.SectionHeader
+import com.example.npucourse.ui.components.ServiceEntry
+import com.example.npucourse.ui.components.ServiceGrid
+import com.example.npucourse.ui.theme.Spacing
+import com.example.npucourse.ui.theme.tabularNumbers
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm")
+private val BALANCE_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+private data class CampusBalancesOverview(
+    val cardValue: String = "未查询",
+    val cardCaption: String = "点击充值",
+    val electricityValue: String = "未查询",
+    val electricityCaption: String = "点击查询",
+    val networkValue: String = "未查询",
+    val networkCaption: String = "点击查询",
+)
 
 /**
- * 西工大服务面板：校园高频服务的统一入口，
- * 并在顶部直接给出校车下一班倒计时。
+ * 校园页（Tab 3）：唯一的校内服务大厅。
+ * 包含账户余额概览、下一班校车、核心高频服务与官方直达目录；
+ * 账号认证与 10 渠道健康诊断已收敛至「我的」页，消除重复。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NpuServiceScreen(
     features: SchoolFeatures,
-    campusStatuses: StateFlow<Map<CampusChannel, CampusChannelState>>,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onOpenBusSchedule: () -> Unit,
     onOpenBusBooking: () -> Unit,
     onOpenIcSpace: () -> Unit = {},
     onOpenIcSeat: () -> Unit = {},
     onOpenClassrooms: () -> Unit,
-    onOpenExams: () -> Unit,
     onOpenCampusLife: () -> Unit,
+    onOpenNetwork: () -> Unit = onOpenCampusLife,
     onOpenParcels: () -> Unit,
+    onOpenRecharge: () -> Unit = onOpenCampusLife,
+    onOpenGrades: () -> Unit = {},
+    onOpenExams: () -> Unit = {},
+    onOpenPortalHub: (Int) -> Unit = {},
+    onOpenSubSystem: (String) -> Unit = {},
+    onOpenSportsVenue: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val dayPreferences = remember(context) { com.example.npucourse.data.preferences.BusDayPreferences(context) }
+    val lifeStore = remember(context) { CampusLifeStore(context) }
+    val displayStore = remember(context) { CampusDisplayStore(context) }
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    var showLogin by remember { mutableStateOf(false) }
-    var showStatuses by remember { mutableStateOf(false) }
-    val verifiedThisRun by NwpuSession.verifiedThisRun.collectAsState()
-    val statuses by campusStatuses.collectAsState()
-    if (showLogin) NwpuLoginDialog(onDismiss = { showLogin = false }, onAuthenticated = { showLogin = false })
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val revision by NwpuSession.accountChanges.collectAsState()
+    val cardUpdate by CampusDisplayStore.cardUpdates.collectAsState()
+    val lifeUpdates by CampusLifeStore.updates.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    val overview = key(revision, cardUpdate, lifeUpdates) {
+        val state by produceState(CampusBalancesOverview(), context, lifeStore, displayStore, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                value = withContext(Dispatchers.IO) {
+                    val card = cardUpdate ?: displayStore.read<CardDisplay>(CampusDisplayStore.CARD)
+                    val elec = lifeStore.electricity
+                    val net = lifeStore.network
+                    val netCenter = lifeStore.networkCenter
+                    val netVal = netCenter?.balance?.takeIf(String::isNotBlank)?.let { "$it 元" }
+                        ?: net?.let { "${it.amount} ${it.unit.label}" }
+                        ?: "未查询"
+                    val netCap = netCenter?.packageName?.takeIf(String::isNotBlank)
+                        ?: net?.let { listOfNotNull(it.source.ifBlank { null }, BALANCE_TIME.format(Instant.ofEpochMilli(it.fetchedAt).atZone(ZoneId.systemDefault()))).joinToString(" · ") }
+                        ?: "月末结算 · 改套餐"
+                    CampusBalancesOverview(
+                        cardValue = card?.data?.balance?.let { if (it.endsWith("元")) it else "$it 元" } ?: "未查询",
+                        cardCaption = card?.let { "更新 ${BALANCE_TIME.format(Instant.ofEpochMilli(it.updatedAt).atZone(ZoneId.systemDefault()))}" } ?: "点此充值 / 查询",
+                        electricityValue = elec?.let { "${it.amount} ${it.unit.label}" }
+                            ?: if (lifeStore.selection == null) "未绑定" else "未查询",
+                        electricityCaption = elec?.let { "更新 ${BALANCE_TIME.format(Instant.ofEpochMilli(it.fetchedAt).atZone(ZoneId.systemDefault()))}" } ?: "宿舍电费",
+                        networkValue = netVal,
+                        networkCaption = netCap,
+                    )
+                }
+            }
+        }
+        state
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000)
@@ -84,176 +132,191 @@ fun NpuServiceScreen(
         }
     }
 
+    val coreEntries = buildList {
+        add(ServiceEntry(Icons.Outlined.Assessment, "成绩绩点", onOpenGrades))
+        add(ServiceEntry(Icons.AutoMirrored.Outlined.Assignment, "考试安排", onOpenExams))
+        add(ServiceEntry(Icons.Outlined.Campaign, "校园资讯") { onOpenPortalHub(0) })
+        if (features.campusLife) add(ServiceEntry(Icons.Outlined.Wifi, "校园网", onOpenNetwork))
+        if (features.officialClassrooms) add(ServiceEntry(Icons.Outlined.Class, "空教室", onOpenClassrooms))
+        add(ServiceEntry(Icons.Outlined.MeetingRoom, "研修间", onOpenIcSpace))
+        add(ServiceEntry(Icons.Outlined.Chair, "座位预约", onOpenIcSeat))
+        add(ServiceEntry(Icons.Outlined.ConfirmationNumber, "校车预约", onOpenBusBooking))
+        if (features.campusLife) add(ServiceEntry(Icons.Outlined.Bolt, "宿舍电费", onOpenCampusLife))
+        add(ServiceEntry(Icons.Outlined.LocalShipping, "包裹中心", onOpenParcels))
+        add(ServiceEntry(Icons.Outlined.SportsTennis, "体育场馆", onOpenSportsVenue))
+        if (features.campusLife) add(ServiceEntry(Icons.Outlined.CreditCard, "校园卡", onOpenRecharge))
+    }
+
+    val lifeAppEntries = listOf(
+        ServiceEntry(Icons.Outlined.EventAvailable, "学生请销假") { onOpenSubSystem("leave") },
+        ServiceEntry(Icons.Outlined.Search, "失物招领") { onOpenSubSystem("lost") },
+        ServiceEntry(Icons.Outlined.Build, "统一报修") { onOpenSubSystem("repair") },
+        ServiceEntry(Icons.Outlined.Storefront, "二手市场") { onOpenSubSystem("market") },
+        ServiceEntry(Icons.Outlined.MailOutline, "校园邮件") { onOpenSubSystem("mail") },
+        ServiceEntry(Icons.Outlined.EventNote, "预约中心") { onOpenSubSystem("reservation") },
+    )
+
+    fun dispatchNativeRoute(route: String) {
+        when (route) {
+            "grades" -> onOpenGrades()
+            "exams" -> onOpenExams()
+            "network" -> onOpenNetwork()
+            "portal_announcements" -> onOpenPortalHub(0)
+            "portal_books" -> onOpenPortalHub(1)
+            "portal_calendar" -> onOpenPortalHub(2)
+            "ic_rooms" -> onOpenIcSpace()
+            "ic_seats" -> onOpenIcSeat()
+            "bus" -> onOpenBusBooking()
+            "sports_venue" -> onOpenSportsVenue()
+            "parcels" -> onOpenParcels()
+            "classrooms" -> onOpenClassrooms()
+            "electricity" -> onOpenCampusLife()
+            "card" -> onOpenRecharge()
+        }
+    }
+
     Scaffold(
         topBar = {
-            androidx.compose.material3.TopAppBar(
-                title = { Text("校园服务") },
+            TopAppBar(
+                title = { Text(if (onBack == null) "校园" else "校园服务") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-                }
+                    if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+                },
+                actions = {
+                    IconButton(onClick = { onOpenPortalHub(1) }) {
+                        Icon(Icons.Outlined.MenuBook, contentDescription = "在借图书")
+                    }
+                    IconButton(onClick = { onOpenPortalHub(2) }) {
+                        Icon(Icons.Outlined.CalendarMonth, contentDescription = "校历日程")
+                    }
+                },
             )
         }
     ) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.lg),
         ) {
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Outlined.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("西工大统一身份认证", style = MaterialTheme.typography.titleMedium)
+            item("service-search") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("搜索 ${CampusServiceCatalog.services.size} 项校园服务…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Outlined.Close, "清空")
+                            }
                         }
-                        Text(
-                            if (verifiedThisRun) "已完成统一身份验证。各渠道在后台核验连接。"
-                            else "登录后在后台核验所有校园渠道。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (searchQuery.isNotBlank()) {
+                item("search-results") {
+                    OfficialServiceDirectory(
+                        searchQuery = searchQuery,
+                        onOpenNativeRoute = ::dispatchNativeRoute,
+                        onOpenSubSystem = onOpenSubSystem,
+                    )
+                }
+            }
+            if (searchQuery.isBlank() && features.campusLife) {
+                item("balances") {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SectionHeader("账户余额")
+                        ResponsiveMetricGrid(
+                            listOf(
+                                MetricItem("校园卡余额", overview.cardValue, overview.cardCaption, onOpenRecharge),
+                                MetricItem("宿舍电费", overview.electricityValue, overview.electricityCaption, onOpenCampusLife),
+                                MetricItem("校园网费", overview.networkValue, overview.networkCaption, onOpenNetwork),
+                            )
                         )
-                        if (verifiedThisRun && statuses.isNotEmpty()) {
-                            val checked = statuses.count { it.value != CampusChannelState.Checking }
-                            val ready = statuses.count { it.value == CampusChannelState.Ready }
-                            Text("已核验 $checked/${CampusChannel.entries.size} 个渠道", style = MaterialTheme.typography.titleSmall)
-                            Text("可用 $ready · 待处理 ${checked - ready}", style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { showStatuses = !showStatuses }) {
-                                    Text(if (showStatuses) "收起渠道状态" else "查看渠道状态")
-                                }
-                                TextButton(onClick = NwpuSession::recheckChannels, enabled = checked == statuses.size) {
-                                    Text("刷新渠道")
-                                }
-                            }
-                            if (showStatuses) {
-                                for (channel in CampusChannel.entries) {
-                                    val status = statuses[channel] ?: continue
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(channel.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                        Text(status.label, style = MaterialTheme.typography.bodySmall,
-                                            color = if (status == CampusChannelState.Ready) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                        Button(onClick = { showLogin = true }) { Text(if (verifiedThisRun) "重新检查登录" else "登录校园账号") }
                     }
                 }
             }
-            item {
-                Card(Modifier.fillMaxWidth().clickable(onClick = onOpenBusSchedule)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (searchQuery.isBlank()) {
+                item("bus-schedule") {
+                Surface(
+                    onClick = onOpenBusSchedule,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                ) {
+                    Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             Icon(
                                 Icons.Outlined.DirectionsBus,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.primary
                             )
-                            Text("校车时刻", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("下一班校车", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(onClick = onOpenBusSchedule, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
+                                Text("时刻表")
+                            }
+                            TextButton(onClick = onOpenBusBooking, contentPadding = PaddingValues(horizontal = Spacing.sm)) {
+                                Text("预约")
+                            }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                         BusDirection.entries.forEach { direction ->
-                            val next = NpuBusSchedule.nextDepartures(now, direction, 1).firstOrNull()
-                            Row(verticalAlignment = Alignment.Bottom) {
+                            val next = NpuBusSchedule.nextDepartures(now, direction, 1, dayPreferences::dayType).firstOrNull()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
                                 Text(
-                                    "${direction.label}  ",
+                                    direction.label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (next == null) {
-                                    Text("暂无班次", style = MaterialTheme.typography.titleMedium)
+                                    Text("暂无班次", style = MaterialTheme.typography.titleSmall)
                                 } else {
-                                    Text(
-                                        next.time.format(HOUR_MINUTE),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        "  ${describeGap(now, next.day.atTime(next.time))}",
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
+                                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                                        Text(
+                                            next.time.format(HOUR_MINUTE),
+                                            style = MaterialTheme.typography.titleMedium.tabularNumbers,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            describeGap(now, next.day.atTime(next.time)),
+                                            style = MaterialTheme.typography.bodySmall.tabularNumbers,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Text(
-                            "点按查看完整时刻表与乘车须知",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    ServiceRow(
-                        Icons.Outlined.DirectionsBus,
-                        "校车预约",
-                        "查余票和我的预约",
-                        onOpenBusBooking
-                    )
-                    ServiceRow(
-                        Icons.Outlined.MeetingRoom,
-                        "研修间预约",
-                        "查可约时段和人数要求",
-                        onOpenIcSpace
-                    )
-                    ServiceRow(
-                        Icons.Outlined.Chair,
-                        "座位预约",
-                        "按位置和时段查自修室、静音仓",
-                        onOpenIcSeat
-                    )
-                    if (features.officialClassrooms) {
-                        ServiceRow(
-                            Icons.Outlined.MeetingRoom,
-                            "空教室",
-                            "空闲自习教室查询",
-                            onOpenClassrooms
-                        )
+            item("core-services") {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SectionHeader("核心原生服务")
+                        ServiceGrid(coreEntries, columns = 3)
                     }
-                    ServiceRow(
-                        Icons.Outlined.Assignment,
-                        "考试安排",
-                        "期末考程与座位号",
-                        onOpenExams
-                    )
-                    // 与设置页的"校园生活"保持一致：入口既然存在就不能被隐藏（否则是死入口）
-                    ServiceRow(
-                        Icons.Outlined.Bolt,
-                        "校园生活",
-                        "宿舍电费、网费、校园卡充值",
-                        onOpenCampusLife
-                    )
-                    ServiceRow(
-                        Icons.Outlined.LocalShipping,
-                        "菜鸟裹裹",
-                        "取件码、驿站信息与淘宝身份码",
-                        onOpenParcels
+                }
+                item("life-subsystems") {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SectionHeader("校园生活与办事", trailing = "卡片 + 移动适配")
+                        ServiceGrid(lifeAppEntries, columns = 3)
+                    }
+                }
+                item("official-directory") {
+                    OfficialServiceDirectory(
+                        searchQuery = "",
+                        onOpenNativeRoute = ::dispatchNativeRoute,
+                        onOpenSubSystem = onOpenSubSystem,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServiceRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(
-            Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

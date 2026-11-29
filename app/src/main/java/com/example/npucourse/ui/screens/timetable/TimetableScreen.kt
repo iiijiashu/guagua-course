@@ -1,4 +1,7 @@
 package com.example.npucourse.ui.screens.timetable
+
+import com.example.npucourse.ui.screens.sports.SportsAttendancePanel
+import com.example.npucourse.ui.screens.sports.SportsAttendanceViewModel
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,9 +18,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -40,17 +44,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.npucourse.domain.model.Course
 import com.example.npucourse.domain.model.CourseOverride
 import com.example.npucourse.domain.model.ScheduleConfig
 import com.example.npucourse.domain.model.SectionTime
 import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
 import com.example.npucourse.domain.schedule.EffectiveCourseOccurrence
+import com.example.npucourse.ui.components.StatusBanner
+import com.example.npucourse.ui.components.StatusTone
+import com.example.npucourse.ui.theme.Spacing
+import com.example.npucourse.ui.theme.tabularNumbers
 import com.example.npucourse.ui.components.CourseDetailBottomSheet
 import com.example.npucourse.ui.components.CourseGridCell
 import com.example.npucourse.ui.components.COURSE_GRID_TITLE_LINES
 import com.example.npucourse.ui.components.COURSE_GRID_ROOM_LINES
+import com.example.npucourse.ui.components.SCHOOL_ZONE
 import com.example.npucourse.ui.components.courseGridTitle
 import com.example.npucourse.ui.components.courseGridRoom
 import com.example.npucourse.ui.components.courseGridTitleStyle
@@ -71,11 +79,11 @@ private val SectionRailWidth = 32.dp
 fun TimetableScreen(
     viewModel: TimetableViewModel,
     onNavigateToImport: () -> Unit,
-    onNavigateToSettings: () -> Unit,
     onNavigateToExam: () -> Unit,
     onNavigateToGroupFreeTime: () -> Unit,
-    onNavigateToServices: () -> Unit,
-    onEditCourse: (Long, Long, Int) -> Unit
+    onEditCourse: (Long, Long, Int) -> Unit,
+    onNavigateToThemeStudio: () -> Unit = {},
+    sports: SportsAttendanceViewModel? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
     val semester = state.currentSemester
@@ -88,6 +96,19 @@ fun TimetableScreen(
     val selectedWeekDate = semesterStartDate
         ?.plusWeeks((state.selectedWeek - 1).toLong())
         ?: LocalDate.now()
+    val examWeekStart = semester?.let {
+        Instant.ofEpochMilli(it.startMillis)
+            .atZone(SCHOOL_ZONE)
+            .toLocalDate()
+            .plusWeeks((state.selectedWeek - 1).toLong())
+    } ?: LocalDate.now(SCHOOL_ZONE)
+    val weekExams = remember(state.exams, examWeekStart) {
+        val weekEnd = examWeekStart.plusDays(6)
+        state.exams.filter { exam ->
+            val date = runCatching { LocalDate.parse(exam.examDate) }.getOrNull() ?: return@filter false
+            !date.isBefore(examWeekStart) && !date.isAfter(weekEnd)
+        }.sortedWith(compareBy({ it.examDate }, { it.startTime }))
+    }
     val scheduleProfile = semester?.scheduleProfile
         ?: com.example.npucourse.domain.model.ScheduleProfile.defaultFor(campus)
     val maxDays = if (state.settings.showWeekend) 7 else 5
@@ -186,7 +207,7 @@ fun TimetableScreen(
                             onDismissRequest = { moreMenuExpanded = false }
                         ) {
                             DropdownMenuItem(text = { Text("导入记录") },
-                                leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null) },
                                 trailingIcon = { Text("${state.importRecords.size}", style = MaterialTheme.typography.labelSmall) }, onClick = {
                                 moreMenuExpanded = false; showImportRecords = true
                             }, enabled = state.importRecords.isNotEmpty())
@@ -206,7 +227,7 @@ fun TimetableScreen(
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("考试安排") },
-                                leadingIcon = { Icon(Icons.Outlined.Assignment, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Assignment, contentDescription = null) },
                                 onClick = {
                                     moreMenuExpanded = false
                                     onNavigateToExam()
@@ -220,24 +241,12 @@ fun TimetableScreen(
                                     onNavigateToGroupFreeTime()
                                 }
                             )
-                            // 校园服务不按"是否已建西工大课表"隐藏：新装用户还没建课表时，
-                            // 这里一旦隐藏，校车/图书馆/校园卡在界面上就完全不存在（用户找不到，
-                            // 也不知道要先建课表）。服务本身会在进入后用学校账号登录校验。
                             DropdownMenuItem(
-                                text = { Text("校园服务") },
-                                leadingIcon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
+                                text = { Text("外观与主题") },
+                                leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
                                 onClick = {
                                     moreMenuExpanded = false
-                                    onNavigateToServices()
-                                }
-                            )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("设置") },
-                                leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    onNavigateToSettings()
+                                    onNavigateToThemeStudio()
                                 }
                             )
                         }
@@ -247,7 +256,7 @@ fun TimetableScreen(
         },
         floatingActionButton = {
             if (semester != null) {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     AnimatedVisibility(
                         visible = state.selectedWeek != state.currentRealWeek,
                         enter = fadeIn() + slideInVertically { it / 2 },
@@ -257,14 +266,14 @@ fun TimetableScreen(
                             onClick = { selectWeek(state.currentRealWeek) },
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            shape = RoundedCornerShape(16.dp)
+                            shape = MaterialTheme.shapes.large
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
+                                modifier = Modifier.padding(horizontal = Spacing.md),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Outlined.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(Spacing.sm))
                                 Text(
                                     text = "回到本周",
                                     style = MaterialTheme.typography.labelLarge,
@@ -291,7 +300,7 @@ fun TimetableScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 if (semester != null && semester.id != state.activeSemesterId) Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
                         Text("正在浏览 · 提醒仍使用生效学期", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                         TextButton(onClick = { viewModel.makeViewedSemesterActive() }) { Text("设为生效学期") }
                     }
@@ -310,8 +319,39 @@ fun TimetableScreen(
                     isCurrentWeek = state.selectedWeek == state.currentRealWeek,
                     dayWidth = dayWidth
                 )
+                if (weekExams.isNotEmpty()) {
+                    val summary = weekExams.take(2).joinToString("、") { "${it.courseName}(${it.examDate.takeLast(5)})" }
+                    val suffix = if (weekExams.size > 2) " 等${weekExams.size}场" else ""
+                    Surface(
+                        onClick = onNavigateToExam,
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f),
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.Assignment, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                "本周考试：$summary$suffix",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("查看", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
                 if (selectedOccurrenceIssues.isNotEmpty()) {
-                    TimetableIssueBanner(selectedOccurrenceIssues.size)
+                    StatusBanner(
+                        StatusTone.Error,
+                        "${selectedOccurrenceIssues.size} 条课程或调课数据异常，已安全隐藏。请重新导入或检查课程设置。",
+                        modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                    )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -328,7 +368,7 @@ fun TimetableScreen(
                                 "正在加载课表…",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 10.dp),
+                                modifier = Modifier.padding(top = Spacing.sm),
                             )
                         }
                     }
@@ -405,7 +445,22 @@ fun TimetableScreen(
         onDismiss = { viewModel.showCourseDetail(null) },
         onEdit = { c -> onEditCourse(c.id, c.semesterId, state.selectedWeek) },
         onDelete = { c -> viewModel.deleteCourse(c) },
-        semester = semester
+        semester = semester,
+        attendance = {
+            val occurrence = selectedResolution?.occurrences?.singleOrNull {
+                it.course.id == state.selectedCourseForDetail?.id
+            }
+            if (sports != null && occurrence != null && semester?.schoolId == "nwpu") {
+                val date = selectedWeekDate.plusDays(Math.floorMod(occurrence.weekday - selectedWeekDate.dayOfWeek.value, 7).toLong())
+                val attendanceState by sports.state.collectAsState()
+                androidx.compose.runtime.DisposableEffect(occurrence, date) { onDispose { sports.close() } }
+                if (attendanceState.occurrence == occurrence && attendanceState.date == date) {
+                    SportsAttendancePanel(sports)
+                } else {
+                    TextButton(onClick = { sports.open(occurrence, date) }) { Text("体育考勤") }
+                }
+            }
+        }
     )
 
     if (showCreateSemester) {
@@ -446,8 +501,8 @@ fun WeekSelectorBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 2.dp),
-        contentPadding = PaddingValues(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(horizontal = Spacing.md),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
     ) {
         items(totalWeeks, key = { it + 1 }) { index ->
             val w = index + 1
@@ -468,14 +523,14 @@ fun WeekSelectorBar(
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(bgColor)
                     .border(
                         width = 1.dp,
                         color = if (isSelected) Color.Transparent else {
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                         },
-                        shape = RoundedCornerShape(14.dp)
+                        shape = MaterialTheme.shapes.medium
                     )
                     .semantics {
                         selected = isSelected
@@ -487,14 +542,13 @@ fun WeekSelectorBar(
                         }
                     }
                     .clickable(role = Role.Tab) { onSelectWeek(w) }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = Spacing.md, vertical = Spacing.sm),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "第${w}周",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = if (isSelected || isReal) FontWeight.Bold else FontWeight.Normal,
+                    style = if (isSelected || isReal) MaterialTheme.typography.titleSmall.tabularNumbers
+                    else MaterialTheme.typography.bodySmall.tabularNumbers,
                     color = textColor
                 )
             }
@@ -515,12 +569,12 @@ fun WeekdayHeaderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 左侧节次空白对齐占位
         Box(modifier = Modifier.width(SectionRailWidth), contentAlignment = Alignment.Center) {
-            Text("节", fontSize = 11.sp, lineHeight = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("节", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -532,50 +586,18 @@ fun WeekdayHeaderRow(
                 ) {
                     Text(
                         text = "周${dayNames[d - 1]}",
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
+                        style = if (isToday) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
                         color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = weekStartDate.plusDays((d - 1).toLong()).let { date ->
                             "${date.monthValue}/${date.dayOfMonth}"
                         },
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TimetableIssueBanner(issueCount: Int) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = MaterialTheme.shapes.medium
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Outlined.WarningAmber,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "$issueCount 条课程或调课数据异常，已安全隐藏；请重新导入或检查课程设置。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
         }
     }
 }
@@ -592,14 +614,14 @@ private fun TimetableEmptyState(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = Spacing.xl),
         contentAlignment = Alignment.Center
     ) {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                    .padding(horizontal = Spacing.xl, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
@@ -616,13 +638,12 @@ private fun TimetableEmptyState(
                         modifier = Modifier.size(34.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(Spacing.md))
                 Text(
                     if (hasSemester) "还没有课程" else "还没有课表",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleMedium
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(Spacing.sm))
                 Text(
                     if (hasSemester)
                         "从教务系统导入课表，也可以读取 Excel / CSV、日历（ICS）文件；导入后可随时手动添加或调整。"
@@ -634,7 +655,7 @@ private fun TimetableEmptyState(
                 )
                 Spacer(modifier = Modifier.height(18.dp))
                 if (hasSemester) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
                         Button(onClick = onImport) { Text("导入课表") }
                         OutlinedButton(onClick = onAddCourse) { Text("手动添加") }
                     }
@@ -742,16 +763,13 @@ fun TimetableGrid(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = "${sec.section}",
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium.tabularNumbers,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         if (showSectionTime) {
                             Text(
                                 text = sec.startTime,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp,
+                                style = MaterialTheme.typography.labelSmall.tabularNumbers,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                             )
                         }

@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ExamDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM exams)")
+    fun hasAnyExam(): Flow<Boolean>
+
     @Query("SELECT * FROM exams WHERE semesterId = :semesterId ORDER BY examDate ASC, startTime ASC")
     fun getExamsBySemester(semesterId: Long): Flow<List<ExamEntity>>
 
@@ -15,6 +18,36 @@ interface ExamDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExams(exams: List<ExamEntity>)
+
+    @Transaction
+    suspend fun applyOfficialUpsertsAtomically(
+        semesterId: Long,
+        expectedSnapshot: List<ExamEntity>,
+        upserts: List<ExamEntity>
+    ): Boolean {
+        val current = getExamsBySemesterSync(semesterId)
+        if (current != expectedSnapshot) return false
+        insertExams(upserts)
+        return true
+    }
+
+    @Transaction
+    suspend fun deleteMissingOfficialAtomically(
+        semesterId: Long,
+        expectedMissing: List<ExamEntity>,
+        officialSourceNote: String
+    ): Int {
+        val byId = getExamsBySemesterSync(semesterId).associateBy { it.id }
+        var deleted = 0
+        for (target in expectedMissing) {
+            val live = byId[target.id] ?: continue
+            if (live == target && live.note == officialSourceNote) {
+                deleteExam(live)
+                deleted++
+            }
+        }
+        return deleted
+    }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExam(exam: ExamEntity): Long

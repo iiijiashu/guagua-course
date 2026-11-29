@@ -1,5 +1,11 @@
 package com.example.npucourse
 
+import com.example.npucourse.widget.ParcelPickupWidgetUpdater
+import com.example.npucourse.widget.TimetableWidgetUpdater
+import com.example.npucourse.widget.pickupWidgetItems
+import com.example.npucourse.widget.widgetAppearance
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.drop
 import android.app.Application
 import android.util.Log
 import androidx.work.Configuration
@@ -35,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
@@ -43,8 +50,13 @@ import java.util.concurrent.TimeUnit
 
 class NpuCourseApp : Application(), Configuration.Provider {
 
-    private val campusRefresh by lazy { CampusChannelRefresh(CampusStatusChecks(this)::check) }
+    internal val officialClassrooms by lazy {
+        com.example.npucourse.data.repository.OfficialClassroomRepository(this, pooled = true)
+    }
+    private val campusRefresh by lazy { CampusChannelRefresh(CampusStatusChecks(this) { officialClassrooms }) }
     val campusStatuses get() = campusRefresh.statuses
+    val campusChannelDetails get() = campusRefresh.details
+    val campusChannelsPaused get() = campusRefresh.hasPausedWork
 
     lateinit var database: AppDatabase
     lateinit var courseRepository: CourseRepository
@@ -85,7 +97,9 @@ class NpuCourseApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
-        applicationScope.launch { campusRefresh.observe(NwpuSession.statusRefreshRequests) }
+        com.example.npucourse.data.auth.NwpuWebViewPool.initializeLogoutStore(this)
+        com.example.npucourse.data.auth.CampusNetwork.start(this)
+        applicationScope.launch(Dispatchers.Main.immediate) { campusRefresh.observeCommands(NwpuSession.channelRefreshRequests) }
         database = AppDatabase.getInstance(this)
         courseRepository = CourseRepository(database.courseDao())
         courseOverrideRepository = CourseOverrideRepository(database.courseOverrideDao())
@@ -101,7 +115,8 @@ class NpuCourseApp : Application(), Configuration.Provider {
             semesterRepository = semesterRepository,
             settingsRepository = settingsRepository,
             statusStore = reminderStatusStore,
-            scope = applicationScope
+            scope = applicationScope,
+            examDao = database.examDao()
         )
         // Create the reminder channel eagerly so it is configurable in system settings
         // even while the notification permission is still denied.
@@ -185,6 +200,23 @@ class NpuCourseApp : Application(), Configuration.Provider {
                     check(initialization.edit().putBoolean("completed", true).commit()) { "无法记录课表初始化状态" }
                     reminderCoordinator.start()
                     _databaseReady.value = true
+                    applicationScope.launch {
+                        val appearance = settingsRepository.settingsFlow.map(::widgetAppearance).distinctUntilChanged()
+                        database.parcelDao().observeActionable().map(::pickupWidgetItems)
+                            .combine(appearance) { items, style -> items to style }
+                            .distinctUntilChanged()
+                            .collect {
+                                ParcelPickupWidgetUpdater.updateAll(this@NpuCourseApp)
+                            }
+                    }
+                    applicationScope.launch {
+                        settingsRepository.settingsFlow.map(::widgetAppearance)
+                            .distinctUntilChanged()
+                            .drop(1)
+                            .collect {
+                                TimetableWidgetUpdater.updateAll(this@NpuCourseApp)
+                            }
+                    }
                     applicationScope.launch {
                         semesterRepository.currentSemester
                             .map { com.example.npucourse.domain.school.SchoolFeatures.forSchool(it?.schoolId).campusLife }

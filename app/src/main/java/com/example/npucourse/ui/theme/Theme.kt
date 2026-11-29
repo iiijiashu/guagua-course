@@ -15,139 +15,124 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.example.npucourse.data.preferences.BackgroundTexture
 import com.example.npucourse.data.preferences.ThemeMode
 import com.example.npucourse.data.preferences.ThemeStyle
 
-// Restrained character palette: mist purple, mint and a small coral accent.
-val NpuNavyPrimary = Color(0xFF6565A8)
-val NpuNavySecondary = Color(0xFF4F8279)
-val NpuNavyTertiary = Color(0xFFCB746E)
+// 晴空纸笺的品牌蓝，同时用于亮色方案的主操作（与纯白对比度约 5.5:1，满足 WCAG AA 4.5:1）。
+private val SkyBlue = Color(0xFF3A5AE8)
+private val AmoledBackground = Color.Black
+private val AmoledSurface = Color(0xFF0E0E0E)
 
-val DarkPrimary = Color(0xFFC5C4FF)
-val DarkSecondary = Color(0xFF9FD8CD)
-val DarkTertiary = Color(0xFFFFB3AC)
-
-val AmoledBackground = Color(0xFF000000)
-val AmoledSurface = Color(0xFF121212)
-
-internal val LightColorScheme = lightColorScheme(
-    primary = NpuNavyPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE8E7F8),
-    onPrimaryContainer = Color(0xFF252450),
-    secondary = NpuNavySecondary,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDDEEE9),
-    onSecondaryContainer = Color(0xFF153A34),
-    tertiary = NpuNavyTertiary,
-    onTertiary = Color.White,
-    background = Color(0xFFF7F5F4),
-    surface = Color(0xFFFFFBFA),
-    onBackground = Color(0xFF242326),
-    onSurface = Color(0xFF242326),
-    surfaceVariant = Color(0xFFF0EDEF),
-    onSurfaceVariant = Color(0xFF625F68),
-    outline = Color(0xFF918E98),
-    outlineVariant = Color(0xFFDED9DF)
-)
-
-internal val DarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = Color(0xFF30305D),
-    primaryContainer = Color(0xFF45456F),
-    onPrimaryContainer = Color(0xFFE8E7F8),
-    secondary = DarkSecondary,
-    onSecondary = Color(0xFF173A34),
-    secondaryContainer = Color(0xFF294B45),
-    onSecondaryContainer = Color(0xFFDDEEE9),
-    tertiary = DarkTertiary,
-    background = Color(0xFF131215),
-    surface = Color(0xFF1B191D),
-    onBackground = Color(0xFFEAE6EA),
-    onSurface = Color(0xFFEAE6EA),
-    surfaceVariant = Color(0xFF2B282E),
-    onSurfaceVariant = Color(0xFFC9C3CC),
-    outline = Color(0xFF938D97),
-    outlineVariant = Color(0xFF3E3941)
-)
-
-// Derived from the dark scheme so every M3 role stays filled (a partial scheme falls
-// back to Material purple for missing containers); only the canvas goes pure black.
-private val AmoledColorScheme = DarkColorScheme.copy(
+internal fun amoledColorScheme(base: ColorScheme): ColorScheme = base.copy(
     background = AmoledBackground,
     surface = AmoledSurface,
-    surfaceVariant = Color(0xFF1A1A1C),
-    onBackground = Color(0xFFF0F0F0),
-    onSurface = Color(0xFFF0F0F0),
-    onSurfaceVariant = Color(0xFFA0A0A0)
+    surfaceDim = Color.Black,
+    surfaceBright = Color(0xFF1F1F1F),
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF101010),
+    surfaceContainer = Color(0xFF161616),
+    surfaceContainerHigh = Color(0xFF1E1E1E),
+    surfaceContainerHighest = Color(0xFF262626),
+)
+
+private val PaperLight = lightColorScheme(
+    primary = SkyBlue, onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFDFE6FF), onPrimaryContainer = Color(0xFF172B67),
+    secondary = Color(0xFF4E6195), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFDCE6FF), onSecondaryContainer = Color(0xFF152A54),
+    tertiary = Color(0xFF366A8C), onTertiary = Color(0xFFFFFFFF), tertiaryContainer = Color(0xFFD2EAFF), onTertiaryContainer = Color(0xFF143A54),
+    background = Color(0xFFF4F7FB), onBackground = Color(0xFF1E3150), surface = Color(0xFFFCFDFF), onSurface = Color(0xFF1E3150),
+    surfaceVariant = Color(0xFFE3EAF5), onSurfaceVariant = Color(0xFF495A73),
+    outline = Color(0xFF697C97), outlineVariant = Color(0xFFD3DEEC), surfaceTint = SkyBlue,
+).withSurfaceRoles(dark = false)
+
+private val PaperDark = darkColorScheme(
+    primary = Color(0xFFACC0FF), onPrimary = Color(0xFF142B66), primaryContainer = Color(0xFF2C4280), onPrimaryContainer = Color(0xFFDFE6FF),
+    secondary = Color(0xFFB9C7ED), onSecondary = Color(0xFF263657), secondaryContainer = Color(0xFF3B4D75), onSecondaryContainer = Color(0xFFDCE6FF),
+    tertiary = Color(0xFFA5CDEB), onTertiary = Color(0xFF11354E), tertiaryContainer = Color(0xFF264D68), onTertiaryContainer = Color(0xFFD2EAFF),
+    background = Color(0xFF131B2A), onBackground = Color(0xFFE4EBFA), surface = Color(0xFF1C2639), onSurface = Color(0xFFE4EBFA),
+    surfaceVariant = Color(0xFF343F55), onSurfaceVariant = Color(0xFFC1CDE3),
+    outline = Color(0xFF8C9BB4), outlineVariant = Color(0xFF414E66), surfaceTint = Color(0xFFACC0FF),
+).withSurfaceRoles(dark = true)
+
+private val PastelLight = lightColorScheme(
+    primary = Color(0xFF674A82), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFEDDDFA), onPrimaryContainer = Color(0xFF302044),
+    secondary = Color(0xFF71577F), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFEEDFF6), onSecondaryContainer = Color(0xFF3A2849),
+    tertiary = Color(0xFF81558A), onTertiary = Color(0xFFFFFFFF), tertiaryContainer = Color(0xFFF5DCF6), onTertiaryContainer = Color(0xFF47234C),
+    background = Color(0xFFFBF5FA), onBackground = Color(0xFF3C2D43), surface = Color(0xFFFFFBFF), onSurface = Color(0xFF3C2D43),
+    surfaceVariant = Color(0xFFEFE3F0), onSurfaceVariant = Color(0xFF66556E),
+    outline = Color(0xFF826C8B), outlineVariant = Color(0xFFE5D4E7), surfaceTint = Color(0xFF674A82),
+).withSurfaceRoles(dark = false)
+
+private val PastelDark = darkColorScheme(
+    primary = Color(0xFFDFB9F4), onPrimary = Color(0xFF402450), primaryContainer = Color(0xFF5B386D), onPrimaryContainer = Color(0xFFF4DEFF),
+    secondary = Color(0xFFD2B7DE), onSecondary = Color(0xFF3E2A4B), secondaryContainer = Color(0xFF594062), onSecondaryContainer = Color(0xFFEEDFF6),
+    tertiary = Color(0xFFE3B7E8), onTertiary = Color(0xFF48234D), tertiaryContainer = Color(0xFF623868), onTertiaryContainer = Color(0xFFF5DCF6),
+    background = Color(0xFF211923), onBackground = Color(0xFFF4E7F4), surface = Color(0xFF2D2330), onSurface = Color(0xFFF4E7F4),
+    surfaceVariant = Color(0xFF49394D), onSurfaceVariant = Color(0xFFD8C4DC),
+    outline = Color(0xFFA491A9), outlineVariant = Color(0xFF59465E), surfaceTint = Color(0xFFDFB9F4),
+).withSurfaceRoles(dark = true)
+
+private val NightLight = lightColorScheme(
+    primary = Color(0xFF2B6480), onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFD3EBF8), onPrimaryContainer = Color(0xFF143B50),
+    secondary = Color(0xFF45667A), onSecondary = Color(0xFFFFFFFF), secondaryContainer = Color(0xFFD7E9F5), onSecondaryContainer = Color(0xFF1D374A),
+    tertiary = Color(0xFF376D77), onTertiary = Color(0xFFFFFFFF), tertiaryContainer = Color(0xFFD1ECF0), onTertiaryContainer = Color(0xFF163D44),
+    background = Color(0xFFEEF5F8), onBackground = Color(0xFF243A47), surface = Color(0xFFF8FCFE), onSurface = Color(0xFF243A47),
+    surfaceVariant = Color(0xFFDDEAF0), onSurfaceVariant = Color(0xFF486471),
+    outline = Color(0xFF65818F), outlineVariant = Color(0xFFCFDFE7), surfaceTint = Color(0xFF2B6480),
+).withSurfaceRoles(dark = false)
+
+private val NightDark = darkColorScheme(
+    primary = Color(0xFF80BFCF), onPrimary = Color(0xFF103943), primaryContainer = Color(0xFF23515D), onPrimaryContainer = Color(0xFFC3E9F2),
+    secondary = Color(0xFFA9C8D7), onSecondary = Color(0xFF233B49), secondaryContainer = Color(0xFF385564), onSecondaryContainer = Color(0xFFD7E9F5),
+    tertiary = Color(0xFF8ACDD2), onTertiary = Color(0xFF0C3940), tertiaryContainer = Color(0xFF24535A), onTertiaryContainer = Color(0xFFD1ECF0),
+    background = Color(0xFF101D24), onBackground = Color(0xFFDBECF2), surface = Color(0xFF172830), onSurface = Color(0xFFDBECF2),
+    surfaceVariant = Color(0xFF2B414C), onSurfaceVariant = Color(0xFFB8CDD6),
+    outline = Color(0xFF829EA8), outlineVariant = Color(0xFF3A5662), surfaceTint = Color(0xFF80BFCF),
+).withSurfaceRoles(dark = true)
+
+private fun textStyle(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = line.sp,
 )
 
 private val NpuTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 32.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.6).sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.2).sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.2.sp
-    )
+    displayLarge = textStyle(57, 64, FontWeight.SemiBold),
+    displayMedium = textStyle(45, 52, FontWeight.SemiBold),
+    displaySmall = textStyle(32, 38, FontWeight.SemiBold),
+    headlineLarge = textStyle(32, 40, FontWeight.SemiBold),
+    headlineMedium = textStyle(28, 36, FontWeight.SemiBold),
+    headlineSmall = textStyle(24, 32, FontWeight.SemiBold),
+    titleLarge = textStyle(22, 28, FontWeight.SemiBold),
+    titleMedium = textStyle(16, 22, FontWeight.SemiBold),
+    titleSmall = textStyle(14, 20, FontWeight.SemiBold),
+    bodyLarge = textStyle(16, 24),
+    bodyMedium = textStyle(14, 20),
+    bodySmall = textStyle(12, 18),
+    labelLarge = textStyle(14, 20, FontWeight.Medium),
+    labelMedium = textStyle(12, 16, FontWeight.Medium),
+    labelSmall = textStyle(11, 16, FontWeight.Medium),
 )
 
-internal fun themeColorScheme(style: ThemeStyle, dark: Boolean): ColorScheme = brandColorScheme(style, dark) ?: when {
-    dark -> DarkColorScheme.copy(
-        primary = Color(0xFF80BFCF), secondary = Color(0xFFB7C4EF),
-        background = Color(0xFF111B2C), surface = Color(0xFF182437),
-        onSurface = Color(0xFFE3EDF8), onBackground = Color(0xFFE3EDF8),
-        surfaceVariant = Color(0xFF26384D), outlineVariant = Color(0xFF34485F)
-    )
-    style == ThemeStyle.PASTEL -> LightColorScheme.copy(
-        primary = Color(0xFF674A82), primaryContainer = Color(0xFFE4D9FC),
-        background = Color(0xFFFFF9FD), surface = Color(0xFFFFFBFF), secondaryContainer = Color(0xFFCDEEE9)
-    )
-    else -> LightColorScheme.copy(
-        primary = Color(0xFF4D6CFA), onPrimaryContainer = Color(0xFF1E3150),
-        primaryContainer = Color(0xFFDFE6FF), background = Color(0xFFF4F7FB),
-        surface = Color(0xFFFCFDFF), onBackground = Color(0xFF1E3150),
-        onSurface = Color(0xFF1E3150), outlineVariant = Color(0xFFDCE4EF)
-    )
-}
+internal val TextStyle.tabularNumbers: TextStyle
+    get() = copy(fontFeatureSettings = "tnum")
+
+internal fun themeColorScheme(style: ThemeStyle, dark: Boolean): ColorScheme =
+    brandColorScheme(style, dark) ?: when (style) {
+        ThemeStyle.PASTEL -> if (dark) PastelDark else PastelLight
+        ThemeStyle.NIGHT -> if (dark) NightDark else NightLight
+        else -> if (dark) PaperDark else PaperLight
+    }
 
 @Composable
 fun NpuCourseTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     themeStyle: ThemeStyle = ThemeStyle.PAPER,
     dynamicColor: Boolean = false,
+    backgroundTexture: BackgroundTexture = BackgroundTexture.SOFT_GLOW,
+    customAccentColor: Long = 0L,
+    cardCornerRadiusDp: Int = 14,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -157,12 +142,17 @@ fun NpuCourseTheme(
     }
 
     val context = LocalContext.current
-    val colorScheme = when {
+    val baseScheme = when {
+        themeMode == ThemeMode.AMOLED -> themeColorScheme(themeStyle, dark = true)
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        themeMode == ThemeMode.AMOLED && themeStyle in listOf(ThemeStyle.PAPER, ThemeStyle.PASTEL, ThemeStyle.NIGHT) -> AmoledColorScheme
         else -> themeColorScheme(themeStyle, isDark)
+    }
+    val accentedScheme = if (!dynamicColor && customAccentColor != 0L) {
+        baseScheme.withAccentColor(customAccentColor, isDark)
+    } else {
+        baseScheme
     }
 
     val view = LocalView.current
@@ -177,14 +167,16 @@ fun NpuCourseTheme(
         }
     }
 
-    val finalScheme = if (themeMode == ThemeMode.AMOLED) colorScheme.copy(
-        background = AmoledBackground, surface = AmoledSurface
-    ) else colorScheme
-    CompositionLocalProvider(LocalThemeStyle provides themeStyle) {
+    val finalScheme = if (themeMode == ThemeMode.AMOLED) amoledColorScheme(accentedScheme) else accentedScheme
+    CompositionLocalProvider(
+        LocalThemeStyle provides themeStyle,
+        LocalBackgroundTexture provides backgroundTexture,
+        LocalSemanticColors provides semanticColors(isDark),
+    ) {
         MaterialTheme(
             colorScheme = finalScheme,
-            typography = brandTypography(themeStyle, NpuTypography),
-            shapes = brandShapes(themeStyle),
+            typography = NpuTypography,
+            shapes = brandShapes(cardCornerRadiusDp),
             content = content
         )
     }

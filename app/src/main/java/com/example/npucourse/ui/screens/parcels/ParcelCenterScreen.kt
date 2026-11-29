@@ -1,6 +1,13 @@
 package com.example.npucourse.ui.screens.parcels
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.Alignment
+import com.example.npucourse.domain.campus.pickupGroups
+import com.example.npucourse.domain.campus.pickupStation
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.npucourse.data.local.entity.ParcelEntity
 import com.example.npucourse.domain.campus.PickupNotice
 import com.example.npucourse.domain.campus.PickupNoticeParser
@@ -64,6 +70,13 @@ fun ParcelCenterScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
+    val settingsRepo = remember(context) { com.example.npucourse.data.preferences.SettingsRepository(context) }
+    val appSettings by settingsRepo.settingsFlow.collectAsState(initial = null)
+    val recentParcelsForDedup by androidx.compose.runtime.produceState(emptyList<com.example.npucourse.data.local.entity.ParcelEntity>(), state.parcels) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            viewModel.aggregation.recentParcelsForClipboardDedup()
+        }
+    }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -78,6 +91,11 @@ fun ParcelCenterScreen(
     }
     val pickups = remember(state.parcels) { state.actionable }
     val others = remember(state.parcels) { state.others }
+    var grouped by rememberSaveable { mutableStateOf(true) }
+    var selectedStation by rememberSaveable { mutableStateOf<String?>(null) }
+    val stations = remember(pickups) { pickups.map(::pickupStation).distinct().sorted() }
+    val effectiveStation = selectedStation?.takeIf { it in stations }
+    val pickupRows = remember(pickups, grouped, effectiveStation) { pickupGroups(pickups, grouped, effectiveStation) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -94,9 +112,17 @@ fun ParcelCenterScreen(
         }
     ) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item {
+                PickupClipboardBanner(
+                    enabled = appSettings?.clipboardPickupAutoDetect == true,
+                    existingParcels = recentParcelsForDedup,
+                ) { notices, markDismissed ->
+                    viewModel.addClipboardPickups(notices, onDismissed = markDismissed) { showMessage("已添加取件信息") }
+                }
+            }
             item { TaobaoIdentityButton(::showMessage) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -113,10 +139,12 @@ fun ParcelCenterScreen(
                     TextButton(onClick = { showOfficial = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("官方取件入口")
                     }
-                    if (!state.bound && !state.busy) {
-                        TextButton(onClick = onOpenBind, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Text("登录淘宝")
-                        }
+                    TextButton(onClick = onOpenBind, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(when {
+                            state.bound -> "淘宝已绑定 · 管理"
+                            state.busy -> "淘宝状态核验中"
+                            else -> "淘宝未绑定 · 登录"
+                        })
                     }
                 }
             }
@@ -149,25 +177,43 @@ fun ParcelCenterScreen(
                     Text(emptyText, Modifier.padding(vertical = 12.dp))
                 }
             }
-            items(pickups, key = { it.id }) { parcel ->
-                ParcelCard(
-                    parcel = parcel,
-                    pending = true,
-                    onCopy = {
-                        parcel.pickupCode?.takeIf(String::isNotBlank)?.let {
-                            clipboard.setText(AnnotatedString(it))
-                            showMessage("已复制取件码")
+            if (pickups.isNotEmpty()) {
+                item {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(grouped, { grouped = true }, label = { Text("按站点分组") })
+                        FilterChip(!grouped, { grouped = false }, label = { Text("按取件码升序") })
+                    }
+                    if (stations.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(effectiveStation == null, { selectedStation = null }, label = { Text("全部站点") })
+                        stations.forEach { station ->
+                            FilterChip(effectiveStation == station, { selectedStation = station }, label = { Text(station) })
                         }
-                    },
-                    onPicked = { viewModel.markPicked(parcel.id) },
-                )
+                    }
+                }
+                for ((station, parcels) in pickupRows) {
+                    if (station != null) item { Text(station, style = MaterialTheme.typography.titleSmall) }
+                    items(parcels, key = { it.id }) { parcel ->
+                        ParcelCard(
+                            parcel = parcel,
+                            pending = true,
+                            onCopy = {
+                                parcel.pickupCode?.takeIf(String::isNotBlank)?.let {
+                                    clipboard.setText(AnnotatedString(it))
+                                    showMessage("已复制取件码")
+                                }
+                            },
+                            onDetail = { viewModel.showDetail(parcel.id) },
+                            onPicked = { scope.launch { markPickedWithUndo(viewModel.aggregation, parcel.id, snackbar) } },
+                        )
+                    }
+                }
             }
             if (others.isNotEmpty()) {
                 item {
                     Text("运输中与历史", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 }
                 items(others, key = { it.id }) { parcel ->
-                    ParcelCard(parcel, pending = false, onCopy = {}, onPicked = {})
+                    ParcelCard(parcel, pending = false, onCopy = {}, onPicked = {}, onDetail = { viewModel.showDetail(parcel.id) })
                 }
             }
             item {
@@ -183,6 +229,8 @@ fun ParcelCenterScreen(
             }
         }
     }
+
+    state.detailId?.let { id -> ParcelDetailsSheet(id, viewModel.aggregation) { viewModel.showDetail(null) } }
 
     if (state.showImportOptions) {
         var input by rememberSaveable { mutableStateOf("") }
@@ -229,7 +277,7 @@ fun ParcelCenterScreen(
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.recordManual(number) { entity ->
-                        if (entity != null) viewModel.showManualEntry(false)
+                        if (entity != null) { viewModel.showManualEntry(false); viewModel.showDetail(entity.id) }
                         showMessage(if (entity != null) "已保存运单号" else "请检查运单号")
                     }
                 }, enabled = number.isNotBlank()) { Text("保存") }
@@ -252,7 +300,7 @@ internal fun TaobaoIdentityButton(showMessage: (String?) -> Unit) {
     Button(
         onClick = { showMessage(ParcelServiceLinks.taobaoIdentity(context)) },
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-    ) { Text("出示淘宝身份码") }
+    ) { Text("出示驿站身份码") }
 }
 
 @Composable
@@ -281,32 +329,30 @@ fun OfficialPickupDialog(onDismiss: () -> Unit, showMessage: (String?) -> Unit) 
 }
 
 @Composable
-private fun ParcelCard(parcel: ParcelEntity, pending: Boolean, onCopy: () -> Unit, onPicked: () -> Unit) {
-    val copyable = pending && !parcel.pickupCode.isNullOrBlank()
-    val pickupCode = parcel.pickupCode?.takeIf(String::isNotBlank)
-    val copyModifier = if (copyable) Modifier.clickable(onClickLabel = "复制取件码", onClick = onCopy) else Modifier
-    Card(Modifier.fillMaxWidth().then(copyModifier)) {
+private fun ParcelCard(parcel: ParcelEntity, pending: Boolean, onCopy: () -> Unit, onPicked: () -> Unit, onDetail: () -> Unit) {
+    val code = parcel.pickupCode?.takeIf(String::isNotBlank)
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                pickupCode ?: parcel.trackingNumber?.let { maskTracking(it) } ?: parcel.status,
-                style = MaterialTheme.typography.headlineSmall,
-                fontSize = if (pending) 32.sp else 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            val details = listOfNotNull(
-                parcel.stationName,
-                parcel.lockerNumber?.let { "${it}号柜" },
-                parcel.compartmentNumber?.let { "${it}格口" },
-                parcel.carrierName.ifBlank { null },
-                parcel.status.takeUnless { pending }
-            )
-            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable(
+                    onClickLabel = if (pending && code != null) "复制取件码" else "查看包裹详情",
+                    onClick = if (pending && code != null) onCopy else onDetail
+                )) {
+                    Text(code ?: parcel.trackingNumber?.let(::maskTracking) ?: parcel.status,
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    val details = listOfNotNull(
+                        parcel.stationName, parcel.lockerNumber?.let { "${it}号柜" },
+                        parcel.compartmentNumber?.let { "${it}格口" }, parcel.carrierName.ifBlank { null },
+                        parcel.status.takeUnless { pending }, "已归档".takeIf { parcel.isArchived },
+                    )
+                    if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = onDetail) { Text("详情") }
+            }
             if (pending) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (copyable) {
-                        TextButton(onClick = onCopy, modifier = Modifier.heightIn(min = 48.dp)) { Text("复制取件码") }
-                    }
-                    TextButton(onClick = onPicked, modifier = Modifier.heightIn(min = 48.dp)) { Text("标记已取") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (code != null) FilledTonalButton(onClick = onCopy) { Text("复制取件码") }
+                    TextButton(onClick = onPicked) { Text("标记已取") }
                 }
             }
         }

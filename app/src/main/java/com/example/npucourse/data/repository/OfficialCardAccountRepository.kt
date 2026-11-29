@@ -1,5 +1,7 @@
 package com.example.npucourse.data.repository
 
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import android.webkit.WebView
 import com.example.npucourse.domain.campuslife.ECardJson
 import com.example.npucourse.domain.campuslife.ECardAccount
@@ -8,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.json.JSONTokener
 import kotlin.coroutines.resume
@@ -30,20 +31,16 @@ class OfficialCardAccountRepository {
 
     /** 校园卡余额 + 最近流水 + 充值 SSO 链接。 */
     suspend fun cardAccount(view: WebView): ECardAccount = ECardJson.parseECard(
-        portalApi(view, "personalData/getMyECard")
+        portalApi(view, "/portal-api/v2/personalData/getMyECard")
     )
 
     /** 网费余额 + 套餐 + 自助服务 SSO 链接。 */
     suspend fun networkFee(view: WebView): NetworkFeeAccount = ECardJson.parseNetworkFee(
-        portalApi(view, "personalData/getNetworkFeeInfo")
+        portalApi(view, "/portal-api/v2/personalData/getNetworkFeeInfo")
     )
 
     /** 门户 WebView 是否就绪（已登录 ecampus）。 */
-    fun isPortalReady(url: String?): Boolean = runCatching {
-        val uri = java.net.URI(url.orEmpty())
-        uri.scheme == "https" && uri.host == "ecampus.nwpu.edu.cn" &&
-            uri.port in listOf(-1, 443) && uri.userInfo == null
-    }.getOrDefault(false)
+    fun isPortalReady(url: String?): Boolean = NwpuWebVpnRouter.host(url) == "ecampus.nwpu.edu.cn"
 
     /** 从页面 Vuex 取门户 JWT。 */
     suspend fun portalToken(view: WebView): String? = withContext(Dispatchers.Main) {
@@ -51,6 +48,7 @@ class OfficialCardAccountRepository {
             view,
             """
             (()=>{
+              if(!${NwpuWebVpnRouter.originGuard("ecampus.nwpu.edu.cn")})return '';
               try{
                 const v=JSON.parse(localStorage.getItem('vuex')||'{}');
                 if(v.user&&v.user.token)return v.user.token;
@@ -62,38 +60,45 @@ class OfficialCardAccountRepository {
         raw.ifBlank { null }
     }
 
-    private suspend fun portalApi(view: WebView, path: String): String {
+    internal suspend fun portalApi(
+        view: WebView, path: String, params: Map<String, String> = emptyMap(), method: String = "GET",
+    ): String = withContext(Dispatchers.Main.immediate) {
+        require(path.matches(Regex("/portal-api/v[123]/[A-Za-z0-9/]+")) && method in setOf("GET", "POST"))
+        val query = params.entries.joinToString("&") { (key, value) ->
+            java.net.URLEncoder.encode(key, "UTF-8") + "=" + java.net.URLEncoder.encode(value, "UTF-8")
+        }
+        val url = if (query.isEmpty()) path else "$path?$query"
         check(isPortalReady(view.url)) { "请先在应用内打开翱翔门户并完成登录" }
         val key = "__npuPortal_" + java.util.UUID.randomUUID().toString().replace("-", "")
         val script = """
             (function(){
-              if(location.origin!=='https://ecampus.nwpu.edu.cn')return 'blocked';
+              if(!${NwpuWebVpnRouter.originGuard("ecampus.nwpu.edu.cn")})return 'blocked';
               var token='';
               try{var v=JSON.parse(localStorage.getItem('vuex')||'{}');token=(v.user&&v.user.token)||'';}catch(e){}
               if(!token)return 'no-token';
-              var slot=window['$key']={result:null};
-              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
-              fetch('/portal-api/v2/$path',{method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',
+              var controller=new AbortController();
+              var slot=window['$key']={result:null,controller:controller};
+              var timer=setTimeout(function(){controller.abort();},${CampusNetworkAdvisor.API_MILLIS - 500});
+              fetch(${JSONObject.quote(url)},{method:'$method',signal:controller.signal,credentials:'same-origin',mode:'same-origin',redirect:'error',
                 headers:{'X-Requested-With':'XMLHttpRequest','X-Id-Token':token,'X-Device-Info':'PC','X-Terminal-Info':'PC'}})
-                .then(function(r){r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
-                .catch(function(){slot.result={status:0};clearTimeout(timer);});
+                .then(function(r){return r.text().then(function(t){slot.result=(r.status===200)?{status:200,raw:t}:{status:r.status};clearTimeout(timer);});})
+                .catch(function(e){slot.result={status:0,err:String(e&&e.message||e||'network')};clearTimeout(timer);});
               return 'started';
             })()
             """.trimIndent()
-        var start = evaluate(view, script)
-        // 门户登录跳转完成后，应用脚本可能还没将令牌写入 Vuex 存储。
-        if (start == "no-token") {
-            start = kotlinx.coroutines.withTimeoutOrNull(4_000) {
-                while (start == "no-token") {
-                    delay(200)
-                    start = evaluate(view, script)
-                }
-                start
-            } ?: throw SessionRequiredException()
-        }
-        check(start == "started") { "门户页面尚未就绪，请先打开翱翔门户完成登录" }
         try {
-            return withTimeout(12_000) {
+            kotlinx.coroutines.withTimeoutOrNull(CampusNetworkAdvisor.API_MILLIS) {
+                var start = evaluate(view, script)
+                if (start == "no-token") {
+                    start = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                        while (start == "no-token") {
+                            delay(200)
+                            start = evaluate(view, script)
+                        }
+                        start
+                    } ?: throw SessionRequiredException()
+                }
+                check(start == "started") { "门户页面尚未就绪，请先打开翱翔门户完成登录" }
                 while (true) {
                     // ES5：老版本 WebView 不支持可选链
                     val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
@@ -103,20 +108,18 @@ class OfficialCardAccountRepository {
                         if (status == 401 || status == 403) throw SessionRequiredException()
                         check(status == 200) {
                             when (status) {
-                                0 -> "门户没有响应：可能登录已过期，请重新登录翱翔门户"
-                                else -> "门户服务暂时无法响应（状态 $status）"
+                                0 -> "门户请求未完成（${reply.optString("err", "network").take(80)}），请检查网络或重新登录"
+                                else -> CampusNetworkAdvisor.http(status)
                             }
                         }
-                        return@withTimeout reply.getString("raw")
+                        return@withTimeoutOrNull reply.getString("raw")
                     }
                     delay(120)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
-            }
-        } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
-            throw IllegalStateException("门户响应超时，请检查网络后重试")
+            } ?: error("门户响应超时，请检查网络后重试")
         } finally {
-            view.evaluateJavascript("delete window['$key'];", null)
+            if (!com.example.npucourse.data.auth.NwpuWebViewPool.isDiscarded(view)) view.evaluateJavascript("if(window['$key'])window['$key'].controller.abort(); delete window['$key'];", null)
         }
     }
 

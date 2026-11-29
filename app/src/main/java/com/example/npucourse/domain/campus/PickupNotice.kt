@@ -116,3 +116,14 @@ object PickupNoticeParser {
         Comparator<ParcelEntity> { a, b -> comparePickupCodes(a.pickupCode, b.pickupCode) }
             .thenByDescending { it.arrivedAtMillis }.thenBy { it.id }
 }
+
+
+internal fun pickupGroups(parcels: List<ParcelEntity>, grouped: Boolean, station: String?): Map<String?, List<ParcelEntity>> {
+    val sorted = parcels.filter { station == null || pickupStation(it) == station }
+        .sortedWith(PickupNoticeParser.pickupOrder)
+    if (!grouped) return mapOf(null to sorted)
+    return sorted.groupBy(::pickupStation).toSortedMap()
+}
+
+internal fun pickupStation(parcel: ParcelEntity): String =
+    parcel.stationName?.trim()?.takeIf(String::isNotEmpty) ?: "未填写站点"

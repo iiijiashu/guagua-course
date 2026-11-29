@@ -31,6 +31,9 @@ import com.example.npucourse.data.auth.NwpuCredentialStore
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.auth.NwpuSmsFormBridge
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.json.JSONObject
 
 @Composable
@@ -111,29 +114,42 @@ fun NwpuNativeLoginPanel(
         val loginUrl = browser.url.orEmpty()
         val isLogin = if (network) NwpuAuthPolicy.isNetworkPasswordPage(loginUrl) else NwpuAuthPolicy.isCasPasswordPage(loginUrl)
         if (!isLogin) return@LaunchedEffect
-        var active = true
-        try {
-            while (browser.url == loginUrl) {
-                val probe = if (network) {
-                    """!!(document.getElementById('login-form') && (document.getElementById('public') || {}).value &&
-                        document.getElementById('public').value.indexOf('BEGIN PUBLIC KEY') >= 0 &&
-                        window.JSEncrypt && window.jQuery && document.querySelector('script[src="/js/login-security.js"]'))"""
-                } else {
-                    "(window.__npucourseLoginGuard || {}).state || ''"
-                }
-                browser.evaluateJavascript(probe) {
-                    if (active && attached && currentBrowser === browser && browser.url == loginUrl) {
-                        readyUrl = if (it == "true" || it == "\"ready\"") loginUrl else null
-                        guardFailed = it == "\"failed\""
+        val probe = if (network) {
+            """!!(document.getElementById('login-form') && (document.getElementById('public') || {}).value &&
+                document.getElementById('public').value.indexOf('BEGIN PUBLIC KEY') >= 0 &&
+                window.JSEncrypt && window.jQuery && document.querySelector('script[src="/js/login-security.js"]'))"""
+        } else {
+            "(window.__npucourseLoginGuard || {}).state || ''"
+        }
+        val result = withTimeoutOrNull(8_000) {
+            while (attached && currentBrowser === browser && browser.url == loginUrl) {
+                val response = suspendCancellableCoroutine<String?> { continuation ->
+                    browser.evaluateJavascript(probe) {
+                        if (continuation.isActive) continuation.resume(it)
                     }
                 }
-                delay(300)
+                if (response == "true" || response == "\"ready\"" || response == "\"failed\"") return@withTimeoutOrNull response
+                delay(350)
             }
-        } finally {
-            active = false
+            null
+        }
+        if (attached && currentBrowser === browser && browser.url == loginUrl) {
+            readyUrl = if (result == "true" || result == "\"ready\"") loginUrl else null
+            guardFailed = readyUrl == null
         }
     }
     if (!visible) return
+    val currentUrl = browser?.url.orEmpty()
+    val nativePage = if (network) NwpuAuthPolicy.isNetworkPasswordPage(currentUrl) else NwpuAuthPolicy.isCasPasswordPage(currentUrl)
+    val openVerification = onVerificationRequested
+    if (!loading && openVerification != null && !nativePage && NwpuAuthPolicy.isOfficialPage(currentUrl)) {
+        NwpuAuthPanelCard {
+            Text("学校要求继续验证", style = MaterialTheme.typography.titleMedium)
+            Text("请在学校页面按提示完成登录或安全验证。")
+            Button(onClick = openVerification, modifier = Modifier.fillMaxWidth()) { Text("打开学校验证页") }
+        }
+        return
+    }
     if (smsMode && !network) {
         val openOfficialSms = onSmsRequested ?: onVerificationRequested
         NwpuSmsLoginPanel(
@@ -309,7 +325,7 @@ fun NwpuNativeLoginPanel(
 
 @Composable
 internal fun NwpuAuthPanelCard(content: @Composable ColumnScope.() -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.TopCenter) {
         OutlinedCard(Modifier.widthIn(max = 480.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large) {
             Column(
                 Modifier.fillMaxWidth().padding(20.dp),

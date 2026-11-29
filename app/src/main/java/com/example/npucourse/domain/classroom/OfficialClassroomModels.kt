@@ -19,6 +19,7 @@ import kotlinx.serialization.json.*
 }
 @Serializable data class OfficialClassroomRoom(val id: Long, val name: String, val campusId: Long, val buildingId: Long, val capacity: Int?)
 @Serializable data class OfficialClassroomSnapshot(val query: OfficialClassroomQuery, val fetchedAt: Long, val freeRooms: List<OfficialClassroomRoom>, val catalogCount: Int) {
+    internal val freeRoomIds: Set<Long> by lazy { freeRooms.map(OfficialClassroomRoom::id).toSet() }
     fun matches(query: OfficialClassroomQuery) = this.query == query && freeRooms.all { it.campusId == query.campusId && it.buildingId == query.buildingId }
     fun isFresh(now: Long) = now >= fetchedAt && now - fetchedAt <= 15 * 60 * 1000
 }

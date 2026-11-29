@@ -1,7 +1,6 @@
 package com.example.npucourse.ui.screens.campus
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -36,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import com.example.npucourse.data.preferences.BusDayPreferences
 import com.example.npucourse.domain.campus.BusDayType
 import com.example.npucourse.domain.campus.BusDirection
 import com.example.npucourse.domain.campus.NpuBusSchedule
@@ -61,7 +62,9 @@ fun BusScheduleScreen(onBack: () -> Unit, onOpenBusBooking: () -> Unit = {}) {
         }
     }
     // “今天是法定节假日”修正：默认按星期判断，节假日由用户手动切换。
-    var dayTypeOverride by remember { mutableStateOf<BusDayType?>(null) }
+    val preferences = remember(context) { BusDayPreferences(context) }
+    val date = now.toLocalDate()
+    var dayTypeOverride by remember(date) { mutableStateOf(preferences.override(date)) }
     val todayType = dayTypeOverride ?: NpuBusSchedule.defaultDayTypeOf(now.toLocalDate())
 
     Scaffold(
@@ -89,22 +92,25 @@ fun BusScheduleScreen(onBack: () -> Unit, onOpenBusBooking: () -> Unit = {}) {
                     BusDayType.entries.forEach { type ->
                         FilterChip(
                             selected = todayType == type,
-                            onClick = { dayTypeOverride = type },
+                            onClick = { dayTypeOverride = type; preferences.set(date, type) },
                             label = { Text(type.label) }
                         )
                     }
                 }
                 Text(
-                    "法定节假日请切换到「周末及节假日」，切换后倒计时一并按其班次计算。",
+                    if (dayTypeOverride == null) "按星期判定 · 节假日或调休可手动校准" else "按 ${date} 的手动设置",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (dayTypeOverride != null) item {
+                TextButton(onClick = { dayTypeOverride = null; preferences.set(date, null) }) { Text("恢复按星期判定") }
             }
             item { TimetableCard(now, todayType) }
             item { NotesCard(onOpenBusBooking) }
             item {
                 TextButton(onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(NpuBusSchedule.SOURCE_URL)))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, NpuBusSchedule.SOURCE_URL.toUri()))
                 }) { Text("查看官方公告（${NpuBusSchedule.SOURCE_URL}）") }
             }
         }

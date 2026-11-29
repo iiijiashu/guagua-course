@@ -31,6 +31,57 @@ class NwpuExamImportTest {
         assertEquals("", result.exams.single().room)
         assertEquals("09:00", result.exams.single().startTime)
     }
+    @Test fun combinedTimeAcceptsWeekdaysAndExplicitChineseAndDottedDates() {
+        for (time in listOf(
+            "2026-12-20(周日) 08:30-10:30",
+            "2026-12-20（星期日） 08:30~10:30",
+            "2026-12-20 周日 08:30-10:30",
+            "2026年12月20日 08:30-10:30",
+            "2026.12.20 08:30-10:30",
+        )) {
+            val result = parse(time)
+            assertTrue(time, result.issues.isEmpty())
+            val exam = result.exams.single()
+            assertEquals("2026-12-20", exam.examDate)
+            assertEquals("08:30", exam.startTime)
+            assertEquals("10:30", exam.endTime)
+        }
+        for (time in listOf(
+            "2026年2月30日 08:30-10:30",
+            "2026.2.29 08:30-10:30",
+            "12月20日 08:30-10:30",
+            "2026-12-20（周日） 08:30",
+            "2026-12-20(周日) 08:70-10:30",
+        )) {
+            val result = parse(time)
+            assertTrue(time, result.exams.isEmpty())
+            assertTrue(time, result.issues.isNotEmpty())
+            assertFalse(result.emptyVerified)
+        }
+    }
+    @Test fun publishedHeaderAliasesPreserveCourseRoomAndSeat() {
+        val result = NwpuExamTableParser.parse(listOf(listOf(
+            listOf("考试课程名称", "时间安排", "考场教室", "考场座位号"),
+            listOf("高等数学", "2026.12.20 08:30-10:30", "长安 A101", "12"),
+        )), 7)
+        assertTrue(result.issues.isEmpty())
+        val exam = result.exams.single()
+        assertEquals("高等数学", exam.courseName)
+        assertEquals("长安 A101", exam.room)
+        assertEquals("12", exam.seatNumber)
+    }
+    @Test fun readinessAndExtractionAcceptCurlyQuotedEmptyMarker() {
+        val patternSource = Regex("""/暂无[^/]+/(?=\.test)""")
+        for (script in listOf(NwpuExamWebExtractor.READY_SCRIPT, NwpuExamWebExtractor.SCRIPT)) {
+            val pattern = patternSource.find(script)?.value ?: error("Missing empty state pattern")
+            val marker = Regex(pattern.removeSurrounding("/"))
+            assertTrue(script.contains("rows.some(emptyMarker)"))
+            for (text in listOf("暂无未结束考试安排", "暂无\"未结束\"的考试安排", "暂无 “未结束” 的考试安排。")) {
+                assertTrue(text, marker.containsMatchIn(text.replace(Regex("""\s+"""), "")))
+            }
+            assertFalse(marker.containsMatchIn("暂无已结束的考试安排"))
+        }
+    }
     @Test fun twoMatchingTablesRequireUserToNarrowPage() {
         val table = listOf(header, listOf("数学", "2026-06-25 09:00-11:00", "A101", "12"))
         assertTrue(NwpuExamTableParser.parse(listOf(table, table), 7).exams.isEmpty())
@@ -76,6 +127,17 @@ class NwpuExamImportTest {
         assertEquals("", result.exams.single().seatNumber)
     }
 
+    @Test fun hiddenUnfinishedExamKeepsExistingRecordAndImportsVisibleExam() {
+        val visible = official().copy(courseName = "A")
+        val hidden = official(visible = false).copy(courseName = "B")
+        val parsed = NwpuExamTableParser.parseOfficialArrange(listOf(visible, hidden), 7, false)
+        val storedB = parsed.exams.single().copy(id = 3, courseName = "B")
+        assertFalse(parsed.completeSnapshot)
+        val plan = NwpuExamImportPlanner.plan(listOf(storedB), parsed, 7, java.time.LocalDateTime.of(2026, 9, 1, 0, 0))
+        assertEquals("A", plan.cleanToInsert.single().courseName)
+        assertTrue(plan.missingOfficial.isEmpty())
+    }
+
     @Test fun exactEmptyMarkerWithHiddenHistoryIsSuccessfulWithoutUpsertsOrDeletion() {
         val result = NwpuExamTableParser.parseOfficialArrange(listOf(official(visible = false, finished = true)), 7, true)
         assertTrue(result.emptyVerified)
@@ -94,6 +156,9 @@ class NwpuExamImportTest {
         val hiddenOnly = NwpuExamTableParser.parseOfficialArrange(listOf(official(visible = false)), 7, false)
         assertTrue(hiddenOnly.exams.isEmpty())
         assertFalse(hiddenOnly.emptyVerified)
+        val historyOnly = NwpuExamTableParser.parseOfficialArrange(listOf(official(finished = true)), 7, false)
+        assertFalse(historyOnly.emptyVerified)
+        assertTrue(historyOnly.issues.isNotEmpty())
     }
 
     @Test fun malformedVisibleExamAndContradictoryEmptyStateCannotSucceed() {

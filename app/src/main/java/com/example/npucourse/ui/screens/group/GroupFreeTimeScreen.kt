@@ -24,6 +24,10 @@ import com.example.npucourse.data.repository.CourseRepository
 import com.example.npucourse.data.repository.CourseOverrideRepository
 import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.domain.group.*
+import com.example.npucourse.domain.model.Semester
+import com.example.npucourse.domain.schedule.CourseOccurrenceResolver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,6 +91,29 @@ class GroupFreeTimeViewModel(
         snapshot=api.snapshot(membership.groupId)
         message="已同步当前学期忙碌时段"
     }
+    internal suspend fun localWeek(name: String): Pair<Semester, LocalWeekAvailability> = withContext(Dispatchers.IO) {
+        val semester = requireNotNull(semesterRepository.getCurrentSemesterSync()) { "请先设置当前学期" }
+        val courses = courseRepository.getCoursesBySemesterSync(semester.id)
+        require(courses.isNotEmpty()) { "请先导入课表，再分享忙闲口令" }
+        val overrides = courseOverrideRepository.getOverridesBySemesterSync(semester.id)
+        val monday = mondayOf(LocalDate.now(GroupAvailability.zone))
+        require((0..6).any { CourseOccurrenceResolver.weekFor(semester, monday.plusDays(it.toLong()), GroupAvailability.zone) != null }) {
+            "当前学期不覆盖本周，请检查学期日期"
+        }
+        val busy = (0..6).flatMap { day ->
+            val date = monday.plusDays(day.toLong())
+            if (CourseOccurrenceResolver.weekFor(semester, date, GroupAvailability.zone) == null) {
+                return@flatMap listOf(LocalBusyTime(day, 0, 1440))
+            }
+            val result = CourseOccurrenceResolver.forDate(semester, courses, overrides, date, GroupAvailability.zone)
+            require(result.issues.isEmpty()) { "课表存在无效调课或节次，请先修正" }
+            result.occurrences.map { occurrence ->
+                val span = requireNotNull(occurrence.timeRange(semester, date)) { "课程时间无效" }
+                LocalBusyTime(day, span.startMinutes, span.endMinutes)
+            }
+        }
+        semester to LocalFreeTimeCodec.week(monday, name, busy)
+    }
     fun refresh() = run { reload() }
     fun select(groupId: String) = run { invite=null;reload(groupId) }
     fun create(name: String) = run {
@@ -109,7 +136,7 @@ class GroupFreeTimeViewModel(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GroupFreeTimeScreen(viewModel: GroupFreeTimeViewModel,onBack: () -> Unit) {
+fun GroupFreeTimeScreen(viewModel: GroupFreeTimeViewModel, onBack: () -> Unit, onOpenRooms: () -> Unit = {}) {
     var name by remember { mutableStateOf("同学") }
     var showJoinForm by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
@@ -128,6 +155,7 @@ fun GroupFreeTimeScreen(viewModel: GroupFreeTimeViewModel,onBack: () -> Unit) {
     fun time(value: Long) = format.format(Instant.ofEpochMilli(value))
     Scaffold(topBar={ TopAppBar(title={Text("共同空闲")},navigationIcon={IconButton(onClick=onBack){Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回")}}) }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            item { LocalFreeTimePanel(viewModel, onOpenRooms) }
             item { Text("仅共享课表忙闲和昵称，学校登录信息留在本机。",style=MaterialTheme.typography.bodySmall) }
             if(!viewModel.available) {
                 item { Text("群组服务暂未开放，请稍后更新应用。") }

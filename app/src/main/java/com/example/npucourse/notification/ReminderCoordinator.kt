@@ -2,6 +2,8 @@ package com.example.npucourse.notification
 
 import android.content.Context
 import android.util.Log
+import com.example.npucourse.data.local.dao.ExamDao
+import com.example.npucourse.domain.model.Exam
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.data.preferences.SettingsRepository
 import com.example.npucourse.data.repository.CourseOverrideRepository
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -30,7 +33,8 @@ class ReminderCoordinator(
     private val semesterRepository: SemesterRepository,
     private val settingsRepository: SettingsRepository,
     private val statusStore: ReminderStatusStore,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val examDao: ExamDao? = null
 ) {
     private val appContext = context.applicationContext
     val status = statusStore.status
@@ -60,12 +64,14 @@ class ReminderCoordinator(
                         combine(
                             courseRepository.getCoursesBySemester(semester.id),
                             courseOverrideRepository.getOverridesBySemester(semester.id),
+                            examDao?.getExamsBySemester(semester.id) ?: flowOf(emptyList()),
                             settingsRepository.settingsFlow
-                        ) { courses, overrides, settings ->
+                        ) { courses, overrides, examEntities, settings ->
                             ReminderInputs(
                                 semester = semester,
                                 courses = courses,
                                 overrides = overrides,
+                                exams = examEntities.map { it.toDomain() },
                                 settings = settings
                             )
                         }
@@ -73,8 +79,9 @@ class ReminderCoordinator(
                 }
                 .distinctUntilChanged()
                 .collect { inputs ->
+                    val initial = latestInputs == null
                     latestInputs = inputs
-                    reconcile(inputs, ReminderReconcileTrigger.APP_DATA_CHANGE)
+                    reconcile(inputs, ReminderReconcileTrigger.APP_DATA_CHANGE, forceExams = initial)
                 }
         }
     }
@@ -88,13 +95,15 @@ class ReminderCoordinator(
 
     private suspend fun reconcile(
         inputs: ReminderInputs,
-        trigger: ReminderReconcileTrigger
+        trigger: ReminderReconcileTrigger,
+        forceExams: Boolean = trigger != ReminderReconcileTrigger.APP_DATA_CHANGE
     ) {
         val attempt = statusStore.beginAttempt()
         try {
             ReminderScheduleGate.runIfLatest(statusStore, attempt) {
                 val semester = inputs.semester
                 if (semester == null) {
+                    if (examDao != null) ExamReminderScheduler.reconcile(appContext, emptyList())
                     LiveCourseNotifier.stop(appContext)
                     val cancelled = RollingAlarmEngine.cancelAll(appContext)
                     statusStore.recordNoCurrentSemester(
@@ -114,6 +123,7 @@ class ReminderCoordinator(
                     reminderMinutes = inputs.settings.reminderMinutes,
                     overrides = inputs.overrides
                 )
+                if (examDao != null) ExamReminderScheduler.reconcile(appContext, inputs.exams, forceExams)
                 statusStore.recordReport(
                     report = report,
                     attempt = attempt,
@@ -152,7 +162,8 @@ class ReminderCoordinator(
         val semester: Semester?,
         val courses: List<Course>,
         val overrides: List<CourseOverride>,
-        val settings: AppSettings
+        val settings: AppSettings,
+        val exams: List<Exam> = emptyList()
     )
 
     private companion object {

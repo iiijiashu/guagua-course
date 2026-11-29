@@ -13,7 +13,7 @@ enum class ClassroomPeriod { MORNING, AFTERNOON, EVENING }
 
 object ClassroomTimeSelection {
     private val clock = DateTimeFormatter.ofPattern("H:mm")
-    private fun window(unit: OfficialClassroomUnit): Pair<LocalTime, LocalTime>? = runCatching {
+    internal fun window(unit: OfficialClassroomUnit): Pair<LocalTime, LocalTime>? = runCatching {
         val parts = unit.time.trim().split(Regex("\\s*[-–—~～]\\s*"))
         require(parts.size == 2)
         val start = LocalTime.parse(parts[0], clock)
@@ -83,7 +83,7 @@ object ClassroomDayAvailability {
                 ClassroomSlot(unit, if (observation?.failed == true) ClassroomSlotStatus.FAILED else ClassroomSlotStatus.UNQUERIED)
             } else {
                 ClassroomSlot(unit,
-                    if (snapshot.freeRooms.any { it.id == roomId }) ClassroomSlotStatus.FREE else ClassroomSlotStatus.UNCONFIRMED,
+                    if (roomId in snapshot.freeRoomIds) ClassroomSlotStatus.FREE else ClassroomSlotStatus.UNCONFIRMED,
                     observation.fromCache || observation.failed || !snapshot.isFresh(now), snapshot.fetchedAt)
             }
         }

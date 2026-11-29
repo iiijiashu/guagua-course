@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceError
 import android.webkit.WebResourceResponse
@@ -14,12 +13,17 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.npucourse.data.auth.CampusNetwork
+import com.example.npucourse.data.auth.NwpuWebViewPool
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.auth.NwpuSession
 import com.example.npucourse.domain.importer.NwpuLoginBrowser
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -33,13 +37,15 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 /** Runs the official page normally, keeping cookies and browser verification inside WebView. */
-internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
+internal class OfficialClassroomWebTransport(context: Context, private val pooled: Boolean = false) : AutoCloseable {
     class VerificationRequired(message: String) : IllegalStateException(message)
     private val appContext = context.applicationContext
     private val mutex = Mutex()
     private val closed = AtomicBoolean(false)
     private var browser: WebView? = null
-    private var browserSessionGeneration = -1L
+    private var browserSessionGeneration: Pair<Long, Long>? = null
+    private var loadedEntry: String? = null
+    private var campusDeclaration: String? = null
     private var navigationRejected = false
     private var loginRequired = false
     private var pageFailed = false
@@ -51,19 +57,27 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
             withContext(Dispatchers.Main.immediate) {
                 check(!closed.get()) { "查询已关闭" }
                 try {
-                    withTimeout(40_000) {
-                        val generation = NwpuSession.events.value
+                    withTimeout(CampusNetworkAdvisor.PAGE_MILLIS + CampusNetworkAdvisor.API_MILLIS) {
+                        val generation = NwpuSession.events.value to NwpuSession.accountChanges.value
                         if (browserSessionGeneration != generation) {
                             destroyBrowser()
                             browserSessionGeneration = generation
                         }
-                        val view = browser ?: createBrowser().also { browser = it; it.loadUrl(ORIGIN + PAGE) }
-                        val campusDeclaration = awaitPage(view)
-                        if (path == PAGE) campusDeclaration else fetch(view, path, body)
+                        val entry = CampusNetwork.routes.resolve(ORIGIN + PAGE)
+                        if (loadedEntry != entry || browser?.let(NwpuWebViewPool::isDiscarded) == true) destroyBrowser()
+                        val view = browser ?: createBrowser().also {
+                            browser = it
+                            loadedEntry = entry
+                            it.loadUrl(entry)
+                        }
+                        val declaration = campusDeclaration ?: awaitPage(view).also { campusDeclaration = it }
+                        if (path == PAGE) declaration else fetch(view, path, body)
                     }
                 } catch (failure: Throwable) {
-                    // Cancellation also aborts pending fetch/page JavaScript, without clearing shared cookies.
-                    withContext(NonCancellable) { destroyBrowser() }
+                    // A cancelled filter change aborts only its fetch and keeps the established page.
+                    if (failure !is CancellationException || failure is TimeoutCancellationException) {
+                        withContext(NonCancellable) { destroyBrowser() }
+                    }
                     if (failure is TimeoutCancellationException) throw IllegalStateException("教务连接超时，请重新登录后重试", failure)
                     throw failure
                 }
@@ -76,7 +90,8 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
         navigationRejected = false
         loginRequired = false
         pageFailed = false
-        return WebView(appContext).apply {
+        val view = if (pooled) NwpuWebViewPool.obtain(appContext, "classroom-query", ORIGIN + PAGE, loadHome = false) else WebView(appContext)
+        return view.apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -90,6 +105,7 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
                 private var returnedFromSso = false
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    campusDeclaration = null
                     loginRequired = false
                     // 新一次主框架加载开始，上一轮的失败标记必须失效；
                     // 否则一次 ERR_ABORTED（WAF 挑战/页面自跳转）会让后续
@@ -116,11 +132,11 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
                 override fun onPageFinished(view: WebView, url: String) {
                     if (browser !== view || view.url != url || navigationRejected) return
                     when {
-                        NwpuAuthPolicy.isCasPasswordPage(url) -> loginRequired = true
+                        NwpuAuthPolicy.isSchoolVerificationPage(url) -> loginRequired = true
                         allowedPage(Uri.parse(url)) -> CookieManager.getInstance().flush()
                         NwpuAuthPolicy.isJwxtSsoReturn(url) && !returnedFromSso -> {
                             returnedFromSso = true
-                            view.loadUrl(ORIGIN + PAGE)
+                            view.loadUrl(loadedEntry ?: ORIGIN + PAGE)
                         }
                     }
                 }
@@ -137,15 +153,18 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                     pageFailed = true
-                    if (browser === view) browser = null
-                    view.destroy()
+                    if (browser === view) {
+                        browser = null
+                        campusDeclaration = null
+                    }
+                    NwpuWebViewPool.discard(view)
                     return true
                 }
             }
         }
     }
 
-    private suspend fun awaitPage(view: WebView): String = withTimeout(20_000) {
+    private suspend fun awaitPage(view: WebView): String = withTimeout(CampusNetworkAdvisor.PAGE_MILLIS) {
         while (true) {
             check(!closed.get()) { "查询已关闭" }
             check(!navigationRejected) { "请先登录翱翔教务，再返回查询" }
@@ -154,7 +173,7 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
             // Return only the campus declaration, never the page's account data or cookies.
             val result = evaluate(view, """
                 (() => {
-                  if (location.origin !== '$ORIGIN' || location.pathname !== '$PAGE') return '';
+                  if (!${NwpuWebVpnRouter.originGuard("jwxt.nwpu.edu.cn")} || location.pathname !== '$PAGE') return '';
                   for (const script of document.scripts) {
                     const m = script.textContent.match(/(?:var|let|const)\s+_campusList\s*=\s*(\[[^;]*?\])\s*;/);
                     if (m && m[0].length <= 20000) return m[0];
@@ -163,7 +182,7 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
                 })()
             """.trimIndent())
             if (result.isNotEmpty()) return@withTimeout result
-            delay(150)
+            delay(350)
         }
         @Suppress("UNREACHABLE_CODE") ""
     }
@@ -173,12 +192,15 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
         val options = JSONObject().put("method", if (body == null) "GET" else "POST")
             .put("credentials", "same-origin").put("mode", "same-origin").put("redirect", "error")
         if (body != null) options.put("headers", JSONObject().put("Content-Type", "application/json;charset=UTF-8")).put("body", body)
-        evaluate(view, """
+        try {
+            evaluate(view, """
             (function() {
-              if (location.origin !== '$ORIGIN' || location.pathname !== '$PAGE') return '';
-              var slot = window['$key'] = {result:null};
+              if (!${NwpuWebVpnRouter.originGuard("jwxt.nwpu.edu.cn")} || location.pathname !== '$PAGE') return '';
+              var controller = new AbortController();
+              var slot = window['$key'] = {result:null, controller:controller};
               var options = $options;
-              var timer = setTimeout(function(){ if (!slot.result) slot.result = {status:0, timeout:true}; }, 18000);
+              options.signal = controller.signal;
+              var timer = setTimeout(function(){ if (!slot.result) { slot.result = {status:0, timeout:true}; controller.abort(); } }, ${CampusNetworkAdvisor.API_MILLIS - 500});
               fetch(${JSONObject.quote(path)}, options)
                 .then(function(r){
                   r.text().then(function(t){
@@ -191,8 +213,7 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
               return 'started';
             })()
         """.trimIndent()).also { check(it == "started") { "请重新登录教务后查询" } }
-        try {
-            return withTimeout(20_000) {
+            return withTimeout(CampusNetworkAdvisor.API_MILLIS) {
                 while (true) {
                     check(!closed.get()) { "查询已关闭" }
                     check(!navigationRejected && allowedPage(Uri.parse(view.url.orEmpty()))) { "请重新登录教务后查询" }
@@ -209,18 +230,19 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
                         check(!text.trimStart().startsWith('<')) { "教务登录已失效，请重新登录" }
                         return@withTimeout text
                     }
-                    delay(100)
+                    delay(250)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             }
         } finally {
-            // No suspended cleanup: the enclosing error path destroys the view if cancelled.
-            if (!closed.get() && browser === view) view.evaluateJavascript("delete window['$key'];", null)
+            if (!closed.get() && browser === view && !NwpuWebViewPool.isDiscarded(view)) {
+                view.evaluateJavascript("window['$key']?.controller.abort(); delete window['$key'];", null)
+            }
         }
     }
 
     private suspend fun evaluate(view: WebView, script: String): String = suspendCancellableCoroutine { continuation ->
-        check(!closed.get() && browser === view) { "查询已关闭" }
+        check(!closed.get() && browser === view && !NwpuWebViewPool.isDiscarded(view)) { "查询已关闭" }
         view.evaluateJavascript(script) { raw ->
             if (continuation.isActive) continuation.resume(runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty())
         }
@@ -233,18 +255,17 @@ internal class OfficialClassroomWebTransport(context: Context) : AutoCloseable {
     }
 
     private fun destroyBrowser() {
+        campusDeclaration = null
         val view = browser ?: return
         browser = null
-        (view.parent as? ViewGroup)?.removeView(view)
-        view.stopLoading()
-        view.destroy()
+        if (!NwpuWebViewPool.isDiscarded(view)) view.stopLoading()
+        NwpuWebViewPool.discard(view)
     }
 
-    private fun allowedPage(uri: Uri): Boolean = uri.scheme == "https" && uri.host == "jwxt.nwpu.edu.cn" &&
-        (uri.port == -1 || uri.port == 443) && uri.userInfo == null && uri.path == PAGE
+    private fun allowedPage(uri: Uri): Boolean = NwpuWebVpnRouter.host(uri.toString()) == "jwxt.nwpu.edu.cn" && uri.encodedPath == PAGE
 
     private fun allowedNavigation(url: String): Boolean = allowedPage(Uri.parse(url)) ||
-        NwpuAuthPolicy.isCasPasswordPage(url) || NwpuAuthPolicy.isJwxtSsoReturn(url)
+        NwpuAuthPolicy.isSchoolVerificationPage(url) || NwpuAuthPolicy.isJwxtSsoReturn(url)
 
     private fun allowedRequest(path: String, body: String?): Boolean = if (body != null) path == "/student/ws/room-borrow/free-list" else {
         path == PAGE || Regex("/student/ws/room/get-buildings\\?campusId=[1-9][0-9]*&hasDataPermission=false").matches(path) ||

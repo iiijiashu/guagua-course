@@ -1,11 +1,14 @@
 package com.example.npucourse.ui.screens.exam
 
-import android.annotation.SuppressLint
 import android.webkit.WebView
+import com.example.npucourse.ui.components.campusEventTime
+import com.example.npucourse.ui.components.addCampusCalendarEvent
+import com.example.npucourse.data.auth.CampusNetwork
+import com.example.npucourse.ui.screens.campus.CampusConnectionActions
 import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
 import android.webkit.CookieManager
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceResponse
@@ -39,13 +42,18 @@ import com.example.npucourse.data.local.entity.ExamEntity
 import com.example.npucourse.data.repository.SemesterRepository
 import com.example.npucourse.domain.model.Exam
 import com.example.npucourse.domain.model.Semester
+import com.example.npucourse.domain.importer.NWPU_EXAM_SOURCE_NOTE
 import com.example.npucourse.domain.importer.NwpuExamImportPlan
 import com.example.npucourse.domain.importer.NwpuExamImportPlanner
+import com.example.npucourse.domain.importer.NwpuExamParseResult
 import com.example.npucourse.domain.importer.NwpuExamWebExtractor
 import com.example.npucourse.domain.importer.NwpuExamTableParser
-import com.example.npucourse.domain.importer.NwpuLoginBrowser
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.auth.NwpuSession
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
+import com.example.npucourse.ui.screens.campus.observeCampusLogin
+import com.example.npucourse.ui.screens.campus.observeInteractiveCampusLogin
+import com.example.npucourse.ui.screens.campus.reportCampusAuthentication
 import com.example.npucourse.ui.screens.importer.NwpuLoginDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -56,11 +64,15 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 data class ExamSyncState(
     val busy: Boolean = false,
+    val parsed: NwpuExamParseResult? = null,
+    val existingSnapshot: List<Exam> = emptyList(),
     val preview: List<Exam> = emptyList(),
     val plan: NwpuExamImportPlan? = null,
     val issues: List<String> = emptyList(),
@@ -148,12 +160,19 @@ class ExamViewModel(
                 val parsed = NwpuExamTableParser.withinSemester(NwpuExamWebExtractor.extract(webView, semesterId), semester)
                 if (currentSemester != semester || previewBrowser !== webView) return@launch
                 val existing = examDao.getExamsBySemesterSync(semesterId).map { it.toDomain() }
-                val plan = NwpuExamImportPlanner.plan(existing, parsed.exams)
+                val plan = NwpuExamImportPlanner.plan(existing, parsed, semesterId)
                 if (currentSemester != semester || previewBrowser !== webView) return@launch
-                _sync.value = ExamSyncState(preview = parsed.exams, plan = plan,
-                    issues = parsed.issues + plan.issues, semesterId = semesterId, semesterSnapshot = semester,
+                _sync.value = ExamSyncState(
+                    parsed = parsed,
+                    existingSnapshot = existing,
+                    preview = parsed.exams,
+                    plan = plan,
+                    issues = parsed.issues,
+                    semesterId = semesterId,
+                    semesterSnapshot = semester,
                     emptyVerified = parsed.emptyVerified,
-                    message = if (parsed.emptyVerified) "暂无已公布考试；已保留本地记录" else null)
+                    message = if (parsed.emptyVerified && plan.missingOfficial.isEmpty()) "暂无已公布考试；已保留本地记录" else null
+                )
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (currentSemester != semester || previewBrowser !== webView) return@launch
@@ -178,23 +197,66 @@ class ExamViewModel(
     fun confirmOfficialExams() {
         val snapshot = _sync.value
         val semesterId = snapshot.semesterId ?: return
-        if (snapshot.busy || snapshot.preview.isEmpty() || snapshot.issues.isNotEmpty() || snapshot.plan == null) return
+        val plan = snapshot.plan ?: return
+        if (snapshot.busy || plan.upserts.isEmpty()) return
         _sync.value = snapshot.copy(busy = true)
         viewModelScope.launch {
             try {
                 require(_currentSemesterId.value == semesterId && currentSemester == snapshot.semesterSnapshot)
                 require(com.example.npucourse.domain.school.SchoolFeatures.forSchool(currentSemester?.schoolId).officialExams)
-                val current = examDao.getExamsBySemesterSync(semesterId).map { it.toDomain() }
-                val latest = NwpuExamImportPlanner.plan(current, snapshot.preview)
-                if (latest != snapshot.plan) {
-                    _sync.value = snapshot.copy(plan = latest, issues = latest.issues,
-                        message = "本地考试已变化，请重新核对预览后确认")
+                val applied = examDao.applyOfficialUpsertsAtomically(
+                    semesterId = semesterId,
+                    expectedSnapshot = snapshot.existingSnapshot.map(ExamEntity::fromDomain),
+                    upserts = plan.upserts.map(ExamEntity::fromDomain),
+                )
+                if (!applied) {
+                    val current = examDao.getExamsBySemesterSync(semesterId).map { it.toDomain() }
+                    val latest = snapshot.parsed?.let { NwpuExamImportPlanner.plan(current, it, semesterId) }
+                        ?: NwpuExamImportPlanner.plan(current, snapshot.preview, semesterId)
+                    _sync.value = snapshot.copy(
+                        busy = false,
+                        existingSnapshot = current,
+                        plan = latest,
+                        message = "本地考试已变化，请重新核对预览后确认"
+                    )
                     return@launch
                 }
-                examDao.insertExams(latest.upserts.map(ExamEntity::fromDomain))
-                _sync.value = ExamSyncState(message = "已保存 ${latest.added} 场新增、${latest.updated} 场更新；保留其他考试")
+                val skipped = if (plan.conflicts.isEmpty()) "" else "，跳过 ${plan.conflicts.size} 条冲突"
+                val partialHint = if (snapshot.issues.isEmpty()) "" else "（其余未公布/异常行已跳过）"
+                _sync.value = ExamSyncState(message = "已保存 ${plan.added} 场新增、${plan.updated} 场更新$skipped$partialHint；保留其他考试")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _sync.value = snapshot.copy(busy = false, message = "保存失败，请检查当前学期后重试") }
+        }
+    }
+
+    fun removeMissingOfficialExams(targets: List<Exam>) {
+        val snapshot = _sync.value
+        val semesterId = snapshot.semesterId ?: return
+        if (snapshot.busy || targets.isEmpty()) return
+        _sync.value = snapshot.copy(busy = true)
+        viewModelScope.launch {
+            try {
+                require(_currentSemesterId.value == semesterId && currentSemester == snapshot.semesterSnapshot)
+                val allowed = snapshot.plan?.missingOfficial.orEmpty().toSet()
+                val candidates = targets.filter { it in allowed && it.semesterId == semesterId }
+                val deleted = examDao.deleteMissingOfficialAtomically(
+                    semesterId = semesterId,
+                    expectedMissing = candidates.map(ExamEntity::fromDomain),
+                    officialSourceNote = NWPU_EXAM_SOURCE_NOTE,
+                )
+                val current = examDao.getExamsBySemesterSync(semesterId).map { it.toDomain() }
+                val latest = snapshot.parsed?.let { NwpuExamImportPlanner.plan(current, it, semesterId) }
+                    ?: NwpuExamImportPlanner.plan(current, snapshot.preview, semesterId)
+                val keptCount = (candidates.size - deleted).coerceAtLeast(0)
+                val keptNote = if (keptCount > 0) "（${keptCount} 条已在预览后修改，已保留）" else ""
+                _sync.value = snapshot.copy(
+                    busy = false,
+                    existingSnapshot = current,
+                    plan = latest,
+                    message = "已清理 $deleted 条官方未公布旧记录$keptNote"
+                )
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _sync.value = snapshot.copy(busy = false, message = "清理失败，请稍后重试") }
         }
     }
 
@@ -207,6 +269,7 @@ fun ExamScreen(
     viewModel: ExamViewModel,
     onBack: () -> Unit
 ) {
+    val calendarContext = androidx.compose.ui.platform.LocalContext.current
     val exams by viewModel.exams.collectAsState()
     val semesterId by viewModel.currentSemesterId.collectAsState()
     val officialSyncSupported by viewModel.officialSyncSupported.collectAsState()
@@ -275,14 +338,27 @@ fun ExamScreen(
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = exam.courseName,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                ExamCountdownChip(exam.examDate)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = "${exam.examDate} ${exam.startTime}-${exam.endTime}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = "考场：${exam.room.ifBlank { "待公布" }}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 if (exam.seatNumber.isNotBlank()) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -299,18 +375,12 @@ fun ExamScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = "考场：${exam.room}", style = MaterialTheme.typography.bodyMedium)
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = "${exam.examDate} ${exam.startTime}-${exam.endTime}", style = MaterialTheme.typography.bodyMedium)
-                            }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = {
+                                    val day = runCatching { java.time.LocalDate.parse(exam.examDate) }.getOrNull()
+                                    addCampusCalendarEvent(calendarContext, exam.courseName, exam.room,
+                                        day?.let { campusEventTime(it, exam.startTime) }, day?.let { campusEventTime(it, exam.endTime) })
+                                }) { Text("添加到日历") }
                                 TextButton(onClick = { editingExam = exam }) { Text("编辑") }
                                 TextButton(onClick = { deletingExam = exam }) { Text("删除") }
                             }
@@ -349,6 +419,27 @@ fun ExamScreen(
 }
 
 private val ExamDateFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+@Composable
+private fun ExamCountdownChip(examDate: String) {
+    val date = remember(examDate) { runCatching { LocalDate.parse(examDate) }.getOrNull() } ?: return
+    val days = ChronoUnit.DAYS.between(LocalDate.now(ZoneId.of("Asia/Shanghai")), date)
+    val label = when {
+        days < 0 -> "已结束"
+        days == 0L -> "今天考试"
+        days == 1L -> "明天考试"
+        else -> "还有 $days 天"
+    }
+    val colors = MaterialTheme.colorScheme
+    val (container, content) = when {
+        days < 0 -> colors.surfaceVariant to colors.onSurfaceVariant
+        days <= 3 -> colors.errorContainer to colors.onErrorContainer
+        else -> colors.primaryContainer to colors.onPrimaryContainer
+    }
+    Surface(color = container, contentColor = content, shape = MaterialTheme.shapes.small) {
+        Text(label, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+    }
+}
 
 /**
  * 手动录入考试：日期与时刻均使用 Material 3 选择器，确认前做完整性校验。
@@ -593,7 +684,6 @@ private fun OfficialExamBrowser(viewModel: ExamViewModel, sync: ExamSyncState, o
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun OfficialExamBrowserAttempt(
     viewModel: ExamViewModel,
@@ -608,14 +698,24 @@ private fun OfficialExamBrowserAttempt(
     var browserError by remember { mutableStateOf<String?>(null) }
     var showSchoolPage by remember { mutableStateOf(false) }
     var showLogin by remember { mutableStateOf(false) }
-    var loadCycle by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     var readiness by remember { mutableStateOf<Job?>(null) }
-    val showingPreview = sync.preview.isNotEmpty() || sync.issues.isNotEmpty() || sync.emptyVerified
-    val initialSession = remember { NwpuSession.events.value }
+    var autoReadDone by remember { mutableStateOf(false) }
+    val showingPreview = sync.preview.isNotEmpty() || sync.issues.isNotEmpty() || sync.emptyVerified ||
+        (sync.plan?.missingOfficial?.isNotEmpty() == true)
+    LaunchedEffect(browser, pageState, showingPreview, sync.busy, autoReadDone) {
+        val view = browser ?: return@LaunchedEffect
+        if (pageState == ExamPageState.Ready && !autoReadDone && !showingPreview && !sync.busy) {
+            autoReadDone = true
+            viewModel.previewOfficialExams(view)
+        }
+    }
+    var selfAuthGeneration by remember { mutableStateOf(NwpuSession.events.value) }
     val sessionGeneration by NwpuSession.events.collectAsState()
-    LaunchedEffect(sessionGeneration, showLogin, showingPreview, sync.busy) {
-        if (sessionGeneration > initialSession && !showLogin && !showingPreview && !sync.busy) onRetry()
+    LaunchedEffect(sessionGeneration) {
+        if (sessionGeneration > selfAuthGeneration && !showLogin && !showingPreview && !sync.busy && !autoReadDone) {
+            onRetry()
+        }
     }
 
     fun fail(message: String) {
@@ -624,16 +724,13 @@ private fun OfficialExamBrowserAttempt(
         browserError = message
     }
 
-    LaunchedEffect(browser, loadCycle) {
+    LaunchedEffect(browser, pageState) {
         val view = browser ?: return@LaunchedEffect
-        delay(20_000)
-        when (pageState) {
-            ExamPageState.CheckingSession, ExamPageState.Initializing -> {
-                fail("考试页加载超时，请重新检查。")
-                view.stopLoading()
-            }
-            ExamPageState.LoginRequired -> view.stopLoading()
-            else -> Unit
+        if (pageState != ExamPageState.CheckingSession && pageState != ExamPageState.Initializing) return@LaunchedEffect
+        delay(com.example.npucourse.domain.auth.CampusNetworkAdvisor.PAGE_MILLIS)
+        if (pageState == ExamPageState.CheckingSession || pageState == ExamPageState.Initializing) {
+            fail("考试页加载超时，请重新检查。")
+            view.stopLoading()
         }
     }
 
@@ -645,18 +742,24 @@ private fun OfficialExamBrowserAttempt(
                 Text("只读取当前可见、未结束的考试，并核对本地当前学期日期。确认后才保存。",
                     style = MaterialTheme.typography.bodySmall)
                 Row {
-                    Button(onClick = { browser?.let(viewModel::previewOfficialExams) },
-                        enabled = !sync.busy && !showingPreview && pageState == ExamPageState.Ready) { Text("读取考试安排") }
+                    if (!showingPreview) Button(onClick = {
+                        autoReadDone = true
+                        browser?.let(viewModel::previewOfficialExams)
+                    }, enabled = !sync.busy && pageState == ExamPageState.Ready) {
+                        Text(if (autoReadDone) "重新读取考试安排" else "读取考试安排")
+                    }
                     TextButton(onClick = onDismiss, enabled = !sync.busy) { Text("关闭") }
                 }
                 if (!showingPreview) {
+                    CampusConnectionActions(NwpuExamWebExtractor.EXAM_URL,
+                        pageState == ExamPageState.CheckingSession || pageState == ExamPageState.Initializing || sync.busy,
+                        pageState == ExamPageState.Failed, onReload = { onRetry() }, enabled = !sync.busy)
                     Row {
                         TextButton(onClick = onRetry, enabled = !sync.busy) { Text("重新检查") }
-                        if (pageState == ExamPageState.Ready) {
-                            TextButton(onClick = { showSchoolPage = !showSchoolPage }, enabled = !sync.busy) {
-                                Text(if (showSchoolPage) "收起学校页面" else "查看学校页面")
-                            }
-                        } else if (pageState == ExamPageState.LoginRequired || pageState == ExamPageState.Failed) {
+                        TextButton(onClick = { showSchoolPage = !showSchoolPage }, enabled = !sync.busy) {
+                            Text(if (showSchoolPage) "收起学校页面" else "查看学校页面")
+                        }
+                        if (pageState == ExamPageState.LoginRequired || pageState == ExamPageState.Failed) {
                             TextButton(onClick = { showLogin = true }, enabled = !sync.busy) { Text("学校账号登录") }
                         }
                     }
@@ -675,53 +778,98 @@ private fun OfficialExamBrowserAttempt(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 if (showingPreview) {
-                    sync.plan?.let { Text("新增 ${it.added} · 更新 ${it.updated} · 未变 ${it.unchanged}；不删除其他考试") }
-                    LazyColumn(modifier = Modifier.weight(1f)) {
-                        items(sync.issues) { issue -> Text(issue, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 4.dp)) }
+                    sync.plan?.let { plan ->
+                        val conflictNote = if (plan.conflicts.isEmpty()) "" else " · 跳过冲突 ${plan.conflicts.size}"
+                        Text(
+                            "新增 ${plan.added} · 更新 ${plan.updated} · 未变 ${plan.unchanged}$conflictNote；保留其他考试",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(sync.issues) { issue ->
+                            Text(issue, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 2.dp))
+                        }
+                        val conflicts = sync.plan?.conflicts.orEmpty()
+                        if (conflicts.isNotEmpty()) {
+                            item("conflicts-header") {
+                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "以下 ${conflicts.size} 场存在冲突，本次将自动跳过（其余无冲突考试可正常导入）：",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        conflicts.forEach { conflict ->
+                                            Text(
+                                                "• ${conflict.incoming.courseName}（${conflict.incoming.examDate}）：${conflict.reason}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val missingOfficial = sync.plan?.missingOfficial.orEmpty()
+                        if (missingOfficial.isNotEmpty()) {
+                            item("missing-official") {
+                                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            "本地有 ${missingOfficial.size} 场曾从教务同步的记录未出现在本次官方列表：",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        missingOfficial.forEach { old ->
+                                            Text(
+                                                "• ${old.courseName}（${old.examDate} ${old.startTime}-${old.endTime}）",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.removeMissingOfficialExams(missingOfficial) },
+                                            enabled = !sync.busy,
+                                        ) { Text("清理未公布旧记录") }
+                                    }
+                                }
+                            }
+                        }
                         items(sync.preview) { exam ->
-                            Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
                                 Text(exam.courseName, fontWeight = FontWeight.Bold)
                                 Text("${exam.examDate} ${exam.startTime}-${exam.endTime}")
                                 Text("考场：${exam.room.ifBlank { "未提供" }}  座位：${exam.seatNumber.ifBlank { "未提供" }}")
                             }
                         }
                     }
-                    Row {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = viewModel::clearSyncPreview, enabled = !sync.busy) { Text("返回") }
-                        Button(onClick = viewModel::confirmOfficialExams,
-                            enabled = !sync.busy && sync.issues.isEmpty() && sync.preview.isNotEmpty()) { Text("确认同步") }
+                        Button(
+                            onClick = viewModel::confirmOfficialExams,
+                            enabled = !sync.busy && (sync.plan?.upserts?.isNotEmpty() == true),
+                        ) { Text("确认同步") }
                     }
                 }
                 key(rendererGeneration) {
+                var attachedClient by remember { mutableStateOf<NwpuWebViewClient?>(null) }
                 AndroidView(
                     modifier = if (showingPreview) Modifier.height(0.dp) else Modifier.weight(1f).fillMaxWidth(),
                     update = { view ->
                         if (NwpuWebViewPool.isDiscarded(view)) return@AndroidView
-                        view.visibility = if (showSchoolPage && !showingPreview && pageState == ExamPageState.Ready)
+                        view.visibility = if (showSchoolPage && !showingPreview)
                             View.VISIBLE else View.INVISIBLE
                     },
                     factory = { context ->
-                        WebView(context).apply {
+                        val homeUrl = CampusNetwork.routes.resolve(NwpuExamWebExtractor.EXAM_URL)
+                        val cachedUrl = NwpuWebViewPool.cached("exam")?.url
+                        NwpuWebViewPool.obtain(context, "exam", homeUrl, desktopUserAgent = true, loadHome = false).apply {
                             visibility = View.INVISIBLE
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
-                            settings.cacheMode = WebSettings.LOAD_DEFAULT
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            settings.saveFormData = false
-                            settings.safeBrowsingEnabled = true
-                            settings.userAgentString = NwpuLoginBrowser.desktopUserAgent(settings.userAgentString)
-                            CookieManager.getInstance().setAcceptCookie(true)
+                            if (cachedUrl != null) stopLoading()
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webViewClient = object : NwpuWebViewClient() {
-                                private var mainFrameUrl = NwpuExamWebExtractor.EXAM_URL
+                            val client = object : NwpuWebViewClient() {
+                                private var mainFrameUrl = homeUrl
                                 private var navigation = 0L
                                 private var followedSsoReturn = false
+                                private var httpStatus: Int? = null
 
                                 override fun onRendererGone(view: WebView) {
                                     if (browser !== view) return
@@ -730,7 +878,6 @@ private fun OfficialExamBrowserAttempt(
                                     viewModel.cancelOfficialRead(view)
                                     browser = null
                                     navigation++
-                                    loadCycle++
                                     showSchoolPage = false
                                     fail("考试网页已停止，请重新检查后读取。")
                                     rendererExits++
@@ -739,25 +886,27 @@ private fun OfficialExamBrowserAttempt(
 
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                     if (view !== browser || pageState == ExamPageState.Failed) return
-                                    if (pageState == ExamPageState.Ready) loadCycle++
                                     mainFrameUrl = url
                                     navigation++
+                                    httpStatus = null
                                     readiness?.cancel()
-                                    view.visibility = View.INVISIBLE
                                     if (!NwpuAuthPolicy.isOfficialPage(url)) {
                                         fail("已阻止未经允许的考试页地址。")
                                         view.stopLoading()
                                         return
                                     }
-                                    pageState = if (NwpuAuthPolicy.isCasPasswordPage(url))
-                                        ExamPageState.LoginRequired else ExamPageState.CheckingSession
+                                    NwpuWebViewPool.logoutStore.recordVisitedUrl(url)
+                                    view.observeCampusLogin(url)
+                                    val verifying = NwpuAuthPolicy.isSchoolVerificationPage(url)
+                                    if (verifying) showSchoolPage = true
+                                    pageState = if (verifying) ExamPageState.LoginRequired else ExamPageState.CheckingSession
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     if (!request.isForMainFrame) return !NwpuAuthPolicy.isOfficialPage(request.url.toString())
                                     if (view !== browser || pageState == ExamPageState.Failed) return true
                                     val url = request.url.toString()
-                                    if (!NwpuAuthPolicy.isOfficialPage(url)) {
+                                    if (NwpuWebViewPool.shouldInterceptNavigation(view, request)) {
                                         fail("学校考试页跳转到无法打开的地址，请重新检查。")
                                         return true
                                     }
@@ -766,9 +915,16 @@ private fun OfficialExamBrowserAttempt(
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String) {
-                                    if (view !== browser || view.url != url || pageState == ExamPageState.Failed) return
+                                    if (view !== browser || view.url != url || pageState == ExamPageState.Failed ||
+                                        httpStatus != null) return
+                                    NwpuWebViewPool.logoutStore.recordVisitedUrl(url)
                                     when {
-                                        NwpuAuthPolicy.isCasPasswordPage(url) -> pageState = ExamPageState.LoginRequired
+                                        NwpuAuthPolicy.isSchoolVerificationPage(url) -> {
+                                            view.observeCampusLogin(url)
+                                            view.observeInteractiveCampusLogin(url)
+                                            showSchoolPage = true
+                                            pageState = ExamPageState.LoginRequired
+                                        }
                                         NwpuExamWebExtractor.isOfficialStudentPage(url) -> {
                                             if (pageState == ExamPageState.Ready || pageState == ExamPageState.Initializing) return
                                             val expectedNavigation = navigation
@@ -782,6 +938,8 @@ private fun OfficialExamBrowserAttempt(
                                                 if (ready) {
                                                     CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
                                                     CookieManager.getInstance().flush()
+                                                    view.reportCampusAuthentication()
+                                                    selfAuthGeneration = NwpuSession.events.value
                                                     pageState = ExamPageState.Ready
                                                 } else {
                                                     fail("未识别到学校考试表格，请重新检查或登录教务。")
@@ -791,15 +949,38 @@ private fun OfficialExamBrowserAttempt(
                                         NwpuAuthPolicy.isJwxtSsoReturn(url) && !followedSsoReturn -> {
                                             followedSsoReturn = true
                                             pageState = ExamPageState.CheckingSession
-                                            view.loadUrl(NwpuExamWebExtractor.EXAM_URL)
+                                            view.loadUrl(CampusNetwork.routes.resolve(NwpuExamWebExtractor.EXAM_URL))
                                         }
                                         else -> fail("学校未返回考试安排，请重新检查或登录教务。")
                                     }
                                 }
 
                                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                                    if (isCurrentMainFrame(view, request)) {
-                                        fail("学校考试页面暂时无法打开，请重新检查或登录教务。")
+                                    if (!isCurrentMainFrame(view, request) || pageState == ExamPageState.Failed) return
+                                    val status = response.statusCode
+                                    if (status == 412) {
+                                        // Give the WAF challenge time to auto-reload, then surface the interactive page.
+                                        httpStatus = status
+                                        val challengeNavigation = navigation
+                                        readiness?.cancel()
+                                        readiness = scope.launch {
+                                            delay(2_500)
+                                            if (view === browser && navigation == challengeNavigation && httpStatus == 412) {
+                                                showSchoolPage = true
+                                                pageState = ExamPageState.LoginRequired
+                                            }
+                                        }
+                                        return
+                                    }
+                                    if (status != 403 && status != 404 && status < 500) return
+                                    httpStatus = status
+                                    val failedNavigation = navigation
+                                    readiness?.cancel()
+                                    readiness = scope.launch {
+                                        delay(2_000)
+                                        if (view === browser && navigation == failedNavigation && httpStatus == status) {
+                                            fail("学校考试页面暂时无法打开（HTTP $status），请重新检查或登录教务。")
+                                        }
                                     }
                                 }
 
@@ -819,10 +1000,12 @@ private fun OfficialExamBrowserAttempt(
                                 private fun isCurrentMainFrame(view: WebView, request: WebResourceRequest): Boolean =
                                     view === browser && request.isForMainFrame && request.url.toString() == mainFrameUrl
                             }
+                            webViewClient = client
+                            attachedClient = client
                             browser = this
                             if (rendererExits <= 1) {
                                 pageState = ExamPageState.CheckingSession
-                                loadUrl(NwpuExamWebExtractor.EXAM_URL)
+                                loadUrl(homeUrl)
                             } else {
                                 fail("考试网页连续停止，请点重新检查后再试。")
                             }
@@ -833,8 +1016,11 @@ private fun OfficialExamBrowserAttempt(
                             readiness?.cancel()
                             browser = null
                         }
-                        viewModel.cancelOfficialRead(view)
-                        NwpuWebViewPool.discard(view)
+                        if (!NwpuWebViewPool.isDiscarded(view) && view.webViewClient === attachedClient) {
+                            viewModel.cancelOfficialRead(view)
+                            view.webViewClient = DetachedExamWebViewClient
+                            (view.parent as? ViewGroup)?.removeView(view)
+                        }
                     }
                 )
                 }
@@ -848,4 +1034,9 @@ private fun OfficialExamBrowserAttempt(
             onRetry()
         })
     }
+}
+
+private object DetachedExamWebViewClient : NwpuWebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        !NwpuAuthPolicy.isOfficialPage(request.url.toString())
 }

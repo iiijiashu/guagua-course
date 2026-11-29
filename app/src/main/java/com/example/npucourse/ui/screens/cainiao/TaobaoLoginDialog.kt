@@ -7,19 +7,19 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,8 +27,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import android.view.WindowManager
 import com.example.npucourse.data.auth.NwpuWebViewClient
 import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.data.cainiao.CainiaoMtopClient
@@ -79,72 +82,43 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(decorFitsSystemWindows = false)
     ) {
+        val window = (LocalView.current.parent as DialogWindowProvider).window
+        SideEffect { window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT) }
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("登录淘宝", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (mode == MODE_QR) "用另一台设备上的淘宝扫一扫" else "手机号验证码登录，也可切账号密码登录",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "关闭")
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = mode == MODE_SMS,
-                        onClick = {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(selected = mode == MODE_SMS, onClick = {
                             if (mode != MODE_SMS) {
                                 mode = MODE_SMS
                                 loading = true
                                 manualHint = null
                                 generation++
                             }
-                        },
-                        label = { Text("短信登录") }
-                    )
-                    FilterChip(
-                        selected = mode == MODE_QR,
-                        onClick = {
+                        }, label = { Text("淘宝短信") })
+                        FilterChip(selected = mode == MODE_QR, onClick = {
                             if (mode != MODE_QR) {
                                 mode = MODE_QR
                                 loading = true
                                 manualHint = null
                                 generation++
                             }
-                        },
-                        label = { Text("扫码登录") }
-                    )
+                        }, label = { Text("扫码") })
+                    }
+                    IconButton(onClick = { generation++; loading = true; manualHint = null }) {
+                        Icon(Icons.Filled.Refresh, "重新打开登录页")
+                    }
+                    IconButton(onClick = {
+                        if (!finishIfReady()) manualHint = "还没检测到登录，请先完成淘宝登录"
+                    }) { Icon(Icons.Filled.Done, "确认淘宝登录") }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "关闭") }
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    manualHint?.let { hint ->
-                        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消") }
-                        TextButton(onClick = { generation++; loading = true; manualHint = null },
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("重新打开") }
-                        Spacer(Modifier.width(4.dp))
-                        Button(onClick = {
-                            if (!finishIfReady()) manualHint = "还没检测到淘宝登录，请完成登录后再点"
-                        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("我已登录") }
-                    }
+                manualHint?.let {
+                    Text(it, modifier = Modifier.padding(horizontal = 12.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 if (loading) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -152,7 +126,7 @@ fun TaobaoLoginDialog(onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
                 TaobaoLoginWebView(
                     mode = mode,
                     generation = generation,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).padding(bottom = 8.dp),
                     onLoading = { loading = it },
                     onRendererGone = { manualHint = "淘宝登录网页已停止，请重新完成登录。" },
                     onLoadFailed = { manualHint = "淘宝登录页连接失败，可切换登录方式或重新打开。" },

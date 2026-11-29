@@ -123,6 +123,7 @@ internal object ReminderReconcileRunner {
                 val semester = db.semesterDao().getCurrentSemesterSync()?.toDomain()
                 hasCurrentSemester = semester != null
                 if (semester == null) {
+                    ExamReminderScheduler.reconcile(appContext, emptyList())
                     LiveCourseNotifier.stop(appContext)
                     val cancelled = RollingAlarmEngine.cancelAll(appContext)
                     statusStore.recordNoCurrentSemester(
@@ -149,6 +150,8 @@ internal object ReminderReconcileRunner {
                     reminderMinutes = settings.reminderMinutes,
                     overrides = overrides
                 )
+                ExamReminderScheduler.reconcile(appContext,
+                    db.examDao().getExamsBySemesterSync(semester.id).map { it.toDomain() }, force = true)
                 statusStore.recordReport(
                     report = report,
                     attempt = attempt,

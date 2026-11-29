@@ -12,10 +12,15 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.*
@@ -35,6 +40,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.example.npucourse.data.preferences.AppSettings
+import com.example.npucourse.data.preferences.BackgroundTexture
 import com.example.npucourse.data.preferences.SettingsRepository
 import com.example.npucourse.data.preferences.ThemeMode
 import com.example.npucourse.data.preferences.ThemeStyle
@@ -50,6 +56,7 @@ import com.example.npucourse.notification.ReminderReconcileTrigger
 import com.example.npucourse.notification.CourseAlarmReceiver
 import com.example.npucourse.notification.LiveCourseNotifier
 import com.example.npucourse.domain.school.SchoolFeatures
+import com.example.npucourse.ui.theme.Spacing
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -74,6 +81,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
     }
     fun setThemeStyle(style: ThemeStyle) { viewModelScope.launch { settingsRepository.setThemeStyle(style) } }
+    fun setBackgroundTexture(texture: BackgroundTexture) { viewModelScope.launch { settingsRepository.setBackgroundTexture(texture) } }
+    fun setCustomAccentColor(color: Long) { viewModelScope.launch { settingsRepository.setCustomAccentColor(color) } }
+    fun setCardCornerRadiusDp(radius: Int) { viewModelScope.launch { settingsRepository.setCardCornerRadiusDp(radius) } }
+    fun setClipboardPickupAutoDetect(enabled: Boolean) { viewModelScope.launch { settingsRepository.setClipboardPickupAutoDetect(enabled) } }
     fun setShowMascot(value: Boolean) { viewModelScope.launch { settingsRepository.setShowMascot(value) } }
     fun setMascotAnimations(value: Boolean) { viewModelScope.launch { settingsRepository.setMascotAnimations(value) } }
     fun setMascotSleepHours(start: Int, end: Int) { viewModelScope.launch { settingsRepository.setMascotSleepHours(start, end) } }
@@ -164,8 +175,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onNavigateToShare: () -> Unit,
-    onNavigateToCampusLife: () -> Unit = {},
-    onNavigateToCainiao: () -> Unit = {}
+    onNavigateToCainiao: () -> Unit = {},
+    onOpenThemeStudio: () -> Unit = {},
 ) {
     val settings by viewModel.settings.collectAsState()
     val semester by viewModel.currentSemester.collectAsState()
@@ -176,11 +187,8 @@ fun SettingsScreen(
 
     var showCampusDialog by remember { mutableStateOf(false) }
     var showCustomSchedule by remember { mutableStateOf(false) }
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var showAdvanced by remember { mutableStateOf(false) }
-    var confirmLogout by remember { mutableStateOf(false) }
     var showReminderDetails by remember { mutableStateOf(false) }
     var showBackgroundHelp by remember { mutableStateOf(false) }
     var liveNotificationAllowed by remember { mutableStateOf(LiveCourseNotifier.canShowNotifications(context)) }
@@ -266,213 +274,202 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(padding),
+            contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            // 作息与校区设置
-            item {
-                SectionHeader("课表与作息")
-                if (semester != null) SettingItem("作息时间", "${semester?.name} · 每节课的起止时间", Icons.Outlined.Schedule) { showCustomSchedule = true }
-                if (semester?.schoolId == "nwpu") SettingItem(
-                    title = "当前校区与作息",
-                    subtitle = semester?.scheduleProfile?.displayName
-                        ?: ScheduleProfile.defaultFor(settings.defaultCampus).displayName,
-                    icon = Icons.Outlined.School,
-                    onClick = { showCampusDialog = true }
-                )
-            }
-            item {
-                SectionHeader("课程通知与提醒")
-                Text(semester?.let { "跟随当前课表：${it.name} · 使用这份课表的作息" } ?: "先创建或导入课表，再设置课程提醒",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                SettingItem(
-                    title = "提前提醒",
-                    subtitle = reminderLabel(settings.reminderMinutes),
-                    icon = Icons.Outlined.NotificationsActive,
-                    onClick = { showReminderDialog = true }
-                )
-                SettingItem(
-                    title = "课前提醒权限",
-                    subtitle = if (notificationAllowed) {
-                        "已允许"
-                    } else {
-                        "未允许，点此设置"
-                    },
-                    icon = Icons.Outlined.Notifications,
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            !hasNotificationPermission(context)
+            item("appearance-group") {
+                SettingsGroupCard("外观与主题") {
+                    Surface(
+                        onClick = onOpenThemeStudio,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(Spacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                         ) {
-                            // 权限被永久拒绝后再请求只会静默失败，直接引导到系统通知设置
-                            val activity = context.findActivity()
-                            if (activity != null &&
-                                !activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
-                            ) {
-                                android.widget.Toast.makeText(
-                                    context,
-                                    "通知权限已被拒绝，请在系统设置中手动开启",
-                                    android.widget.Toast.LENGTH_LONG
-                                ).show()
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        }
-                                    )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondary))
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.tertiary))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text("外观与主题工坊", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                val modeName = when (settings.themeMode) {
+                                    ThemeMode.SYSTEM -> "跟随系统"
+                                    ThemeMode.LIGHT -> "浅色"
+                                    ThemeMode.DARK -> "深色"
+                                    ThemeMode.AMOLED -> "纯黑"
                                 }
-                            } else {
-                                notificationPermissionLauncher.launch(
-                                    Manifest.permission.POST_NOTIFICATIONS
+                                Text(
+                                    "${settings.themeStyle.label} · $modeName · ${settings.backgroundTexture.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        } else {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                }
-                            )
+                            Icon(Icons.Outlined.ChevronRight, contentDescription = null)
                         }
                     }
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    SwitchSettingItem(
+                        title = "显示周末",
+                        subtitle = if (settings.showWeekend) "七天并排展示" else "仅展示周一至周五",
+                        checked = settings.showWeekend,
+                        onCheckedChange = viewModel::setShowWeekend,
+                    )
+                    SwitchSettingItem(
+                        title = "网格侧栏显示作息时刻",
+                        subtitle = "在课表左侧显示每节课具体上课时间",
+                        checked = settings.showSectionTime,
+                        onCheckedChange = viewModel::setShowSectionTime,
+                    )
+                    Spacer(Modifier.height(Spacing.xs))
+                    WidgetSettings()
+                    Spacer(Modifier.height(Spacing.xs))
+                }
+            }
+
+            item("schedule-and-reminders") {
+                SettingsGroupCard("课表与提醒") {
+                    if (semester != null) SettingItem("作息时间", "${semester?.name} · 每节课起止时间", Icons.Outlined.Schedule) { showCustomSchedule = true }
+                    if (semester?.schoolId == "nwpu") SettingItem(
+                        title = "当前校区与作息",
+                        subtitle = semester?.scheduleProfile?.displayName
+                            ?: ScheduleProfile.defaultFor(settings.defaultCampus).displayName,
+                        icon = Icons.Outlined.School,
+                        onClick = { showCampusDialog = true },
+                    )
+                    Text(
+                        semester?.let { "提醒跟随生效课表：${it.name}" } ?: "创建或导入课表后可接收上课提醒",
+                        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     SettingItem(
-                        title = "准时提醒",
-                        subtitle = if (exactAlarmAllowed) {
-                            "已允许"
-                        } else {
-                            "未允许，通知可能延迟"
-                        },
-                        icon = Icons.Outlined.AlarmOn,
+                        title = "提前提醒",
+                        subtitle = reminderLabel(settings.reminderMinutes),
+                        icon = Icons.Outlined.NotificationsActive,
+                        onClick = { showReminderDialog = true },
+                    )
+                    SettingItem(
+                        title = "课前提醒通知权限",
+                        subtitle = if (notificationAllowed) "已允许" else "未允许，点此设置",
+                        icon = Icons.Outlined.Notifications,
                         onClick = {
-                            run {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !hasNotificationPermission(context)
+                            ) {
+                                val activity = context.findActivity()
+                                if (activity != null &&
+                                    !activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                                ) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "通知权限已被拒绝，请在系统设置中手动开启",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            } else {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                )
+                            }
+                        },
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SettingItem(
+                            title = "准时提醒权限",
+                            subtitle = if (exactAlarmAllowed) "已允许" else "未允许，通知可能延迟",
+                            icon = Icons.Outlined.AlarmOn,
+                            onClick = {
                                 exactAlarmSettingsLauncher.launch(
                                     Intent(
                                         Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                                         Uri.parse("package:${context.packageName}")
                                     )
                                 )
+                            },
+                        )
+                    }
+                    if (reminderScheduleStatus.problemCount > 0) {
+                        Text(
+                            "部分课程提醒未排好，请检查课程时间并重新开启提醒。",
+                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    SettingItem("后台保活自查", "锁屏或切到后台后漏提醒？检查电量设置", Icons.Outlined.BatteryFull) {
+                        showBackgroundHelp = true
+                    }
+                    SwitchSettingItem("提醒声音", "课前提醒通知音", settings.reminderSoundEnabled, viewModel::setReminderSound)
+                    SwitchSettingItem("提醒振动", "课前提醒振动", settings.reminderVibrationEnabled, viewModel::setReminderVibration)
+                    SwitchSettingItem(
+                        title = "临课实时通知胶囊",
+                        subtitle = "首课前 1 小时出现，末课后自动隐藏",
+                        checked = settings.enableLiveNotification,
+                        onCheckedChange = { enabled ->
+                            viewModel.setEnableLiveNotification(enabled)
+                            if (enabled && !hasNotificationPermission(context) &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                            ) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
-                        }
+                        },
+                    )
+                    SettingItem("提醒调度详情", if (showReminderDetails) "收起详情" else "查看已安排的提醒与权限状态", Icons.Outlined.Schedule) {
+                        showReminderDetails = !showReminderDetails
+                    }
+                    if (showReminderDetails) {
+                        ReminderStatusCard(reminderScheduleStatus)
+                        TextButton(
+                            onClick = { viewModel.reconcileReminders(ReminderReconcileTrigger.APP_DATA_CHANGE) },
+                            modifier = Modifier.padding(horizontal = Spacing.lg),
+                        ) { Text("立即重新安排提醒") }
+                    }
+                }
+            }
+
+            item("campus-and-privacy") {
+                SettingsGroupCard("校园与隐私") {
+                    SwitchSettingItem(
+                        title = "自动识别剪贴板取件码",
+                        subtitle = "切换到「我的」或「包裹中心」时自动识别取件短信",
+                        checked = settings.clipboardPickupAutoDetect,
+                        onCheckedChange = viewModel::setClipboardPickupAutoDetect,
                     )
                 }
-                if (reminderScheduleStatus.problemCount > 0) {
-                    Text("部分课程提醒未排好，请检查课程时间并重新开启提醒。", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-                }
-                SettingItem("后台运行", "锁屏或切到后台后漏提醒？检查系统电量限制", Icons.Outlined.BatteryFull) {
-                    showBackgroundHelp = true
-                }
-                SwitchSettingItem("声音", "课前提醒", settings.reminderSoundEnabled, viewModel::setReminderSound)
-                SwitchSettingItem("振动", "课前提醒", settings.reminderVibrationEnabled, viewModel::setReminderVibration)
-                SwitchSettingItem(
-                    title = "当前与下节课通知",
-                    subtitle = "首课前 1 小时出现，末课后隐藏；独立于课前提醒",
-                    checked = settings.enableLiveNotification,
-                    onCheckedChange = { enabled ->
-                        viewModel.setEnableLiveNotification(enabled)
-                        if (enabled && !hasNotificationPermission(context) &&
-                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                        ) {
-                            notificationPermissionLauncher.launch(
-                                Manifest.permission.POST_NOTIFICATIONS
-                            )
-                        }
-                    }
-                )
             }
 
-            item {
-                SettingItem("课程通知权限", if (liveNotificationAllowed) "已允许" else "未允许，点此设置", Icons.Outlined.Notifications) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(context)) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    })
+            item("data-and-about") {
+                SettingsGroupCard("数据与关于") {
+                    LegacyMigrationStatusCard(legacyUpgradeStatus)
+                    SettingItem(
+                        title = "日历同步与课表导出",
+                        subtitle = "导出为系统日历 ICS 文件或高清锁屏壁纸",
+                        icon = Icons.Outlined.Share,
+                        onClick = onNavigateToShare,
+                    )
+                    SettingItem(
+                        title = "关于瓜瓜课程表 Pro",
+                        subtitle = "版本 ${com.example.npucourse.BuildConfig.VERSION_NAME} · 开源致谢与隐私说明",
+                        icon = Icons.Outlined.Info,
+                        onClick = { showAboutDialog = true },
+                    )
                 }
-                SettingItem("提醒状态", if (showReminderDetails) "收起详情" else "查看已安排的提醒与权限状态", Icons.Outlined.Schedule) {
-                    showReminderDetails = !showReminderDetails
-                }
-                if (showReminderDetails) {
-                    ReminderStatusCard(reminderScheduleStatus)
-                    TextButton(onClick = { viewModel.reconcileReminders(ReminderReconcileTrigger.APP_DATA_CHANGE) },
-                        modifier = Modifier.padding(horizontal = 16.dp)) { Text("重新安排提醒") }
-                }
-            }
-
-            // 课表展示偏好
-            item {
-                SectionHeader("外观")
-                AppearanceSettings(viewModel, settings)
-                MascotSettings(viewModel, settings)
-                SettingItem(
-                    title = "明暗模式",
-                    subtitle = when (settings.themeMode) {
-                        ThemeMode.SYSTEM -> "跟随系统"
-                        ThemeMode.LIGHT -> "浅色明亮"
-                        ThemeMode.DARK -> "深色模式"
-                        ThemeMode.AMOLED -> "AMOLED 纯黑省电"
-                    },
-                    icon = Icons.Outlined.Palette,
-                    onClick = { showThemeDialog = true }
-                )
-                SwitchSettingItem(
-                    title = "显示周末",
-                    subtitle = if (settings.showWeekend) "七天并排" else "五天并排",
-                    checked = settings.showWeekend,
-                    onCheckedChange = { viewModel.setShowWeekend(it) }
-                )
-                SettingItem("高级外观", if (showAdvanced) "收起选项" else "透明度、背景位置、作息时刻", Icons.Outlined.Tune) { showAdvanced = !showAdvanced }
-                if (showAdvanced) {
-                AppearanceAdvancedSettings(viewModel, settings)
-                SwitchSettingItem("系统壁纸配色", "使用系统颜色", settings.useDynamicColor, viewModel::setUseDynamicColor)
-                SwitchSettingItem(
-                    title = "网格侧边显示具体作息时刻",
-                    subtitle = "显示每节课的上课时间 (如 08:30)",
-                    checked = settings.showSectionTime,
-                    onCheckedChange = { viewModel.setShowSectionTime(it) }
-                )
-                }
-            }
-
-            // 数据管理与导出
-            item {
-                // 校园工具不按学校能力隐藏：新装用户没建西工大课表时不应让入口消失
-                SectionHeader("校园工具")
-                SettingItem("校园生活", "宿舍电费、网费余额、校园卡充值", Icons.Outlined.Bolt, onNavigateToCampusLife)
-                // 共用设备/转卖前必须能一键清干净：会话 + cookie + 记住的账密
-                SettingItem(
-                    title = "退出校园账号登录",
-                    subtitle = "清除所有学校会话、Cookie 与本机记住的密码",
-                    icon = Icons.Outlined.Logout,
-                    onClick = { confirmLogout = true }
-                )
-                SectionHeader("桌面组件")
-                WidgetSettings()
-                SectionHeader("菜鸟包裹")
-                SettingItem(
-                    title = "菜鸟包裹",
-                    subtitle = "绑定淘宝账号，实时查看取件码与驿站信息",
-                    icon = Icons.Outlined.LocalShipping,
-                    onClick = onNavigateToCainiao
-                )
-                SectionHeader("数据导出与备份")
-                LegacyMigrationStatusCard(legacyUpgradeStatus)
-                SettingItem(
-                    title = "日历同步与课表导出",
-                    subtitle = "导出为系统日历 ICS 文件或高清锁屏壁纸",
-                    icon = Icons.Outlined.Share,
-                    onClick = onNavigateToShare
-                )
-            }
-
-            // 关于与致谢
-            item {
-                SectionHeader("关于")
-                SettingItem(
-                    title = "瓜瓜课程表 Pro",
-                    subtitle = "版本 ${com.example.npucourse.BuildConfig.VERSION_NAME} · 多学校课表管理",
-                    icon = Icons.Outlined.Info,
-                    onClick = { showAboutDialog = true }
-                )
             }
         }
     }
@@ -494,56 +491,6 @@ fun SettingsScreen(
         ProfileChangeBlockedDialog(
             incompatibleItemCount = count,
             onDismiss = viewModel::dismissProfileChangeBlocked
-        )
-    }
-
-    // 主题选择弹窗
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            title = { Text("外观主题选择") },
-            text = {
-                Column {
-                    ThemeMode.entries.forEach { mode ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.setThemeMode(mode)
-                                    showThemeDialog = false
-                                }
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = settings.themeMode == mode, onClick = null)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(when (mode) {
-                                ThemeMode.SYSTEM -> "跟随系统"
-                                ThemeMode.LIGHT -> "浅色明亮"
-                                ThemeMode.DARK -> "深色模式"
-                                ThemeMode.AMOLED -> "AMOLED 纯黑"
-                            })
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text("取消") } }
-        )
-    }
-
-    if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text("退出校园账号登录？") },
-            text = { Text("将清除所有学校会话、Cookie 和本机记住的密码。课表数据不受影响；下次使用校园服务时需要重新登录。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmLogout = false
-                    com.example.npucourse.data.auth.NwpuWebViewPool.logoutAll(context)
-                    android.widget.Toast.makeText(context, "已退出校园账号登录", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("确认退出") }
-            },
-            dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } }
         )
     }
 
@@ -657,14 +604,24 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(start = 20.dp, top = 20.dp, bottom = 6.dp)
-    )
+private fun SettingsGroupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = Spacing.sm)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+            )
+            content()
+        }
+    }
 }
 
 @Composable

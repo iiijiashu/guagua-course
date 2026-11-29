@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
@@ -12,15 +14,28 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebViewClient
 import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import com.example.npucourse.data.preferences.CampusLifeStore
+import com.example.npucourse.data.preferences.CampusDisplayStore
+import com.example.npucourse.data.preferences.RecentBookingCompanions
 import com.example.npucourse.domain.auth.NwpuAuthPolicy
 import com.example.npucourse.domain.auth.NwpuSession
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import java.util.Collections
 import java.util.WeakHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 
 /**
  * 长驻 WebView 池：每个学校服务域一个独立 WebView 实例，应用生命周期内复用。
@@ -38,10 +53,17 @@ import java.util.WeakHashMap
  */
 object NwpuWebViewPool {
 
+    internal lateinit var logoutStore: CampusLogoutStore
+        private set
+
+    internal fun initializeLogoutStore(app: Context) {
+        logoutStore = CampusLogoutStore(app.getSharedPreferences(NwpuCredentialStore.FILE, Context.MODE_PRIVATE))
+    }
+
     private val webViews = mutableMapOf<String, WebView>()
     private val discardedViews = Collections.newSetFromMap(WeakHashMap<WebView, Boolean>())
 
-    private val externalSchemes = setOf("http", "https", "alipay", "alipays", "weixin")
+    private val externalSchemes = setOf("https", "alipay", "alipays", "weixin")
 
     /**
      * 取出（或创建）一个常驻 WebView。
@@ -63,6 +85,7 @@ object NwpuWebViewPool {
         desktopUserAgent: Boolean = false,
         loadHome: Boolean = true,
     ): WebView {
+        logoutStore.recordVisitedUrl(homeUrl)
         webViews[serviceKey]?.let { existing ->
             // 复用实例：先从旧父容器里摘下来，否则重新挂到新的 AndroidView 会抛
             // "The specified child already has a parent"
@@ -77,15 +100,6 @@ object NwpuWebViewPool {
     /** 池中是否已有该服务的实例（用于判断"这次是复用还是新建"）。 */
     fun cached(serviceKey: String): WebView? = webViews[serviceKey]
 
-    /**
-     * 非学校域名的主框架跳转：支付 scheme（alipays://、weixin://）和第三方收银台页面
-     * 交给系统打开（唤起支付宝/微信或浏览器）。
-     *
-     * 之前是"一律 return true 拦掉且不做任何处理"，结果用户点了支付**毫无反应**，
-     * 只能认为 App 坏了。
-     *
-     * @return true 表示已由外部 App 接管；false 表示没有可用应用，交给 WebView 自己加载。
-     */
     private fun openExternally(view: WebView, uri: Uri): Boolean = runCatching {
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
@@ -95,16 +109,22 @@ object NwpuWebViewPool {
         true
     }.getOrDefault(false)
 
-    /**
-     * 统一的主框架跳转策略：学校域名放行；其它域名先尝试外部打开，
-     * 普通网页和校园支付协议可交给外部应用，其它协议直接拦截。
-     */
-    fun shouldInterceptNavigation(view: WebView, request: WebResourceRequest): Boolean {
+    /** Official pages remain inside the WebView. Payment handoffs are initiated by the payment screens. */
+    fun shouldInterceptNavigation(
+        view: WebView,
+        request: WebResourceRequest,
+        allowPaymentHandoff: Boolean = false,
+        onExternalOpened: () -> Unit = {},
+    ): Boolean {
         if (!request.isForMainFrame) return false
-        if (NwpuAuthPolicy.isOfficialPage(request.url.toString())) return false
+        val target = request.url.toString()
+        if (NwpuAuthPolicy.isOfficialPage(target)) {
+            logoutStore.recordVisitedUrl(target)
+            return false
+        }
         val uri = request.url.normalizeScheme()
-        if (uri.scheme !in externalSchemes) return true
-        return openExternally(view, uri)
+        if (allowPaymentHandoff && uri.scheme in externalSchemes && openExternally(view, uri)) onExternalOpened()
+        return true
     }
 
     private fun createWebView(
@@ -242,25 +262,131 @@ object NwpuWebViewPool {
         webViews.keys.toList().forEach { clearService(it) }
     }
 
-    /**
-     * 完整退出校园账号：清 WebView 会话 + 清全部 cookie + 清记住的账密。
-     *
-     * 之前没有这个动作：手机借给别人/二手转卖后，下一个打开 App 的人
-     * 直接就能看到上一个学生的预约、余额和订单。
-     */
-    fun logoutAll(context: Context) {
-        CampusLifeStore(context).invalidateNetworkAccount()
-        NwpuSession.signedOut()
+    /** Clears pooled service sessions except the active WebView being retained. */
+    fun clearAllExcept(keep: WebView?) {
+        webViews.entries.toList().forEach { (key, view) ->
+            if (view !== keep) clearService(key)
+        }
+    }
+
+    /** Clears school sessions. Independent parcel services share the cookie jar. */
+    fun logoutAll(context: Context, onComplete: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { logoutAll(app, onComplete) }
+            return
+        }
+        pendingLogout?.let { callbacks ->
+            if (onComplete != null) callbacks += onComplete
+            return
+        }
+        val callbacks = listOfNotNull(onComplete).toMutableList()
+        pendingLogout = callbacks
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            try {
+                val origins = logoutStore.begin()
+                NwpuSession.signedOut()
+                app.getSystemService(android.app.NotificationManager::class.java)?.cancel(410)
+                clearAll()
+                CampusDisplayStore(app).clear()
+                CampusLifeStore(app).clearAllCampusData()
+                RecentBookingCompanions(app).clearAll()
+                NwpuCredentialStore(app, "cas").clear()
+                NwpuCredentialStore(app, "network").clear()
+                SportsSessionStore(app).clear()
+                expireSchoolCookiesAndStorage(origins)
+                withTimeout(30_000L) { clearSchoolDomStorage(app, origins) }
+                logoutStore.complete(origins)
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(app, "校园网页数据清理未完成，请重试退出", android.widget.Toast.LENGTH_LONG).show()
+                return@launch
+            } finally {
+                pendingLogout = null
+            }
+            callbacks.forEach { it() }
+        }
+    }
+
+    private var pendingLogout: MutableList<() -> Unit>? = null
+
+    private fun expireSchoolCookiesAndStorage(origins: Set<String>) {
         val cookies = CookieManager.getInstance()
-        runCatching {
-            cookies.removeAllCookies(null)
-            cookies.flush()
+        val storage = WebStorage.getInstance()
+        for (origin in origins) {
+            storage.deleteOrigin(origin)
+            val host = Uri.parse(origin).host ?: continue
+            val domains = buildSet {
+                add("")
+                var domain = host
+                while (domain.endsWith(".nwpu.edu.cn")) {
+                    add("; Domain=$domain")
+                    domain = domain.substringAfter('.')
+                }
+                add("; Domain=nwpu.edu.cn")
+            }
+            // CAS and the business applications can also set cookies scoped below the origin root.
+            val paths = schoolCookiePaths(origin)
+            for (path in paths) {
+                val url = origin + path
+                for (name in schoolCookieNames(cookies.getCookie(url))) {
+                    for (domain in domains) cookies.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure; HttpOnly$domain")
+                }
+            }
         }
-        runCatching {
-            com.example.npucourse.data.auth.NwpuCredentialStore(context, "cas").clear()
-            com.example.npucourse.data.auth.NwpuCredentialStore(context, "network").clear()
+        cookies.flush()
+        check(origins.none { origin -> schoolCookiePaths(origin).any { path ->
+            schoolCookieNames(cookies.getCookie(origin + path)).isNotEmpty()
+        } }) { "校园网页 Cookie 未清理" }
+    }
+
+    internal fun schoolCookiePaths(origin: String): List<String> =
+        when (NwpuWebVpnRouter.host(origin)) {
+            "uis.nwpu.edu.cn" -> listOf("/", "/cas", "/cas/", "/cas/login")
+            "jwxt.nwpu.edu.cn" -> listOf("/", "/student", "/student/")
+            "hq-bus.nwpu.edu.cn" -> listOf("/", "/bs", "/bs/")
+            "zizhu.nwpu.edu.cn" -> listOf("/", "/sso", "/sso/ids", "/sso/ids/")
+            "yktapp.nwpu.edu.cn" -> listOf("/", "/jfdt", "/jfdt/", "/jfdt/charge", "/berserker-auth", "/berserker-auth/")
+            "yktpay.nwpu.edu.cn" -> listOf("/", "/cashier-mobile", "/cashier-mobile/")
+            "ic.nwpu.edu.cn" -> listOf("/", "/ic-web", "/ic-web/")
+            "ecampus.nwpu.edu.cn" -> listOf("/", "/portal-api", "/portal-api/")
+            "mail.nwpu.edu.cn" -> listOf("/", "/coremail", "/coremail/", "/cmcuapi/sso", "/cmcuapi/sso/", "/cmcuapi/sso/oauth2")
+            else -> listOf("/")
+        } + listOf("/cmcuapi", "/cmcuapi/")
+
+    // WebStorage.deleteOrigin alone does not clear HTML5 localStorage on all WebView versions.
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun clearSchoolDomStorage(context: Context, origins: Set<String>) {
+        val cleaner = WebView(context)
+        cleaner.settings.javaScriptEnabled = true
+        cleaner.settings.domStorageEnabled = true
+        cleaner.settings.blockNetworkLoads = true
+        cleaner.settings.allowFileAccess = false
+        cleaner.settings.allowContentAccess = false
+        try {
+            for (origin in origins) {
+                val base = "$origin/"
+                suspendCancellableCoroutine<Unit> { done ->
+                    cleaner.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            if (!done.isActive || url != base) return
+                            view.evaluateJavascript("location.origin === '$origin' && (localStorage.clear(), localStorage.length === 0)") { result ->
+                                if (done.isActive) {
+                                    if (result == "true") done.resume(Unit)
+                                    else done.resumeWithException(IllegalStateException("校园网页存储未清理"))
+                                }
+                            }
+                        }
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            if (done.isActive) done.resumeWithException(IllegalStateException("网页组件已退出"))
+                            return true
+                        }
+                    }
+                    cleaner.loadDataWithBaseURL(base, "<!doctype html><title></title>", "text/html", "UTF-8", base)
+                }
+            }
+        } finally {
+            cleaner.destroy()
         }
-        clearAll()
     }
 
     /**
@@ -301,6 +427,13 @@ object NwpuWebViewPool {
 
     /** 注入脚本只用 ES5 语法，但如果内核低于此版本，学校页面本身也会崩，直接拦。 */
     private const val MIN_CHROMIUM_MAJOR = 80
+
+    internal fun schoolCookieNames(header: String?): Set<String> = header.orEmpty().split(';').mapNotNull {
+        val name = it.substringBefore('=', "").trim()
+        name.takeIf { cookieName.matches(it) }
+    }.toSet()
+
+    private val cookieName = Regex("""[!#$%&'*+.^_`|~0-9A-Za-z-]+""")
 
     /**
      * 桌面 UA：从设备真实 UA 里抠出 Chrome/版本号再拼桌面串。

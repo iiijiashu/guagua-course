@@ -43,10 +43,16 @@ sealed interface Screen {
     data object NpuService : Screen
 
     @Serializable
+    data object Campus : Screen
+
+    @Serializable
     data object BusSchedule : Screen
 
     @Serializable
     data object BusBooking : Screen
+
+    @Serializable
+    data object SportsVenue : Screen
 
     @Serializable
     data object IcSpaceBooking : Screen
@@ -56,6 +62,21 @@ sealed interface Screen {
 
     @Serializable
     data object CardRecharge : Screen
+
+    @Serializable
+    data object ThemeStudio : Screen
+
+    @Serializable
+    data object NetworkCenter : Screen
+
+    @Serializable
+    data object Grades : Screen
+
+    @Serializable
+    data class PortalHub(val initialTab: Int = 0) : Screen
+
+    @Serializable
+    data class CampusSubSystem(val serviceId: String) : Screen
 
     @Serializable
     data class CourseEdit(val courseId: Long = 0, val semesterId: Long, val week: Int? = null) : Screen

@@ -1,5 +1,9 @@
 package com.example.npucourse.ui.screens.importer
 
+import com.example.npucourse.data.auth.CampusNetwork
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
+import com.example.npucourse.ui.screens.campus.CampusConnectionActions
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -121,6 +125,7 @@ fun EduImportScreen(
     var schoolPageLoaded by remember { mutableStateOf(false) }
     var showSchoolPage by remember { mutableStateOf(false) }
     var returnedFromSso by remember { mutableStateOf(false) }
+    var interactiveAuthObserved by remember { mutableStateOf(false) }
     var automaticRead by remember { mutableStateOf(false) }
     var automaticLocate by remember { mutableStateOf(true) }
     var mainFrameFailed by remember { mutableStateOf(false) }
@@ -138,7 +143,7 @@ fun EduImportScreen(
         // 菜单或学校验证页展开时用户正在主动操作，20s 看门狗此时会把
         // 弱网下仍在途的正常加载误判为失败（原生面板随之永久不可见）。
         snapshotFlow { showLoginOptions || showSchoolPage }.first { !it }
-        kotlinx.coroutines.delay(20_000)
+        kotlinx.coroutines.delay(CampusNetworkAdvisor.PAGE_MILLIS)
         contextWait?.cancel()
         mainFrameFailed = true
         loginPageLoading = false
@@ -155,7 +160,27 @@ fun EduImportScreen(
         returnedFromSso = false
         automaticLocate = true
         loginPageLoading = true
-        view.loadUrl(url)
+        view.loadUrl(CampusNetwork.routes.resolve(url))
+    }
+
+    fun verifyAndRead(browser: WebView, url: String) {
+        val generation = mainFrameGeneration
+        contextWait?.cancel()
+        loginPageLoading = true
+        contextWait = browserScope.launch {
+            val current = { mainFrameGeneration == generation && webViewRef === browser && !mainFrameFailed }
+            val ready = NwpuAuthContextWaiter.awaitReady(browser, url, isCurrent = current)
+            if (!current() || browser.url != url) return@launch
+            loginPageLoading = false
+            if (!ready) { browserError = "学校课表初始化尚未完成，可稍后点击读取课表"; return@launch }
+            if (interactiveAuthObserved) {
+                com.example.npucourse.ui.screens.campus.resetStaleCampusSnapshots(context, keepWebView = browser)
+                interactiveAuthObserved = false
+            }
+            automaticLocate = false
+            NwpuSession.authenticated()
+            automaticRead = true
+        }
     }
 
     fun showVerification(mode: CasLoginMode? = null) {
@@ -236,7 +261,7 @@ fun EduImportScreen(
         onSave = { viewModel.saveTargetClock(requireNotNull(targetSemester).id, it) })
     LaunchedEffect(automaticRead, loginPageLoading) {
         val view = webViewRef ?: return@LaunchedEffect
-        if (automaticRead && !mainFrameFailed && !loginPageLoading && view.url?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL) {
+        if (automaticRead && !mainFrameFailed && !loginPageLoading && view.url?.let(NwpuWebVpnRouter::toDirect)?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL) {
             automaticRead = false
             viewModel.extractFromWebView(view)
         }
@@ -399,6 +424,13 @@ fun EduImportScreen(
                 }
             }
 
+            if (state.selectedTab == 0 && selectedSchoolId == "nwpu") {
+                CampusConnectionActions(NwpuLoginBrowser.COURSE_TABLE_URL, loginPageLoading || state.busy,
+                    mainFrameFailed, onReload = {
+                        showSchoolPage = NwpuWebVpnRouter.isWrapped(it)
+                        restartLogin(it)
+                    }, enabled = !state.busy)
+            }
             if (state.selectedTab == 0 && selectedSchoolId == "nwpu" && browserError != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -808,10 +840,14 @@ fun EduImportScreen(
                                         if (view !== webViewRef || view?.url != url) return
                                         if (mainFrameFailed) { loginPageLoading = false; return }
                                         val uri = url?.let(Uri::parse)
+                                        if (NwpuAuthPolicy.isSchoolVerificationPage(url)) {
+                                            interactiveAuthObserved = true
+                                            automaticLocate = true
+                                        }
                                         if (view != null) {
                                             CookieManager.getInstance().setAcceptThirdPartyCookies(
                                                 view,
-                                                !uri?.host.equals("jwxt.nwpu.edu.cn", ignoreCase = true)
+                                                NwpuWebVpnRouter.host(url) != "jwxt.nwpu.edu.cn"
                                             )
                                         }
                                         if (view != null && NwpuAuthPolicy.isCasPasswordPage(url.orEmpty())) {
@@ -829,31 +865,18 @@ fun EduImportScreen(
                                             }
                                         } else {
                                             needsSchoolLogin = false
-                                            coursePageLoaded = url?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL
+                                            coursePageLoaded = url?.let(NwpuWebVpnRouter::toDirect)?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL
                                             schoolPageLoaded = uri?.let(::isAllowedLoginUrl) == true
+                                            if (NwpuAuthPolicy.isSchoolVerificationPage(url)) showSchoolPage = true
                                             loginPageLoading = false
                                         }
-                                        if (uri?.host.equals("jwxt.nwpu.edu.cn", ignoreCase = true)) {
+                                        if (NwpuWebVpnRouter.host(url) == "jwxt.nwpu.edu.cn") {
                                             CookieManager.getInstance().flush()
                                             if (automaticLocate && NwpuAuthPolicy.isJwxtSsoReturn(url.orEmpty()) && !returnedFromSso) {
                                                 returnedFromSso = true
-                                                view?.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
-                                            } else if (automaticLocate && url?.substringBefore('?') == NwpuLoginBrowser.COURSE_TABLE_URL) {
-                                                view?.let { browser ->
-                                                    val generation = mainFrameGeneration
-                                                    contextWait?.cancel()
-                                                    loginPageLoading = true
-                                                    contextWait = browserScope.launch {
-                                                        val current = { mainFrameGeneration == generation && webViewRef === browser && !mainFrameFailed }
-                                                        val ready = NwpuAuthContextWaiter.awaitReady(browser, requireNotNull(url), isCurrent = current)
-                                                        if (!current() || browser.url != url) return@launch
-                                                        loginPageLoading = false
-                                                        if (!ready) { browserError = "学校课表初始化尚未完成，可稍后点击读取课表"; return@launch }
-                                                        automaticLocate = false
-                                                        NwpuSession.authenticated()
-                                                        automaticRead = true
-                                                    }
-                                                }
+                                                view?.loadUrl(CampusNetwork.routes.resolve(NwpuLoginBrowser.COURSE_TABLE_URL))
+                                            } else if (automaticLocate && coursePageLoaded && view != null && url != null) {
+                                                verifyAndRead(view, url)
                                             }
                                         }
                                     }
@@ -908,7 +931,7 @@ fun EduImportScreen(
                                 if (rendererExits <= 1) {
                                     mainFrameFailed = false
                                     loginPageLoading = true
-                                    loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
+                                    loadUrl(CampusNetwork.routes.resolve(NwpuLoginBrowser.COURSE_TABLE_URL))
                                 } else {
                                     browserError = "教务网页连续停止，请重新打开登录页后再试。"
                                 }
@@ -1029,7 +1052,10 @@ fun EduImportScreen(
                 if (readAvailable || state.isExtracting) {
                     ImportActionBar(
                         label = if (state.isExtracting) "正在读取" else "读取课表",
-                        onClick = { webViewRef?.let(viewModel::extractFromWebView) },
+                        onClick = { webViewRef?.let { view ->
+                            if (interactiveAuthObserved) view.url?.let { verifyAndRead(view, it) }
+                            else viewModel.extractFromWebView(view)
+                        } },
                         enabled = readAvailable,
                         busy = state.isExtracting
                     ) {
@@ -1132,12 +1158,7 @@ private fun releaseLoginWebView(view: WebView) {
     NwpuWebViewPool.discard(view)
 }
 
-private fun isAllowedNpuUrl(uri: Uri): Boolean {
-    if (!uri.scheme.equals("https", ignoreCase = true)) return false
-    if (uri.port !in setOf(-1, 443) || uri.userInfo != null) return false
-    val host = uri.host?.lowercase() ?: return false
-    return host == "nwpu.edu.cn" || host.endsWith(".nwpu.edu.cn")
-}
+private fun isAllowedNpuUrl(uri: Uri): Boolean = NwpuAuthPolicy.isOfficialPage(uri.toString())
 
 private fun isAllowedLoginUrl(uri: Uri): Boolean {
     if (!uri.scheme.equals("https", ignoreCase = true)) return false

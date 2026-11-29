@@ -1,5 +1,10 @@
 package com.example.npucourse.ui.screens.importer
 
+import com.example.npucourse.data.auth.CampusNetwork
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.CampusRoute
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
+import com.example.npucourse.ui.screens.campus.CampusConnectionActions
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.View
@@ -32,8 +37,14 @@ import kotlin.coroutines.resume
 /** In-app login shares the same CookieManager as importer and official queries. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
+fun NwpuLoginDialog(
+    onDismiss: () -> Unit,
+    onAuthenticated: () -> Unit,
+    forceRelogin: Boolean = false,
+) {
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var browser by remember { mutableStateOf<WebView?>(null) }
+    var interactiveAuthObserved by remember { mutableStateOf(false) }
     var rendererGeneration by remember { mutableIntStateOf(0) }
     var rendererExits by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -60,7 +71,7 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
         returnedFromSso = false
         error = null
         loading = true
-        view.loadUrl(url)
+        view.loadUrl(CampusNetwork.routes.resolve(url))
     }
     fun openVerification(mode: CasLoginMode? = null) {
         if (mode != null) error = null
@@ -95,7 +106,7 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
     LaunchedEffect(browser, loading, loginAttempt) {
         val view = browser ?: return@LaunchedEffect
         if (!loading) return@LaunchedEffect
-        delay(20_000)
+        delay(CampusNetworkAdvisor.PAGE_MILLIS)
         contextWait?.cancel()
         mainFrameFailed = true
         loading = false
@@ -123,6 +134,12 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
                     Text("西工大账号登录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
+                CampusConnectionActions(NwpuLoginBrowser.COURSE_TABLE_URL, loading, mainFrameFailed, onReload = {
+                    val wrapped = NwpuWebVpnRouter.isWrapped(it)
+                    CampusNetwork.routes.preferGlobal(if (wrapped) CampusRoute.WebVpn else CampusRoute.Direct)
+                    showVerification = wrapped
+                    restart(it)
+                })
                 if (showVerification) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Text(verificationMode?.title ?: "学校验证页", style = MaterialTheme.typography.titleMedium)
@@ -222,6 +239,7 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
                                     if (mainFrameFailed) { loading = false; return }
                                     if (showVerification) fitCasVerificationViewport(view)
                                     if (NwpuAuthPolicy.isCasPasswordPage(url)) {
+                                        interactiveAuthObserved = true
                                         needsLogin = true
                                         val generation = mainFrameGeneration
                                         view.evaluateJavascript(guard) { result ->
@@ -233,14 +251,15 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
                                             loading = false
                                         }
                                     } else {
+                                        if (NwpuAuthPolicy.isSchoolVerificationPage(url)) interactiveAuthObserved = true
                                         needsLogin = false
                                         verificationReady = NwpuAuthPolicy.isOfficialPage(url)
                                         loading = false
                                         val uri = android.net.Uri.parse(url)
-                                        if (!completed && NwpuAuthPolicy.isOfficialPage(url) && uri.host == "jwxt.nwpu.edu.cn") {
+                                        if (!completed && NwpuAuthPolicy.isOfficialPage(url) && NwpuWebVpnRouter.host(url) == "jwxt.nwpu.edu.cn") {
                                             if (NwpuAuthPolicy.isJwxtSsoReturn(url) && !returnedFromSso) {
                                                 returnedFromSso = true
-                                                view.loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
+                                                view.loadUrl(CampusNetwork.routes.resolve(NwpuLoginBrowser.COURSE_TABLE_URL))
                                             } else if (uri.path == "/student/for-std/course-table") {
                                                 val generation = mainFrameGeneration
                                                 contextWait?.cancel()
@@ -252,6 +271,12 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
                                                     loading = false
                                                     if (!ready) { error = "学校课表初始化尚未完成，请稍后重试"; return@launch }
                                                     completed = true
+                                                    if (NwpuWebVpnRouter.isWrapped(url)) {
+                                                        CampusNetwork.routes.preferGlobal(CampusRoute.WebVpn)
+                                                    }
+                                                    if (interactiveAuthObserved || forceRelogin) {
+                                                        com.example.npucourse.ui.screens.campus.resetStaleCampusSnapshots(appContext)
+                                                    }
                                                     CookieManager.getInstance().flush()
                                                     NwpuSession.authenticated()
                                                     onAuthenticated()
@@ -279,7 +304,7 @@ fun NwpuLoginDialog(onDismiss: () -> Unit, onAuthenticated: () -> Unit) {
                             if (rendererExits <= 1) {
                                 mainFrameFailed = false
                                 loading = true
-                                loadUrl(NwpuLoginBrowser.COURSE_TABLE_URL)
+                                loadUrl(CampusNetwork.routes.resolve(NwpuLoginBrowser.COURSE_TABLE_URL))
                             } else {
                                 error = "学校登录网页连续停止，请点重新检查后再试。"
                             }

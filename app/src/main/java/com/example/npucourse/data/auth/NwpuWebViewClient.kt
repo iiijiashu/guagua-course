@@ -10,6 +10,11 @@ open class NwpuWebViewClient(
 ) : WebViewClient() {
     private val rendererGone = onRendererGone
 
+    override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+        NwpuWebViewPool.logoutStore.recordVisitedUrl(url)
+        super.doUpdateVisitedHistory(view, url, isReload)
+    }
+
     /** Cancel this client's pending work and clear its owner's references before disposal. */
     protected open fun onRendererGone(view: WebView) = rendererGone(view)
 

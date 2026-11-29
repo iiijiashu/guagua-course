@@ -45,7 +45,7 @@ data class ParcelEntity(
     val pickedAtMillis: Long = 0,
     /** 最近一次同步时间（epoch millis）。 */
     val updatedAtMillis: Long,
-    /** 收件状态备注（最近一条轨迹摘要）。 */
+    /** 物品备注，初次同步时可用物流摘要填充。 */
     val latestRemark: String? = null,
     /** 已取件/异常件归档后不再在待取列表显示，但保留历史。 */
     val isArchived: Boolean = false,

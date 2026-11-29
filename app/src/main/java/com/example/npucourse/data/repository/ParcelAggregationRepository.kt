@@ -32,6 +32,13 @@ class ParcelAggregationRepository(
     private val db = AppDatabase.getInstance(context)
     val dao: ParcelDao = db.parcelDao()
 
+    suspend fun knownPickupCodes(): Set<String> = dao.knownPickupCodes().mapNotNullTo(mutableSetOf()) {
+        PickupNoticeParser.validCode(it) ?: it.trim().uppercase(Locale.ROOT).ifEmpty { null }
+    }
+
+    suspend fun recentParcelsForClipboardDedup(now: Long = System.currentTimeMillis()): List<ParcelEntity> =
+        dao.activeAndRecentParcels(now - 7 * 86_400_000L)
+
     data class SyncReport(
         val totalFromSource: Int,
         val merged: Int,
@@ -54,28 +61,7 @@ class ParcelAggregationRepository(
                     added++
                     continue
                 }
-                val locallyPicked = existing.status == ParcelStatuses.PICKED && existing.lastSource == ParcelSources.MANUAL
-                val hasPickupNotice = existing.pickupObservedAtMillis != null
-                val confirmedPickup = incoming.pickedAtMillis > 0 &&
-                    incoming.pickedAtMillis >= existing.arrivedAtMillis
-                val keepExistingStatus = locallyPicked || (hasPickupNotice && !confirmedPickup)
-                dao.upsert(incoming.copy(
-                    id = existing.id,
-                    source = existing.source,
-                    lastSource = if (locallyPicked) existing.lastSource else incoming.lastSource,
-                    status = if (keepExistingStatus) existing.status else incoming.status,
-                    pickupCode = if (keepExistingStatus) existing.pickupCode ?: incoming.pickupCode
-                        else incoming.pickupCode ?: existing.pickupCode,
-                    stationName = if (keepExistingStatus) existing.stationName ?: incoming.stationName
-                        else incoming.stationName ?: existing.stationName,
-                    stationId = incoming.stationId ?: existing.stationId,
-                    lockerNumber = existing.lockerNumber,
-                    compartmentNumber = existing.compartmentNumber,
-                    pickupObservedAtMillis = existing.pickupObservedAtMillis,
-                    arrivedAtMillis = incoming.arrivedAtMillis.takeIf { it > 0 } ?: existing.arrivedAtMillis,
-                    pickedAtMillis = if (locallyPicked) existing.pickedAtMillis else incoming.pickedAtMillis,
-                    isArchived = existing.isArchived,
-                ))
+                dao.upsert(mergeSyncedParcel(existing, incoming))
                 merged++
             }
         }
@@ -167,14 +153,70 @@ class ParcelAggregationRepository(
         }
     }
 
-    suspend fun markPicked(id: Long) = dao.markPicked(id, System.currentTimeMillis())
+    companion object {
+        internal fun isDuplicatePickupNotice(
+            notice: PickupNotice,
+            candidates: List<ParcelEntity>,
+            now: Long = System.currentTimeMillis(),
+        ): Boolean {
+            val tracking = notice.tracking.trim().uppercase(Locale.ROOT).takeIf { it.isNotEmpty() }
+            if (tracking != null && candidates.any { it.trackingNumber?.trim()?.uppercase(Locale.ROOT) == tracking }) {
+                return true
+            }
+            val code = (PickupNoticeParser.validCode(notice.code) ?: notice.code.trim().uppercase(Locale.ROOT))
+                .takeIf { it.isNotEmpty() } ?: return false
+            val noticeStation = notice.place.trim()
+            val cutoff = now - 7 * 86_400_000L
+            return candidates.any { parcel ->
+                if (parcel.isArchived) return@any false
+                val parcelTracking = parcel.trackingNumber?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+                if (tracking != null && parcelTracking != null && tracking != parcelTracking) return@any false
+                val parcelCode = parcel.pickupCode?.let {
+                    PickupNoticeParser.validCode(it) ?: it.trim().uppercase(Locale.ROOT)
+                } ?: return@any false
+                if (parcelCode != code) return@any false
+                val parcelStation = parcel.stationName?.trim().orEmpty()
+                val bothStations = noticeStation.isNotEmpty() && parcelStation.isNotEmpty()
+                val stationMatch = !bothStations ||
+                    noticeStation.equals(parcelStation, ignoreCase = true) ||
+                    noticeStation.contains(parcelStation, ignoreCase = true) ||
+                    parcelStation.contains(noticeStation, ignoreCase = true)
+                if (!stationMatch) return@any false
+                when (parcel.status) {
+                    ParcelStatuses.IN_STATION -> true
+                    ParcelStatuses.PICKED -> bothStations && parcel.arrivedAtMillis >= cutoff
+                    else -> false
+                }
+            }
+        }
+    }
 
-    /** 同步或录入后，刷新一件包裹的轨迹（降级安全：失败只返回已有轨迹）。 */
+    suspend fun markPicked(id: Long): Long? {
+        val now = System.currentTimeMillis()
+        return now.takeIf { dao.markPicked(id, now) == 1 }
+    }
+
+    suspend fun restorePickup(id: Long, pickedAt: Long? = null): Boolean =
+        dao.restorePickup(id, pickedAt, System.currentTimeMillis()) == 1
+
+    suspend fun updateDetails(id: Long, remark: String, code: String, station: String): Boolean {
+        val details = parcelDetails(remark, code, station)
+        return dao.updateDetails(id, details.remark, details.code, details.station, System.currentTimeMillis()) == 1
+    }
+
+    suspend fun archive(id: Long): Boolean = dao.archiveById(id, System.currentTimeMillis()) == 1
+
+    suspend fun delete(id: Long) {
+        db.withTransaction {
+            val tracking = dao.findById(id)?.trackingNumber
+            dao.deleteById(id)
+            if (tracking != null && dao.findByTrackingNumber(tracking) == null) dao.deleteEventsByTracking(tracking)
+        }
+    }
+
+    /** Refresh one tracking history. Existing observations stay visible if the request fails. */
     suspend fun refreshEvents(trackingNumber: String): List<ParcelEventEntity> {
-        val existing = dao.events(trackingNumber)
-        if (existing.isNotEmpty()) return existing
-        val remote = runCatching { cainiao.logisticsEvents(trackingNumber) }.getOrDefault(emptyList())
-        if (remote.isEmpty()) return emptyList()
+        val remote = cainiao.logisticsEvents(trackingNumber)
         val zone = ZoneId.of("Asia/Shanghai")
         val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         val entities = remote.map { event ->
@@ -188,8 +230,14 @@ class ParcelAggregationRepository(
                 source = ParcelSources.CAINIAO,
             )
         }.sortedByDescending { it.happenedAtMillis }
-        dao.insertEvents(entities)
-        return dao.events(trackingNumber)
+        return db.withTransaction {
+            if (dao.findByTrackingNumber(trackingNumber) == null) return@withTransaction emptyList()
+            val existing = dao.events(trackingNumber)
+            if (entities.isEmpty()) return@withTransaction existing
+            val seen = existing.mapTo(mutableSetOf()) { it.happenedAtMillis to it.remark }
+            dao.insertEvents(entities.filter { seen.add(it.happenedAtMillis to it.remark) })
+            dao.events(trackingNumber)
+        }
     }
 
     private fun CainiaoParcel.mapStatus(): String = when {
@@ -229,4 +277,45 @@ class ParcelAggregationRepository(
             latestRemark = detail,
         )
     }
+}
+
+
+internal data class ParcelDetails(val remark: String?, val code: String?, val station: String?)
+
+internal fun parcelDetails(remark: String, code: String, station: String): ParcelDetails {
+    val normalizedCode = if (code.isBlank()) null
+        else requireNotNull(PickupNoticeParser.validCode(code)) { "请检查取件码" }
+    return ParcelDetails(
+        remark.trim().take(300).ifBlank { null },
+        normalizedCode,
+        station.trim().take(120).ifBlank { null },
+    )
+}
+
+internal fun mergeSyncedParcel(existing: ParcelEntity, incoming: ParcelEntity): ParcelEntity {
+    val locallyPicked = existing.status == ParcelStatuses.PICKED && existing.lastSource == ParcelSources.MANUAL
+    val observedAt = existing.pickupObservedAtMillis
+    val confirmedPickup = incoming.pickedAtMillis > 0 &&
+        incoming.pickedAtMillis >= maxOf(existing.arrivedAtMillis, observedAt ?: 0L)
+    val keepStatus = locallyPicked || (observedAt != null && !confirmedPickup)
+    val keepDetails = existing.lastSource == ParcelSources.MANUAL &&
+        (existing.status != ParcelStatuses.UNKNOWN || existing.latestRemark != null)
+    return incoming.copy(
+        id = existing.id,
+        source = existing.source,
+        lastSource = if (keepDetails || locallyPicked) existing.lastSource else incoming.lastSource,
+        status = if (keepStatus) existing.status else incoming.status,
+        pickupCode = if (keepDetails) existing.pickupCode else if (keepStatus) existing.pickupCode ?: incoming.pickupCode
+            else incoming.pickupCode ?: existing.pickupCode,
+        stationName = if (keepDetails) existing.stationName else if (keepStatus) existing.stationName ?: incoming.stationName
+            else incoming.stationName ?: existing.stationName,
+        stationId = incoming.stationId ?: existing.stationId,
+        lockerNumber = existing.lockerNumber,
+        compartmentNumber = existing.compartmentNumber,
+        pickupObservedAtMillis = observedAt,
+        arrivedAtMillis = incoming.arrivedAtMillis.takeIf { it > 0 } ?: existing.arrivedAtMillis,
+        pickedAtMillis = if (keepStatus) existing.pickedAtMillis else incoming.pickedAtMillis,
+        latestRemark = if (keepDetails) existing.latestRemark else existing.latestRemark ?: incoming.latestRemark,
+        isArchived = existing.isArchived,
+    )
 }

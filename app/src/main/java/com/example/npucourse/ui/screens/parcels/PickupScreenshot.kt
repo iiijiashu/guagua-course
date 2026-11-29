@@ -18,7 +18,7 @@ import kotlin.coroutines.resumeWithException
 
 internal fun screenshotImportError(failure: Exception): String {
     if (BuildConfig.COMPACT_PARCEL_OCR && (failure as? MlKitException)?.errorCode == MlKitException.UNAVAILABLE) {
-        return "截图识别组件尚未就绪。请联网并启用 Google Play 服务后重试，也可以手动填写。"
+        return "截图识别需要 Google Play 服务。无 GMS 的手机可粘贴取件短信、手动填写，或使用离线识图版。"
     }
     return "无法读取截图，请换一张或手动填写"
 }

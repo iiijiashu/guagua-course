@@ -1,6 +1,7 @@
 package com.example.npucourse.data.repository
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.npucourse.domain.classroom.*
 import java.io.File
 import java.security.MessageDigest
@@ -43,24 +44,33 @@ class OfficialClassroomCache(private val directory: File) {
     }
 }
 
-class OfficialClassroomRepository(context: Context) : AutoCloseable {
-    private val transport = OfficialClassroomWebTransport(context)
+class OfficialClassroomRepository(context: Context, pooled: Boolean = false) : AutoCloseable {
+    private val transport = OfficialClassroomWebTransport(context, pooled)
     override fun close() = transport.close()
     private val cache = OfficialClassroomCache(File(context.applicationContext.filesDir, "official-classroom-cache-v1"))
     private val metadata = File(context.applicationContext.filesDir, "official-classroom-catalog-v1")
     private val selection = context.applicationContext.getSharedPreferences("classroom-selection", Context.MODE_PRIVATE)
+    fun favoriteBuildings(): Set<Long> = selection.getStringSet("favorite_buildings", emptySet()).orEmpty().mapNotNull(String::toLongOrNull).toSet()
+    fun toggleFavoriteBuilding(id: Long): Set<Long> {
+        val current = favoriteBuildings()
+        val updated = if (id in current) current - id else current + id
+        selection.edit { putStringSet("favorite_buildings", updated.map(Long::toString).toSet()) }
+        return updated
+    }
+
     fun preferredCampusId(): Long? = selection.getLong("campus", 0).takeIf { it > 0 }
     fun preferredBuildingId(campusId: Long): Long? = selection.getLong("building-$campusId", 0).takeIf { it > 0 }
     fun rememberLocation(campusId: Long, buildingId: Long?) {
-        val editor = selection.edit().putLong("campus", campusId)
-        if (buildingId != null) editor.putLong("building-$campusId", buildingId)
-        editor.apply()
+        selection.edit {
+            putLong("campus", campusId)
+            if (buildingId != null) putLong("building-$campusId", buildingId)
+        }
     }
     fun preferredDate(): LocalDate? = selection.getString("date", null)?.let { date ->
         runCatching { LocalDate.parse(date) }.getOrNull()
     }
     fun rememberDate(date: LocalDate) {
-        selection.edit().putString("date", date.toString()).apply()
+        selection.edit { putString("date", date.toString()) }
     }
     private suspend inline fun <reified T> saved(name: String): T? = withContext(Dispatchers.IO) {
         runCatching { val file = File(metadata, name); require(file.length() in 1L..200_000L); OfficialClassroomParser.json.decodeFromString<T>(file.readText()) }.getOrNull()

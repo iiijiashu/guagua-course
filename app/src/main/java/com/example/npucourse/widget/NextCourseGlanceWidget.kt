@@ -1,16 +1,20 @@
 package com.example.npucourse.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
-import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
-import androidx.glance.action.actionStartActivity
+import androidx.glance.ExperimentalGlanceApi
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -31,7 +35,6 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.example.npucourse.MainActivity
 import kotlinx.coroutines.CancellationException
 import java.time.Duration
 import java.time.temporal.ChronoUnit
@@ -46,9 +49,19 @@ class NextCourseGlanceWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        nextWidgetRefresh.provide(load = { loadSnapshot(context) }) { snapshots ->
+            provideContent {
+                val snapshot by snapshots.collectAsState()
+                val palette = remember(snapshot.appearance) { WidgetPalette(snapshot.appearance) }
+                NextCourseContent(context, snapshot, palette)
+            }
+        }
+    }
+
+    private suspend fun loadSnapshot(context: Context): WidgetScheduleSnapshot =
         // A failed load must still render content, otherwise the widget stays on its
         // initial loading layout until the next successful update.
-        val snapshot = try {
+        try {
             WidgetScheduleLoader.load(context)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -56,24 +69,20 @@ class NextCourseGlanceWidget : GlanceAppWidget() {
             Log.w("NextCourseGlanceWidget", "Schedule load failed", error)
             WidgetScheduleLoader.fallbackSnapshot()
         }
-        provideContent {
-            GlanceTheme {
-                NextCourseContent(snapshot)
-            }
-        }
-    }
 }
 
+@OptIn(ExperimentalGlanceApi::class)
 @Composable
-private fun NextCourseContent(snapshot: WidgetScheduleSnapshot) {
+private fun NextCourseContent(context: Context, snapshot: WidgetScheduleSnapshot, palette: WidgetPalette) {
     val size = LocalSize.current
     val occurrence = snapshot.nextCourse
+    val tomorrow = occurrence?.date == snapshot.now.toLocalDate().plusDays(1)
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(widgetSurfaceColor(snapshot.backgroundAlpha))
+            .background(palette.surface)
             .cornerRadius(20.dp)
-            .clickable(actionStartActivity<MainActivity>())
+            .clickable(actionStartActivity(widgetDestination(context, if (tomorrow) "timetable" else "today")))
             .padding(14.dp)
     ) {
         Row(
@@ -81,36 +90,41 @@ private fun NextCourseContent(snapshot: WidgetScheduleSnapshot) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "NEXT COURSE",
+                text = (snapshot.currentWeek?.let { "第 $it 周 · " } ?: "") + dayName(snapshot.now.dayOfWeek.value),
                 style = TextStyle(
-                    color = GlanceTheme.colors.primary,
-                    fontSize = 10.sp,
+                    color = palette.accent,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 modifier = GlanceModifier.defaultWeight()
             )
             if (occurrence != null) {
-                Text(
-                    text = occurrence.statusText(snapshot),
-                    maxLines = 1,
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 10.sp
-                    )
+                WidgetPill(
+                    text = if (tomorrow) "明日首课" else occurrence.statusText(snapshot),
+                    background = palette.accentContainer,
+                    foreground = palette.onAccentContainer,
                 )
             }
         }
         Spacer(GlanceModifier.height(8.dp))
 
+        if (courseWidgetStatus(snapshot) == "今日课程已结束") {
+            Text("今日课程已结束", style = TextStyle(color = palette.subtitle, fontSize = 11.sp))
+        }
         if (occurrence == null) {
-            EmptyNextCourse(hasSemester = snapshot.semester != null)
+            EmptyNextCourse(hasSemester = snapshot.semester != null, palette = palette)
         } else {
-            Row(modifier = GlanceModifier.fillMaxWidth()) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth()
+                    .background(palette.innerCard)
+                    .cornerRadius(snapshot.appearance.cardCornerRadiusDp.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
                 Box(
                     modifier = GlanceModifier
                         .width(4.dp)
-                        .height(if (size.height < 135.dp) 54.dp else 70.dp)
-                        .background(GlanceTheme.colors.primary)
+                        .height(if (size.height < 135.dp) 48.dp else 64.dp)
+                        .background(palette.courseStripe(occurrence.course.colorHex))
                         .cornerRadius(2.dp)
                 ) {}
                 Spacer(GlanceModifier.width(10.dp))
@@ -119,7 +133,7 @@ private fun NextCourseContent(snapshot: WidgetScheduleSnapshot) {
                         text = occurrence.course.displayShortTitle,
                         maxLines = if (size.width < 200.dp) 1 else 2,
                         style = TextStyle(
-                            color = GlanceTheme.colors.onSurface,
+                            color = palette.title,
                             fontSize = if (size.width < 200.dp) 14.sp else 16.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -129,7 +143,7 @@ private fun NextCourseContent(snapshot: WidgetScheduleSnapshot) {
                         text = occurrence.room,
                         maxLines = 1,
                         style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
+                            color = palette.subtitle,
                             fontSize = 11.sp
                         )
                     )
@@ -140,7 +154,7 @@ private fun NextCourseContent(snapshot: WidgetScheduleSnapshot) {
                                 "${occurrence.startSection}-${occurrence.endSection} 节",
                             maxLines = 1,
                             style = TextStyle(
-                                color = GlanceTheme.colors.primary,
+                                color = palette.accent,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -153,7 +167,7 @@ private fun NextCourseContent(snapshot: WidgetScheduleSnapshot) {
 }
 
 @Composable
-private fun EmptyNextCourse(hasSemester: Boolean) {
+private fun EmptyNextCourse(hasSemester: Boolean, palette: WidgetPalette) {
     Column(
         modifier = GlanceModifier.fillMaxWidth().padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -161,7 +175,7 @@ private fun EmptyNextCourse(hasSemester: Boolean) {
         Text(
             text = if (hasSemester) "未来两周没有课程" else "尚未设置当前学期",
             style = TextStyle(
-                color = GlanceTheme.colors.onSurface,
+                color = palette.title,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -169,8 +183,8 @@ private fun EmptyNextCourse(hasSemester: Boolean) {
         Text(
             text = "点击打开瓜瓜课程表",
             style = TextStyle(
-                color = GlanceTheme.colors.onSurfaceVariant,
-                fontSize = 10.sp
+                color = palette.subtitle,
+                fontSize = 11.sp
             )
         )
     }
@@ -192,4 +206,9 @@ private fun WidgetCourseOccurrence.statusText(snapshot: WidgetScheduleSnapshot):
 /** Keeps the 2.0.1 provider identity so launcher bindings survive an in-place upgrade. */
 class NextCourseWidgetProvider : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = NextCourseGlanceWidget()
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        nextWidgetRefresh.requestReload()
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+    }
 }

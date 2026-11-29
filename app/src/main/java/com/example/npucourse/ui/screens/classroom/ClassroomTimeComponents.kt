@@ -82,7 +82,7 @@ internal fun ClassroomTimeChooser(
 }
 
 @Composable
-internal fun ClassroomAvailabilityCard(room: OfficialClassroomRoom, slots: List<ClassroomSlot>, selected: Set<String>, onDetails: () -> Unit) {
+internal fun ClassroomAvailabilityCard(room: OfficialClassroomRoom, slots: List<ClassroomSlot>, selected: Set<String>, streak: com.example.npucourse.domain.classroom.FreeStreak?, onDetails: () -> Unit) {
     val requested = slots.filter { it.unit.id in selected && it.status == ClassroomSlotStatus.FREE }
     val otherFree = slots.count { it.unit.id !in selected && it.status == ClassroomSlotStatus.FREE && !it.historical }
     val timeLabels = ClassroomTimeSelection.labels(requested.map { it.unit })
@@ -93,6 +93,7 @@ internal fun ClassroomAvailabilityCard(room: OfficialClassroomRoom, slots: List<
                 Text(if (requested.any { it.historical }) "历史查询" else "所选节次空闲",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (streak != null) Text("连空至 ${streak.end}（连续 ${streak.sections} 节可用）", color = MaterialTheme.colorScheme.primary)
             timeLabels.take(2).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (timeLabels.size > 2 || otherFree > 0) {
                 Text(

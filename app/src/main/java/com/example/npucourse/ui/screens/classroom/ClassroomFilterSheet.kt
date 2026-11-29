@@ -45,30 +45,29 @@ internal fun ClassroomFilterSheet(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { onDate(date.minusDays(1)) }, enabled = !state.busy) {
+                    IconButton(onClick = { onDate(date.minusDays(1)) }) {
                         Icon(Icons.Default.ChevronLeft, contentDescription = "前一天")
                     }
                     OutlinedButton(
                         onClick = { showCalendar = true },
-                        enabled = !state.busy,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(state.date)
                     }
-                    IconButton(onClick = { onDate(date.plusDays(1)) }, enabled = !state.busy) {
+                    IconButton(onClick = { onDate(date.plusDays(1)) }) {
                         Icon(Icons.Default.ChevronRight, contentDescription = "后一天")
                     }
                 }
                 if (date != today) {
-                    TextButton(onClick = { onDate(today) }, enabled = !state.busy) { Text("回到今天") }
+                    TextButton(onClick = { onDate(today) }) { Text("回到今天") }
                 }
                 ClassroomFilterOptions(
                     label = "校区", options = state.campuses, selectedId = state.campusId,
-                    enabled = !state.busy, onSelect = onCampus
+                    enabled = true, onSelect = onCampus
                 )
                 ClassroomFilterOptions(
-                    label = "教学楼", options = state.buildings, selectedId = state.buildingId,
-                    enabled = !state.busy, onSelect = onBuilding
+                    label = "教学楼", options = state.buildings.sortedByDescending { it.id in state.favoriteBuildings }, selectedId = state.buildingId,
+                    enabled = true, onSelect = onBuilding
                 )
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
@@ -87,7 +86,7 @@ internal fun ClassroomFilterSheet(
                 TextButton(onClick = {
                     picker.selectedDateMillis?.let { onDate(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
                     showCalendar = false
-                }, enabled = picker.selectedDateMillis != null && !state.busy) { Text("确定") }
+                }, enabled = picker.selectedDateMillis != null) { Text("确定") }
             },
             dismissButton = { TextButton(onClick = { showCalendar = false }) { Text("取消") } }
         ) {

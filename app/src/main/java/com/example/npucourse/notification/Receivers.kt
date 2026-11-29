@@ -10,6 +10,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.media.AudioAttributes
+import android.net.Uri
+import androidx.room.withTransaction
+import com.example.npucourse.data.local.AppDatabase
 import android.provider.Settings
 import com.example.npucourse.data.preferences.AppSettings
 import com.example.npucourse.data.preferences.SettingsRepository
@@ -68,6 +71,12 @@ class CourseAlarmReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ExamReminderScheduler.ACTION_EXAM_REMINDER) {
+            val reminder = ExamReminderScheduler.decode(intent.data) ?: return
+            val app = context.applicationContext
+            BroadcastReceiverWork.handoff(this) { showExamNotification(app, reminder) }
+            return
+        }
         if (!intent.isValidCourseAlarm()) {
             Log.w(ALARM_TAG, "Ignored invalid course alarm intent")
             return
@@ -93,6 +102,40 @@ class CourseAlarmReceiver : BroadcastReceiver() {
                 startTime,
                 notificationId
             )
+        }
+    }
+
+    private fun showExamNotification(context: Context, reminder: ExamReminder) {
+        val now = System.currentTimeMillis()
+        if (now !in reminder.triggerAtMillis until reminder.startMillis) return
+        // Validate against Room at delivery, including an edit or switch immediately before the alarm.
+        val db = AppDatabase.getInstance(context)
+        val exam = runBlocking {
+            db.withTransaction {
+                if (db.semesterDao().getCurrentSemesterSync()?.id != reminder.semesterId) return@withTransaction null
+                db.examDao().getExamsBySemesterSync(reminder.semesterId).firstOrNull { it.id == reminder.examId }?.toDomain()
+            }
+        } ?: return
+        if (ExamReminderScheduler.startMillis(exam) != reminder.startMillis) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        val channel = "npucourse_exam_reminders"
+        manager.createNotificationChannel(NotificationChannel(channel, "考试提醒", NotificationManager.IMPORTANCE_HIGH))
+        val open = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse("npucourse://exams"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val click = PendingIntent.getActivity(context, ExamReminderScheduler.requestCode(reminder.identity), open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val content = listOf(exam.examDate, exam.startTime, exam.room, exam.seatNumber.takeIf(String::isNotBlank)?.let { "座位 $it" })
+            .filterNot { it.isNullOrBlank() }.joinToString(" · ")
+        val notification = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("考试提醒 · ${exam.courseName}")
+            .setContentText(content).setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setContentIntent(click).setAutoCancel(true).build()
+        try {
+            manager.notify(reminder.identity, ExamReminderScheduler.requestCode(reminder.identity), notification)
+        } catch (error: SecurityException) {
+            Log.w(ALARM_TAG, "Exam reminder notification permission denied", error)
         }
     }
 

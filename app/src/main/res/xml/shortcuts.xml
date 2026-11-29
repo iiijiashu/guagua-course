@@ -21,6 +21,16 @@
             android:data="npucourse://bus" />
     </shortcut>
     <shortcut
+        android:shortcutId="classrooms"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_services"
+        android:shortcutShortLabel="@string/shortcut_classrooms_short"
+        android:shortcutLongLabel="@string/shortcut_classrooms_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="npucourse://classrooms" />
+    </shortcut>
+    <shortcut
         android:shortcutId="nwpu_services"
         android:enabled="true"
         android:icon="@drawable/ic_shortcut_services"

@@ -1,9 +1,21 @@
 package com.example.npucourse.ui.screens.campus
 
+import androidx.core.net.toUri
+import com.example.npucourse.ui.components.NoticeKind
+import com.example.npucourse.ui.components.StatusBanner
+import com.example.npucourse.ui.components.UiAction
+import com.example.npucourse.ui.theme.Spacing
+import com.example.npucourse.ui.theme.tabularNumbers
+import com.example.npucourse.data.preferences.CampusDisplayStore
+import com.example.npucourse.data.preferences.CampusSnapshot
+import com.example.npucourse.data.preferences.BookingPresetStore
+import com.example.npucourse.ui.components.addCampusCalendarEvent
+import com.example.npucourse.ui.components.campusEventTime
+import com.example.npucourse.data.preferences.BookingDisplay
+import com.example.npucourse.data.preferences.toBookingDisplay
 import android.graphics.Bitmap
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -28,9 +40,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -54,7 +66,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,11 +84,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.npucourse.data.auth.CampusNetwork
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.CampusRoute
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.data.auth.NwpuWebViewClient
 import com.example.npucourse.ui.screens.importer.NwpuNativeLoginPanel
@@ -90,7 +107,16 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import com.example.npucourse.data.preferences.RecentBookingCompanions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -108,31 +134,42 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     val session = remember { IcBookingSession(repository) }
     val sessionGeneration by NwpuSession.events.collectAsState()
     val accountRevision by NwpuSession.accountChanges.collectAsState()
+    val displayContext = androidx.compose.ui.platform.LocalContext.current
+    val displayStore = remember(displayContext) { CampusDisplayStore(displayContext) }
+    val bookingDisplayKey = CampusDisplayStore.ROOM
+    val displayRevision by NwpuSession.accountChanges.collectAsState()
+    var bookingDisplay by remember(displayRevision) { mutableStateOf<CampusSnapshot<List<BookingDisplay>>?>(null) }
+    var bookingDisplayOwner by remember(displayRevision) { mutableStateOf<Long?>(null) }
+    var directoryDisplay by remember(displayRevision) { mutableStateOf(displayStore.read<List<String>>(bookingDisplayKey + "-directory")) }
     var categories by remember { mutableStateOf<List<IcSpaceJson.Category>>(emptyList()) }
     var selectedKind by remember { mutableStateOf<Long?>(null) }
     var selectedDate by remember { mutableStateOf(LocalDate.now(IcSpaceJson.SCHOOL_ZONE)) }
     var rooms by remember { mutableStateOf<List<IcSpaceJson.Room>?>(null) }
-    var reservations by remember { mutableStateOf<List<IcSpaceJson.Reservation>>(emptyList()) }
+    var reservations by remember(accountRevision) { mutableStateOf<List<IcSpaceJson.Reservation>>(emptyList()) }
+    var reservationsOwner by remember(accountRevision) { mutableStateOf<Long?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var cancelling by remember { mutableStateOf(false) }
+    var message by remember(accountRevision) { mutableStateOf<String?>(null) }
     // 提示语气：成功用主色、失败用错误色。之前统一红色，导致"预约成功"看起来像报错。
-    var noticeKind by remember { mutableStateOf(NoticeKind.ERROR) }
+    var noticeKind by remember(accountRevision) { mutableStateOf(NoticeKind.ERROR) }
     // 我的预约是否成功加载过（false 时不能显示"暂无预约"，那是假话）
-    var reservationsOk by remember { mutableStateOf(false) }
-    var reservationsError by remember { mutableStateOf<String?>(null) }
+    var reservationsOk by remember(accountRevision) { mutableStateOf(false) }
+    var reservationsError by remember(accountRevision) { mutableStateOf<String?>(null) }
     var roomsError by remember { mutableStateOf<String?>(null) }
     // 预约记录最近一次成功刷新的时间（失败保留旧数据时用户必须能看出来）
-    var updatedAt by remember { mutableStateOf(java.time.LocalDateTime.now()) }
-    var bookingRoom by remember { mutableStateOf<IcSpaceJson.Room?>(null) }
+    var updatedAt by remember(accountRevision) { mutableStateOf(java.time.LocalDateTime.now()) }
+    var bookingRoom by remember(accountRevision) { mutableStateOf<IcSpaceJson.Room?>(null) }
     var pendingBooking by remember(accountRevision) { mutableStateOf<IcSpaceJson.RoomBookingReceipt?>(null) }
-    var cancelTarget by remember { mutableStateOf<IcSpaceJson.Reservation?>(null) }
+    var cancelTarget by remember(accountRevision) { mutableStateOf<IcSpaceJson.Reservation?>(null) }
+    var endEarlyTarget by remember(accountRevision) { mutableStateOf<IcSpaceJson.Reservation?>(null) }
     // 信用分明细弹窗
-    var creditDetailOpen by remember { mutableStateOf(false) }
-    var creditRecords by remember { mutableStateOf<List<IcSpaceJson.CreditRecord>?>(null) }
-    var creditDetailError by remember { mutableStateOf<String?>(null) }
-    var accNo by remember { mutableStateOf<Long?>(null) }
+    var creditDetailOpen by remember(accountRevision) { mutableStateOf(false) }
+    var creditRecords by remember(accountRevision) { mutableStateOf<List<IcSpaceJson.CreditRecord>?>(null) }
+    var creditDetailError by remember(accountRevision) { mutableStateOf<String?>(null) }
+    var accNo by remember(accountRevision) { mutableStateOf<Long?>(null) }
+    var summaryRead by remember { mutableStateOf<Job?>(null) }
     var idleSummary by remember { mutableStateOf<List<IcSpaceJson.IdleSummary>>(emptyList()) }
-    var credit by remember { mutableStateOf<IcSpaceJson.CreditSummary?>(null) }
+    var credit by remember(accountRevision) { mutableStateOf<IcSpaceJson.CreditSummary?>(null) }
     val scope = rememberCoroutineScope()
     // 预约日期固定按学校所在时区算：手机时区/时间被改过时，"明天"会错一天
     val today = remember { LocalDate.now(IcSpaceJson.SCHOOL_ZONE) }
@@ -141,7 +178,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
 
     fun openOfficialBooking() {
         try {
-            appContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OfficialIcSpaceRepository.ENTRY_URL)))
+            appContext.startActivity(Intent(Intent.ACTION_VIEW, OfficialIcSpaceRepository.ENTRY_URL.toUri()))
         } catch (_: ActivityNotFoundException) {
             message = "请在西工大 App 打开图书馆研修间预约"
             noticeKind = NoticeKind.ERROR
@@ -157,22 +194,77 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     fun loadAll() {
         val view = session.browser ?: return
         if (!session.pageReady || busy) return
+        summaryRead?.cancel()
         busy = true
         reservationsOk = false
         reservationsError = null
         roomsError = null
+        val startAcctRev = NwpuSession.accountChanges.value
         session.launchRead(scope) {
             try {
-                accNo = session.readAccount(view) ?: return@launchRead
+                val currentAccNo = session.readAccount(view) ?: return@launchRead
+                session.accountConfirmed()
+                if (NwpuSession.accountChanges.value != startAcctRev) return@launchRead
+                val switched = (accNo != null && accNo != currentAccNo) ||
+                    (reservationsOwner != null && reservationsOwner != currentAccNo)
+                accNo = currentAccNo
+                if (switched) {
+                    reservations = emptyList()
+                    reservationsOwner = null
+                    reservationsOk = false
+                    reservationsError = null
+                    pendingBooking = null
+                    cancelTarget = null
+                    endEarlyTarget = null
+                    bookingRoom = null
+                    bookingDisplay = null
+                    bookingDisplayOwner = null
+                    credit = null
+                    creditDetailOpen = false
+                    creditRecords = null
+                }
+                displayStore.setActiveIcAccount(currentAccNo)
+                if (bookingDisplayOwner != currentAccNo) {
+                    bookingDisplay = displayStore.readAccountBookings(bookingDisplayKey, currentAccNo)
+                    bookingDisplayOwner = currentAccNo
+                }
+                if (pendingBooking == null) {
+                    displayStore.readPendingRoom(currentAccNo)?.let { saved ->
+                        val savedDate = runCatching { LocalDate.parse(saved.date) }.getOrNull()
+                        if (savedDate != null) {
+                            pendingBooking = IcSpaceJson.RoomBookingReceipt(
+                                saved.devId,
+                                saved.roomName,
+                                savedDate,
+                                saved.begin,
+                                saved.end,
+                                saved.theme,
+                                saved.memberAccounts.ifEmpty { setOf(saved.accNo) },
+                            )
+                            noticeKind = NoticeKind.PENDING
+                            message = "检测到上次未确认的研修间预约（${saved.roomName} ${saved.begin}–${saved.end}），正在核对官方预约记录。"
+                        } else {
+                            displayStore.clearPendingRoom(currentAccNo)
+                        }
+                    }
+                }
                 val expected = pendingBooking
                 try {
-                    reservations = repository.myReservations(view, today, maxOf(today.plusDays(7), expected?.date ?: today))
+                    val fetched = repository.myReservations(view, minOf(today, expected?.date ?: today), maxOf(today.plusDays(7), expected?.date ?: today))
+                        .filter { it.kind != IcSpaceJson.ReservationKind.Seat }
+                    if (NwpuSession.accountChanges.value != startAcctRev || accNo != currentAccNo) return@launchRead
+                    reservations = fetched
+                    reservationsOwner = currentAccNo
+                    val summaryRows = fetched.mapNotNull { it.toBookingDisplay() }.take(30)
+                    bookingDisplay = displayStore.saveAccountBookings(bookingDisplayKey, currentAccNo, summaryRows)
+                    bookingDisplayOwner = currentAccNo
                     reservationsOk = true
                     updatedAt = java.time.LocalDateTime.now(IcSpaceJson.SCHOOL_ZONE)
                     if (expected != null && expected == pendingBooking) {
-                        val confirmed = expected.matchingReservation(reservations)
+                        val confirmed = expected.matchingReservation(fetched)
                         if (confirmed != null) {
                             pendingBooking = null
+                            displayStore.clearPendingRoom(currentAccNo)
                             noticeKind = NoticeKind.SUCCESS
                             message = "${expected.roomName} ${expected.begin}–${expected.end} 已在官方预约记录中确认"
                         } else {
@@ -182,6 +274,12 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
+                    if (failure is OfficialIcSpaceRepository.VerificationRequired) throw failure
+                    if (reservationsOwner != currentAccNo) {
+                        reservations = emptyList()
+                        reservationsOwner = null
+                        reservationsOk = false
+                    }
                     reservationsError = failure.message ?: "预约记录查询失败"
                     if (expected != null && expected == pendingBooking) {
                         message = "官方记录读取失败，请刷新或打开官方预约页核对"
@@ -189,21 +287,29 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 }
                 val cats = repository.categories(view)
                 categories = cats
-                session.accountConfirmed()
-                val kind = selectedKind?.takeIf { id -> cats.any { it.kindId == id } } ?: cats.firstOrNull()?.kindId
+                directoryDisplay = displayStore.save(bookingDisplayKey + "-directory", cats.map { it.kindName.take(100) }.take(30))
+                val preferred = selectedKind ?: BookingPresetStore(appContext).read(CampusDisplayStore.ROOM)?.areaId
+                val kind = preferred?.takeIf { id -> cats.any { it.kindId == id } } ?: cats.firstOrNull()?.kindId
                 selectedKind = kind
                 rooms = null
                 rooms = if (kind == null) emptyList() else repository.rooms(view, kind, selectedDate)
                 if (noticeKind == NoticeKind.ERROR) message = null
-                session.launchRead(scope) {
-                    delay(3_000)
-                    runCatching { repository.idleSummary(view) }.onSuccess { idleSummary = it }
-                    delay(1_200)
-                    runCatching { repository.creditSummary(view) }.onSuccess { credit = it }
+                summaryRead = session.launchRead(scope) {
+                    try {
+                        idleSummary = repository.idleSummary(view)
+                        credit = repository.creditSummary(view)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Optional summaries do not replace the room list or reservations.
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                if (failure is OfficialIcSpaceRepository.VerificationRequired && session.browser === view) {
+                    session.challengeRequired(view.url.orEmpty())
+                }
                 roomsError = failure.message ?: "研修间数据加载失败"
                 if (!reservationsOk && reservationsError == null) {
                     reservationsError = "暂时无法查询预约记录"
@@ -233,6 +339,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
         val kind = selectedKind ?: return
         val view = session.browser ?: return
         if (busy) return
+        summaryRead?.cancel()
         busy = true
         rooms = null
         roomsError = null
@@ -242,6 +349,9 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                if (failure is OfficialIcSpaceRepository.VerificationRequired && session.browser === view) {
+                    session.challengeRequired(view.url.orEmpty())
+                }
                 roomsError = failure.message ?: "房间查询失败"
             } finally {
                 busy = false
@@ -249,7 +359,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(session.readyUrl) {
+    LaunchedEffect(session.readyUrl, accountRevision) {
         if (session.pageReady) {
             snapshotFlow { busy }.first { !it }
             loadAll()
@@ -282,10 +392,19 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
             )
         }
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).fillMaxSize().imePadding()) {
+            if (!reservationsOk) {
+                CachedBookingDisplay(
+                    if (bookingDisplayOwner != null && bookingDisplayOwner == accNo) bookingDisplay else null,
+                    directoryDisplay,
+                )
+            }
             IcBookingWebViewPane(
                 serviceKey = SERVICE_KEY_IC, session = session,
-                allowSessionRefresh = !busy && bookingRoom == null && cancelTarget == null,
+                allowSessionRefresh = !busy && bookingRoom == null && cancelTarget == null && endEarlyTarget == null,
+                reading = busy,
+                readError = roomsError ?: reservationsError,
+                canSwitchRoute = bookingRoom == null && cancelTarget == null && endEarlyTarget == null && !cancelling,
             )
             val displayMessage = session.error ?: if (session.loginSubmittedAt != 0L) {
                 "正在等学校确认登录…"
@@ -298,30 +417,20 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 else -> noticeKind
             }
             if (displayMessage != null) {
-                // 报错旁边就要有出路：之前"重新加载"在列表最底部，用户得滚到底才找得到
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        (if (displayKind == NoticeKind.SUCCESS) "✓ " else "") + displayMessage,
-                        // 三种语气：成功=主色、进行中=次要色（不要伪装成成功）、失败=错误色
-                        color = when (displayKind) {
-                            NoticeKind.SUCCESS -> MaterialTheme.colorScheme.primary
-                            NoticeKind.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
-                            NoticeKind.ERROR -> MaterialTheme.colorScheme.error
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (displayKind == NoticeKind.SUCCESS) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (displayKind == NoticeKind.ERROR && !busy && !session.pageLoading) {
-                        TextButton(onClick = { refresh() }) { Text("重试") }
-                    }
-                    if (noticeKind == NoticeKind.PENDING && !busy && session.error == null) {
+                val retry = if (displayKind == NoticeKind.ERROR && !busy && !session.pageLoading) {
+                    UiAction("重试") { refresh() }
+                } else null
+                StatusBanner(
+                    displayKind.tone, displayMessage,
+                    modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
+                    action = retry,
+                )
+                if (noticeKind == NoticeKind.PENDING && !busy && session.error == null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = ::openOfficialBooking, modifier = Modifier.heightIn(min = 48.dp)) { Text("官方预约页") }
                         if (reservationsOk) {
                             TextButton(onClick = {
+                                accNo?.let { displayStore.clearPendingRoom(it) }
                                 pendingBooking = null
                                 message = null
                                 noticeKind = NoticeKind.ERROR
@@ -349,20 +458,66 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                         loadRooms()
                     },
                     rooms = rooms,
-                    reservations = reservations,
+                    reservations = if (reservationsOwner != null && reservationsOwner == accNo) reservations else emptyList(),
                     idleSummary = idleSummary,
                     credit = credit,
-                    onBook = { bookingRoom = it },
-                    onCancel = { cancelTarget = it },
+                    onBook = { summaryRead?.cancel(); bookingRoom = it },
+                    onCancel = { summaryRead?.cancel(); cancelTarget = it },
+                    onExpand = { res ->
+                        if (busy || !session.pageReady) return@IcBookingBody
+                        val view = session.browser ?: return@IcBookingBody
+                        val requestOwner = accNo ?: return@IcBookingBody
+                        val startAcctRev = NwpuSession.accountChanges.value
+                        summaryRead?.cancel()
+                        busy = true
+                        session.launchRead(scope) {
+                            try {
+                                repository.expandReservation(view, res.resvId).onSuccess { msg ->
+                                    noticeKind = NoticeKind.SUCCESS
+                                    message = msg
+                                    try {
+                                        val fetched = repository.myReservations(view, today, today.plusDays(7))
+                                            .filter { it.kind != IcSpaceJson.ReservationKind.Seat }
+                                        if (NwpuSession.accountChanges.value == startAcctRev && accNo == requestOwner) {
+                                            reservations = fetched
+                                            reservationsOwner = requestOwner
+                                            val summaryRows = fetched.mapNotNull { it.toBookingDisplay() }.take(30)
+                                            bookingDisplay = displayStore.saveAccountBookings(bookingDisplayKey, requestOwner, summaryRows)
+                                            bookingDisplayOwner = requestOwner
+                                        }
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        reservationsError = "操作已受理，预约列表刷新失败，请点击刷新核对"
+                                        message = "$msg（预约列表刷新失败，请点击刷新核对）"
+                                    }
+                                }.onFailure { failure ->
+                                    noticeKind = NoticeKind.ERROR
+                                    message = "续时失败：${failure.message ?: "请打开官方页面操作"}"
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                noticeKind = NoticeKind.ERROR
+                                message = "续时未完成：${failure.message ?: "请刷新重试"}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    onEndEarly = { res ->
+                        if (!busy && session.pageReady) endEarlyTarget = res
+                    },
+                    onOpenOfficial = ::openOfficialBooking,
                     onReload = { loadAll() },
                     onOpenCreditDetail = { creditDetailOpen = true; loadCreditRecords() },
                     today = today,
                     loading = busy,
                     roomsError = roomsError,
-                    reservationsOk = reservationsOk,
+                    reservationsOk = reservationsOk && reservationsOwner == accNo,
                     reservationsError = reservationsError,
                     updatedAt = updatedAt,
-                    canWrite = accNo != null && noticeKind != NoticeKind.PENDING,
+                    canWrite = accNo != null && reservationsOwner == accNo && noticeKind != NoticeKind.PENDING,
                 )
             }
         }
@@ -379,9 +534,10 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
             onReconnect = { bookingRoom = null; refresh() },
             onSubmitted = { expected, accepted ->
                 bookingRoom = null
-                pendingBooking = expected
-                message = if (accepted) "学校已受理，正在核对官方预约记录" else "提交结果不明确，正在核对官方预约记录"
-                noticeKind = NoticeKind.PENDING
+                pendingBooking = if (accepted) null else expected
+                message = if (accepted) "学校已受理，正在刷新官方预约记录" else "提交结果不明确，正在核对官方预约记录"
+                noticeKind = if (accepted) NoticeKind.SUCCESS else NoticeKind.PENDING
+                reservationsOk = false
                 loadAll()
             },
         )
@@ -403,12 +559,13 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                         if (view != null) {
                             scope.launch {
                                 busy = true
+                                cancelling = true
                                 try {
                                     message = repository.cancel(view, target)
                                     noticeKind = NoticeKind.SUCCESS
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
-                                } catch (unconfirmed: IcSpaceJson.BookingUnconfirmedException) {
+                                } catch (_: IcSpaceJson.BookingUnconfirmedException) {
                                     message = "学校未返回明确的取消结果，请先查看预约记录确认"
                                     noticeKind = NoticeKind.PENDING
                                 } catch (failure: Exception) {
@@ -416,6 +573,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                                     noticeKind = NoticeKind.ERROR
                                 } finally {
                                     busy = false
+                                    cancelling = false
                                 }
                                 loadAll()
                             }
@@ -424,6 +582,64 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                 ) { Text("确认取消") }
             },
             dismissButton = { TextButton(onClick = { cancelTarget = null }) { Text("保留预约") } },
+        )
+    }
+
+    endEarlyTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { endEarlyTarget = null },
+            title = { Text("确定要提前结束使用吗？") },
+            text = { Text("${target.roomName}（${formatRange(target.beginTimeMillis, target.endTimeMillis)}）将立即提前结束，无法撤销。") },
+            confirmButton = {
+                Button(
+                    enabled = !busy && reservationsOk && session.pageReady,
+                    onClick = {
+                        val view = session.browser
+                        val requestOwner = accNo
+                        val startAcctRev = NwpuSession.accountChanges.value
+                        endEarlyTarget = null
+                        if (view != null && requestOwner != null) {
+                            summaryRead?.cancel()
+                            busy = true
+                            session.launchRead(scope) {
+                                try {
+                                    repository.endEarly(view, target.resvId, target.uuid).onSuccess { msg ->
+                                        noticeKind = NoticeKind.SUCCESS
+                                        message = msg
+                                        try {
+                                            val fetched = repository.myReservations(view, today, today.plusDays(7))
+                                                .filter { it.kind != IcSpaceJson.ReservationKind.Seat }
+                                            if (NwpuSession.accountChanges.value == startAcctRev && accNo == requestOwner) {
+                                                reservations = fetched
+                                                reservationsOwner = requestOwner
+                                                val summaryRows = fetched.mapNotNull { it.toBookingDisplay() }.take(30)
+                                                bookingDisplay = displayStore.saveAccountBookings(bookingDisplayKey, requestOwner, summaryRows)
+                                                bookingDisplayOwner = requestOwner
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            reservationsError = "操作已受理，预约列表刷新失败，请点击刷新核对"
+                                            message = "$msg（预约列表刷新失败，请点击刷新核对）"
+                                        }
+                                    }.onFailure { failure ->
+                                        noticeKind = NoticeKind.ERROR
+                                        message = "提前结束失败：${failure.message ?: "请打开官方页面操作"}"
+                                    }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    noticeKind = NoticeKind.ERROR
+                                    message = "提前结束未完成：${failure.message ?: "请刷新重试"}"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                ) { Text("确认结束") }
+            },
+            dismissButton = { TextButton(onClick = { endEarlyTarget = null }) { Text("继续使用") } },
         )
     }
 
@@ -438,7 +654,7 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                         "满分 500。预约未签到（违约）、超时未签离等会扣分；扣分过多会被限制预约。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 8.dp),
+                        modifier = Modifier.padding(bottom = Spacing.sm),
                     )
                     when {
                         creditDetailError != null -> {
@@ -456,17 +672,16 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
                         else -> {
                             LazyColumn(Modifier.heightIn(max = 320.dp)) {
                                 items(creditRecords!!) { rec ->
-                                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
                                         Text(
                                             "${rec.kind}　-${rec.change} 分",
                                             style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.error,
                                         )
                                         Text(
                                             listOf(formatCreditTime(rec.atMillis), rec.location, rec.memo)
                                                 .filter { it.isNotBlank() }.joinToString(" · "),
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.tabularNumbers,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
@@ -488,6 +703,12 @@ fun IcSpaceBookingScreen(onBack: () -> Unit) {
     }
 }
 
+internal fun icReservationListKey(res: IcSpaceJson.Reservation, index: Int): String = when {
+    res.resvId > 0L -> "id-${res.resvId}"
+    res.uuid.isNotBlank() -> "uuid-${res.uuid}"
+    else -> "row-$index-${res.beginTimeMillis}-${res.endTimeMillis}"
+}
+
 @Composable
 private fun IcBookingBody(
     categories: List<IcSpaceJson.Category>,
@@ -501,6 +722,9 @@ private fun IcBookingBody(
     credit: IcSpaceJson.CreditSummary?,
     onBook: (IcSpaceJson.Room) -> Unit,
     onCancel: (IcSpaceJson.Reservation) -> Unit,
+    onExpand: (IcSpaceJson.Reservation) -> Unit = {},
+    onEndEarly: (IcSpaceJson.Reservation) -> Unit = {},
+    onOpenOfficial: () -> Unit = {},
     onReload: () -> Unit,
     onOpenCreditDetail: () -> Unit,
     today: LocalDate,
@@ -511,15 +735,23 @@ private fun IcBookingBody(
     updatedAt: java.time.LocalDateTime,
     canWrite: Boolean,
 ) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    val calendarContext = LocalContext.current
+    var onlyAvailable by remember { mutableStateOf(false) }
+    val timesByRoom = remember(rooms, selectedDate, loading) {
+        rooms.orEmpty().associate { it.devId to it.schedule.choices(selectedDate) }
+    }
+    val visibleRooms = remember(rooms, timesByRoom, onlyAvailable) {
+        rooms.orEmpty().filter { !onlyAvailable || (it.rulesKnown && timesByRoom[it.devId]?.reason == null) }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = Spacing.lg)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("我的预约（本周）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("我的预约（本周）", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 if (reservationsOk) {
                     // 用户需要知道数据是"刚才刷的"还是"上次的"（尤其失败保留旧数据之后）
                     Text(
                         "更新于 " + updatedAt.format(DateTimeFormatter.ofPattern("HH:mm")),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.tabularNumbers,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -540,17 +772,17 @@ private fun IcBookingBody(
             }
         }
         if (reservations.isNotEmpty()) {
-            items(reservations, key = { it.resvId }) { res ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(res.roomName, fontWeight = FontWeight.Bold)
+            itemsIndexed(reservations, key = { idx, res -> icReservationListKey(res, idx) }) { _, res ->
+                Card(Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
+                    Column(Modifier.padding(Spacing.sm)) {
+                        Text(res.roomName, style = MaterialTheme.typography.titleSmall)
                         Text(
                             buildString {
                                 append(formatRange(res.beginTimeMillis, res.endTimeMillis))
                                 append(" · ${res.theme}")
                                 if (res.memberCount > 0) append(" · ${res.memberCount} 人")
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabularNumbers,
                         )
                         Text(
                             // 不要暴露内部状态位（"状态码 16"没人看得懂，而 16 正是"违约"）
@@ -559,7 +791,40 @@ private fun IcBookingBody(
                             color = if (res.breached) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         )
                         if (res.cancellable) {
-                            TextButton(onClick = { onCancel(res) }, enabled = !loading && reservationsOk && canWrite) { Text("取消预约") }
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                if (res.upcoming || res.ongoing) {
+                                    TextButton(onClick = onOpenOfficial) { Text("去签到") }
+                                }
+                                TextButton(onClick = { addCampusCalendarEvent(calendarContext, "图书馆研修间预约", res.roomName,
+                                    res.beginTimeMillis, res.endTimeMillis) }) { Text("添加到日历") }
+                                if (res.ongoing && res.resvId > 0L) {
+                                    TextButton(
+                                        onClick = { onExpand(res) },
+                                        enabled = !loading && reservationsOk && canWrite,
+                                    ) { Text("续时") }
+                                    TextButton(
+                                        onClick = { onEndEarly(res) },
+                                        enabled = !loading && reservationsOk && canWrite,
+                                    ) { Text("提前结束") }
+                                }
+                                TextButton(onClick = { onCancel(res) }, enabled = !loading && reservationsOk && canWrite) { Text("取消预约") }
+                            }
+                        } else if (res.upcoming || res.ongoing) {
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                TextButton(onClick = onOpenOfficial) { Text("去签到") }
+                                TextButton(onClick = { addCampusCalendarEvent(calendarContext, "图书馆研修间预约", res.roomName,
+                                    res.beginTimeMillis, res.endTimeMillis) }) { Text("添加到日历") }
+                                if (res.ongoing && res.resvId > 0L) {
+                                    TextButton(
+                                        onClick = { onExpand(res) },
+                                        enabled = !loading && reservationsOk && canWrite,
+                                    ) { Text("续时") }
+                                    TextButton(
+                                        onClick = { onEndEarly(res) },
+                                        enabled = !loading && reservationsOk && canWrite,
+                                    ) { Text("提前结束") }
+                                }
+                            }
                         }
                     }
                 }
@@ -567,10 +832,10 @@ private fun IcBookingBody(
         }
         if (idleSummary.isNotEmpty() || credit != null) {
             item {
-                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Card(Modifier.fillMaxWidth().padding(vertical = Spacing.sm)) {
+                    Column(Modifier.padding(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         if (idleSummary.isNotEmpty()) {
-                            Text("现在哪里有空闲", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text("现在哪里有空闲", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 // "6/7" 没人看得懂哪个是空闲：显式写"空闲 x / 共 y 间"
                                 idleSummary.joinToString("　") { s ->
@@ -598,10 +863,10 @@ private fun IcBookingBody(
             }
         }
         item {
-            Text("选择区域", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+            Text("选择区域", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = Spacing.md))
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
                 categories.forEach { cat ->
                     FilterChip(
@@ -616,41 +881,42 @@ private fun IcBookingBody(
                 onSelectDate(java.time.temporal.ChronoUnit.DAYS.between(today, day).toInt())
             }
         }
+        item { FilterChip(onlyAvailable, { onlyAvailable = !onlyAvailable }, label = { Text("只看所选日期可约房间") }) }
         when {
             roomsError != null -> item {
                 Text(
                     "房间查询失败。$roomsError",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(vertical = 12.dp),
+                    modifier = Modifier.padding(vertical = Spacing.md),
                 )
                 TextButton(onClick = onReload, enabled = !loading) { Text("重试房间查询") }
             }
             rooms == null -> item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(Spacing.xl), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Text(
                             "正在读取房间…（首次使用需要先完成学校登录）",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 10.dp),
+                            modifier = Modifier.padding(top = Spacing.sm),
                         )
                     }
                 }
             }
-            rooms.isEmpty() -> item {
+            visibleRooms.isEmpty() -> item {
                 Text(
                     "该分类下没有可用房间，或所选日期超出可预约范围",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp),
+                    modifier = Modifier.padding(vertical = Spacing.lg),
                 )
             }
-            else -> items(rooms, key = { it.devId }) { room ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(room.name, fontWeight = FontWeight.Bold)
+            else -> items(visibleRooms, key = { it.devId }) { room ->
+                Card(Modifier.fillMaxWidth().padding(vertical = Spacing.xs)) {
+                    Column(Modifier.padding(Spacing.sm)) {
+                        Text(room.name, style = MaterialTheme.typography.titleSmall)
                         Text(
                             listOf(
                                 room.labName,
@@ -661,7 +927,7 @@ private fun IcBookingBody(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        val times = remember(room, selectedDate, loading) { room.schedule.choices(selectedDate) }
+                        val times = timesByRoom.getValue(room.devId)
                         BookingAvailability(times)
                         if (!room.rulesKnown) {
                             Text("学校未提供人数规则", style = MaterialTheme.typography.labelSmall)
@@ -669,7 +935,7 @@ private fun IcBookingBody(
                         Button(
                             onClick = { onBook(room) },
                             enabled = !loading && reservationsOk && canWrite && room.rulesKnown && times.reason == null,
-                            modifier = Modifier.padding(top = 4.dp),
+                            modifier = Modifier.padding(top = Spacing.xs),
                         ) {
                             Text("选择时段")
                         }
@@ -678,7 +944,7 @@ private fun IcBookingBody(
             }
         }
         item {
-            TextButton(onClick = onReload, enabled = !loading, modifier = Modifier.padding(vertical = 8.dp)) { Text("重新加载") }
+            TextButton(onClick = onReload, enabled = !loading, modifier = Modifier.padding(vertical = Spacing.sm)) { Text("重新加载") }
         }
     }
 }
@@ -716,7 +982,7 @@ internal class IcManualCaptchaState(
         private set
     var piece by mutableStateOf<Bitmap?>(null)
         private set
-    var offset by mutableStateOf(0f)
+    var offset by mutableFloatStateOf(0f)
         private set
     var userAdjusted by mutableStateOf(false)
         private set
@@ -745,13 +1011,9 @@ internal class IcManualCaptchaState(
         feedback = message
     }
 
-    fun formChanged() {
-        if (verification != null) reset("预约信息已更改，请重新获取图片并拖动验证")
-    }
-
     fun move(value: Float) {
         if (!busy && captcha != null && verification == null) {
-            offset = value.coerceIn(0f, SLIDER_TRACK_WIDTH)
+            offset = value.coerceIn(0f, SLIDER_TRAVEL)
             userAdjusted = true
         }
     }
@@ -790,7 +1052,7 @@ internal class IcManualCaptchaState(
             val checked = repository.verifyCaptcha(view, sheet, offset)
             account()
             verification = checked
-            feedback = "滑块验证通过。请核对下方预约信息，再确认提交。"
+            feedback = "滑块验证通过，正在提交预约…"
             null
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -814,17 +1076,19 @@ internal class IcManualCaptchaState(
 internal fun ManualBookingCaptcha(
     state: IcManualCaptchaState,
     enabled: Boolean,
+    onVerified: () -> Unit,
     onBoundaryFailure: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val submit by rememberUpdatedState(onVerified)
     val currentFailureHandler by rememberUpdatedState(onBoundaryFailure)
     LaunchedEffect(state) {
         if (state.load() != null) currentFailureHandler()
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("人工滑块验证", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        Text("人工滑块验证", style = MaterialTheme.typography.titleSmall)
         Text(
-            "请亲手拖动下方滑块，让拼图块对准这张图片的缺口，再点「验证滑块」。",
+            "拖动滑块把拼图对准缺口。松手即验证，通过后自动提交。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -836,6 +1100,13 @@ internal fun ManualBookingCaptcha(
                 piece = piece,
                 offsetX = state.offset,
                 onOffsetChange = state::move,
+                onDragFinished = {
+                    scope.launch {
+                        val failure = state.verify()
+                        if (state.verification != null) submit()
+                        else if (failure != null && failure !is IcSpaceJson.CaptchaRejectedException) currentFailureHandler()
+                    }
+                },
                 enabled = enabled && !state.busy && state.verification == null,
             )
         }
@@ -854,17 +1125,8 @@ internal fun ManualBookingCaptcha(
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            Button(
-                enabled = enabled && !state.busy && state.userAdjusted && state.verification == null && background != null,
-                onClick = {
-                    scope.launch {
-                        val failure = state.verify()
-                        if (failure != null && failure !is IcSpaceJson.CaptchaRejectedException) currentFailureHandler()
-                    }
-                },
-            ) { Text(if (state.verification != null) "已验证" else "验证滑块") }
             TextButton(enabled = enabled && !state.busy, onClick = {
                 scope.launch { if (state.load() != null) currentFailureHandler() }
             }) { Text(if (background == null) "获取验证码" else "换一张") }
@@ -877,7 +1139,7 @@ internal fun bookingSelectionLabel(date: LocalDate, begin: String, end: String):
     return "${date.monthValue}月${date.dayOfMonth}日 · $begin–$end · ${formatDuration(IcSpaceJson.durationMinutes(begin, end)!!)}"
 }
 
-/** 先核对时段和成员，再人工验证，最后单独确认提交。 */
+/** 先确认时段和成员，人工验证通过后提交一次。 */
 @Composable
 private fun BookingDialog(
     room: IcSpaceJson.Room,
@@ -892,6 +1154,9 @@ private fun BookingDialog(
     val scope = rememberCoroutineScope()
     val currentIdentity by rememberUpdatedState(identity)
     val captcha = remember(identity) { IcManualCaptchaState(repository, identity) { currentIdentity } }
+    val presetContext = androidx.compose.ui.platform.LocalContext.current
+    val presets = remember(presetContext) { BookingPresetStore(presetContext) }
+    val summaries = remember(presetContext) { CampusDisplayStore(presetContext) }
     val times = remember(room, date) { room.schedule.choices(date) }
     var beginTime by remember(times) { mutableStateOf(times.starts.firstOrNull().orEmpty()) }
     var endTime by remember(times) { mutableStateOf(times.ends(beginTime).firstOrNull().orEmpty()) }
@@ -907,10 +1172,15 @@ private fun BookingDialog(
     var resultText by remember { mutableStateOf<String?>(null) }
     val participantCount = members.size + 1
     val countError = IcSpaceJson.roomMemberCountError(room, participantCount)
-    val editing = !submitting && !lookingUp && !captcha.busy
+    var verifying by remember(identity) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val recentStore = remember(context) { RecentBookingCompanions(context) }
+    var recent by remember(identity.organizer) { mutableStateOf(recentStore.read(identity.organizer)) }
+    val editing = !submitting && !captcha.busy
     val canSubmitMembers = countError == null && companionInput.isBlank()
 
     fun searchMember() {
+        if (lookingUp || companionInput.isBlank() || identity.organizer == null) return
         val requestIdentity = identity
         val query = companionInput
         lookingUp = true
@@ -922,12 +1192,14 @@ private fun BookingDialog(
                 val results = repository.searchRoomCompanions(view, query)
                 if (currentIdentity != requestIdentity) return@launch
                 requestIdentity.requireAccount(repository)
+                if (companionInput != query) return@launch
+                results.singleOrNull()?.let { recent = recentStore.remember(requestIdentity.organizer, it) }
                 candidates = results
                 if (results.isEmpty()) companionError = "未找到该学号或姓名。请核对完整输入后重试。"
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (currentIdentity == requestIdentity) companionError = failure.message ?: "查询失败，请重试"
+                if (currentIdentity == requestIdentity && companionInput == query) companionError = failure.message ?: "查询失败，请重试"
             } finally {
                 if (currentIdentity == requestIdentity) lookingUp = false
             }
@@ -938,40 +1210,95 @@ private fun BookingDialog(
         companionError = IcSpaceJson.roomCompanionSelectionError(room, identity.organizer ?: 0, members, candidate)
         if (companionError != null) return
         members = members + candidate
+        recent = recentStore.remember(identity.organizer, candidate)
         companionInput = ""
         candidates = emptyList()
-        captcha.formChanged()
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!submitting && !lookingUp && !captcha.busy) onDismiss() },
+    fun submit() {
+        if (submitting || captcha.verification == null) return
+        val requestIdentity = identity
+        val requestBegin = beginTime
+        val requestEnd = endTime
+        val requestTheme = theme
+        val requestMemo = memo
+        val requestMembers = members
+        val organizer = requestIdentity.organizer ?: return
+        val expected = IcSpaceJson.RoomBookingReceipt(
+            room.devId, room.name, date, requestBegin, requestEnd, requestTheme,
+            (requestMembers.map { it.accNo } + organizer).toSet(),
+        )
+        submitting = true
+        resultText = null
+        scope.launch {
+            try {
+                if (currentIdentity != requestIdentity || currentMembers != requestMembers) {
+                    throw IcSpaceJson.IcSpaceException("预约信息已变化，请重新核对")
+                }
+                val view = requestIdentity.requireAccount(repository)
+                repository.validateTime(room.schedule, date, requestBegin, requestEnd)
+                IcSpaceJson.roomCompanionIdentityError(organizer, requestMembers.map { it.studentId }, requestMembers)
+                    ?.let { throw IcSpaceJson.IcSpaceException(it) }
+                val checked = captcha.consumeVerification() ?: throw IcSpaceJson.IcSpaceException("请先完成滑块验证")
+                summaries.submitBooking(CampusDisplayStore.ROOM, organizer, expected) {
+                    repository.book(
+                        view = view, room = room, date = date, beginTime = requestBegin, endTime = requestEnd,
+                        theme = requestTheme, memo = requestMemo, captchaVerification = checked,
+                        accNo = organizer, companionAccNos = requestMembers.map { it.accNo },
+                    )
+                }
+                presets.save(CampusDisplayStore.ROOM, room.kindId, requestBegin, requestEnd)
+                val begin = campusEventTime(date, requestBegin)
+                val end = campusEventTime(date, requestEnd)
+                if (begin != null && end != null && end > begin) {
+                    summaries.rememberAccountBooking(CampusDisplayStore.ROOM, organizer, BookingDisplay(room.name.take(100), begin, end, true))
+                }
+                onSubmitted(expected, true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (unconfirmed: IcSpaceJson.BookingUnconfirmedException) {
+                captcha.reset()
+                onSubmitted(expected, false)
+            } catch (failure: Exception) {
+                resultText = failure.message ?: "预约未完成，请重新核对后再试"
+                captcha.reset("本次验证已失效，请获取新图后重新拖动")
+            } finally {
+                submitting = false
+            }
+        }
+    }
+
+    if (!verifying) BookingFormSheet(
+        onDismissRequest = { if (!submitting && !captcha.busy) onDismiss() },
         title = { Text("预约 ${room.name}") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).imePadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                Text("选择时段", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("选择时段", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "开放 " + room.openingWindows.joinToString("、") { "${it.start}–${it.end}" } +
                         " · 最短 ${room.minResvMinutes} 分钟 / 最长 ${formatDuration(room.maxResvMinutes)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                presets.read(CampusDisplayStore.ROOM)?.applyTo(times)?.let { (start, end) ->
+                    TextButton(enabled = editing, onClick = { beginTime = start; endTime = end }) { Text("套用上次时长") }
+                }
                 BookingTimePicker(times, beginTime, endTime, editing, onStart = {
                     beginTime = it
                     endTime = times.ends(it).firstOrNull().orEmpty()
-                    captcha.formChanged()
-                }, onEnd = { endTime = it; captcha.formChanged() })
+                }, onEnd = { endTime = it })
                 OutlinedTextField(
                     value = theme,
-                    onValueChange = { theme = it; captcha.formChanged() },
+                    onValueChange = { theme = it },
                     enabled = editing,
                     label = { Text("预约主题") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("核对预约成员", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("核对预约成员", style = MaterialTheme.typography.titleSmall)
                 Text("含本人共 $participantCount 人 · 房间要求 ${room.minUsers}–${room.maxUsers} 人", style = MaterialTheme.typography.bodySmall)
                 for (member in members) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -979,33 +1306,44 @@ private fun BookingDialog(
                         TextButton(enabled = editing, onClick = {
                             members = members - member
                             companionError = null
-                            captcha.formChanged()
                         }) { Text("移除") }
                     }
                 }
                 if (room.rulesKnown && participantCount < room.maxUsers) {
+                    val availableRecents = recent.filterNot { entry -> members.any { it.accNo == entry.accNo } }
+                    if (availableRecents.isNotEmpty()) {
+                        Text("常用同行人", style = MaterialTheme.typography.labelMedium)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            availableRecents.forEach { recentMember ->
+                                FilterChip(false, { addMember(recentMember) }, label = {
+                                    Text(recentMember.trueName ?: recentMember.studentId)
+                                })
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = companionInput,
                         onValueChange = {
                             companionInput = it.take(64)
                             companionError = null
                             candidates = emptyList()
-                            captcha.formChanged()
                         },
                         enabled = editing,
                         label = { Text("完整学号或姓名") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { searchMember() }),
                         isError = companionError != null,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     TextButton(
-                        enabled = editing && companionInput.isNotBlank() && identity.organizer != null,
+                        enabled = editing && !lookingUp && companionInput.isNotBlank() && identity.organizer != null,
                         onClick = ::searchMember,
                     ) { Text(if (lookingUp) "正在查询…" else if (companionError != null) "重试查询" else "查询同行同学") }
                 }
                 if (candidates.isNotEmpty()) {
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(8.dp)) {
+                        Column(Modifier.padding(Spacing.sm)) {
                             Text(if (candidates.size == 1) "确认要添加的同学" else "请选择正确的同学")
                             candidates.forEach { candidate ->
                                 TextButton(enabled = editing, onClick = { addMember(candidate) }) {
@@ -1024,24 +1362,21 @@ private fun BookingDialog(
                 }
                 OutlinedTextField(
                     value = memo,
-                    onValueChange = { memo = it; captcha.formChanged() },
+                    onValueChange = { memo = it },
                     enabled = editing,
                     label = { Text("备注（可选）") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                ManualBookingCaptcha(captcha, enabled = editing && canSubmitMembers, onBoundaryFailure = {
-                    if (currentIdentity != identity) members = emptyList()
-                })
                 val memberHint = countError ?: "请添加查询到的同学，或清空输入框".takeIf { companionInput.isNotBlank() }
                 memberHint?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("核对本次预约", fontWeight = FontWeight.Bold)
+                    Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        Text("核对本次预约", style = MaterialTheme.typography.titleSmall)
                         Text(room.name, style = MaterialTheme.typography.bodyMedium)
-                        Text(bookingSelectionLabel(date, beginTime, endTime), style = MaterialTheme.typography.bodySmall)
+                        Text(bookingSelectionLabel(date, beginTime, endTime), style = MaterialTheme.typography.bodySmall.tabularNumbers)
                         Text("$participantCount 人（含本人） · $theme", style = MaterialTheme.typography.bodySmall)
                         members.forEach { member ->
                             Text("${member.trueName} · ${member.studentId}", style = MaterialTheme.typography.bodySmall)
@@ -1056,66 +1391,80 @@ private fun BookingDialog(
         },
         confirmButton = {
             Button(
-                enabled = editing && captcha.verification != null && identity.organizer != null &&
+                enabled = editing && !lookingUp && identity.organizer != null &&
                     endTime in times.ends(beginTime) && canSubmitMembers,
-                onClick = {
-                    val requestIdentity = identity
-                    val requestBegin = beginTime
-                    val requestEnd = endTime
-                    val requestTheme = theme
-                    val requestMemo = memo
-                    val requestMembers = members
-                    val organizer = requestIdentity.organizer ?: return@Button
-                    val expected = IcSpaceJson.RoomBookingReceipt(
-                        room.devId, room.name, date, requestBegin, requestEnd, requestTheme,
-                        (requestMembers.map { it.accNo } + organizer).toSet(),
-                    )
-                    submitting = true
-                    resultText = null
-                    scope.launch {
-                        try {
-                            if (currentIdentity != requestIdentity || currentMembers != requestMembers) {
-                                throw IcSpaceJson.IcSpaceException("预约信息已变化，请重新核对")
-                            }
-                            val view = requestIdentity.requireAccount(repository)
-                            repository.validateTime(room.schedule, date, requestBegin, requestEnd)
-                            IcSpaceJson.roomCompanionIdentityError(organizer, requestMembers.map { it.studentId }, requestMembers)
-                                ?.let { throw IcSpaceJson.IcSpaceException(it) }
-                            val checked = captcha.consumeVerification() ?: throw IcSpaceJson.IcSpaceException("请先完成滑块验证")
-                            repository.book(
-                                view = view, room = room, date = date, beginTime = requestBegin, endTime = requestEnd,
-                                theme = requestTheme, memo = requestMemo, captchaVerification = checked,
-                                accNo = organizer, companionAccNos = requestMembers.map { it.accNo },
-                            )
-                            onSubmitted(expected, true)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (unconfirmed: IcSpaceJson.BookingUnconfirmedException) {
-                            captcha.reset()
-                            onSubmitted(expected, false)
-                        } catch (failure: Exception) {
-                            resultText = failure.message ?: "预约未完成，请重新核对后再试"
-                            captcha.reset("本次验证已失效，请获取新图后重新拖动")
-                        } finally {
-                            submitting = false
-                        }
-                    }
-                },
+                onClick = { resultText = null; verifying = true },
             ) {
-                if (submitting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(if (submitting) "  正在提交…" else "确认提交预约")
+                Text("提交预约")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !submitting && !lookingUp && !captcha.busy) {
+            TextButton(onClick = onDismiss, enabled = !submitting && !captcha.busy) {
                 Text("返回")
             }
         },
+    ) else BookingCaptchaDialog(captcha, submitting, resultText, onBack = {
+        captcha.reset()
+        verifying = false
+        resultText = null
+    }, onVerified = ::submit)
+
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BookingFormSheet(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismissRequest,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp)) {
+            ProvideTextStyle(MaterialTheme.typography.titleLarge, title)
+            Box(Modifier.weight(1f, fill = false).padding(vertical = Spacing.md)) { text() }
+            Row(Modifier.fillMaxWidth().padding(bottom = Spacing.md),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.End)) {
+                dismissButton()
+                confirmButton()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BookingCaptchaDialog(
+    captcha: IcManualCaptchaState,
+    submitting: Boolean,
+    error: String?,
+    onBack: () -> Unit,
+    onVerified: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (!submitting && !captcha.busy) onBack() },
+        title = { Text("学校安全验证") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                ManualBookingCaptcha(captcha, enabled = !submitting, onVerified = onVerified)
+                if (submitting) Text("正在提交预约，请稍候")
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onBack, enabled = !submitting && !captcha.busy) { Text("返回预约信息") } },
     )
 }
 
 /** 310 基准宽度的滑轨；拖动把拼图块水平移动，对准缺口后由上层提交校验。 */
 internal const val SLIDER_TRACK_WIDTH = 310f
+internal const val SLIDER_TRAVEL = SLIDER_TRACK_WIDTH - 47f
+
+internal fun sliderOffsetAfterDrag(offset: Float, deltaPx: Float, travelPx: Float): Float =
+    (offset + deltaPx * SLIDER_TRAVEL / travelPx.coerceAtLeast(1f)).coerceIn(0f, SLIDER_TRAVEL)
+
+internal fun sliderHandleOffset(offset: Float, travelPx: Float): Int =
+    (offset.coerceIn(0f, SLIDER_TRAVEL) / SLIDER_TRAVEL * travelPx.coerceAtLeast(0f)).roundToInt()
 
 @Composable
 internal fun SliderCaptcha(
@@ -1123,9 +1472,10 @@ internal fun SliderCaptcha(
     piece: Bitmap,
     offsetX: Float,
     onOffsetChange: (Float) -> Unit,
+    onDragFinished: () -> Unit,
     enabled: Boolean = true,
 ) {
-    // 底图 310x155 与滑轨都按同一宽度渲染；拖动距离按 310/轨宽px 换算成基准坐标。
+    // 图片坐标与手柄行程共用 263 的最大偏移。
     // 拼图块 PNG(47x155) 按底图同比例缩放（显示宽 = 47/310 × 底图显示宽），offsetX 为 310 基准坐标。
     val density = LocalDensity.current
     // 拖动手势的实时偏移：必须用 remember 挂在本次组合上（不能做成全局单例，
@@ -1133,12 +1483,13 @@ internal fun SliderCaptcha(
     val currentOffsetRef = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val currentOffset by rememberUpdatedState(offsetX)
     val currentOnOffsetChange by rememberUpdatedState(onOffsetChange)
-    var trackWidthPx by remember { mutableStateOf(1f) }
+    val finishDrag by rememberUpdatedState(onDragFinished)
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
     Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
         ) {
             // 底图 310x155 铺满容器宽（高按比例）；piece 47x155 与底图同比例缩放后叠加
@@ -1163,21 +1514,21 @@ internal fun SliderCaptcha(
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp)
+                .padding(top = Spacing.sm)
                 .height(36.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
-                // 拖动直接累计到基准坐标(0..310): amount.x(px) × 310/轨宽px
+                .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.large)
+
                 .pointerInput(enabled) {
                     detectDragGestures(
                         onDragStart = {
-                            currentOffsetRef.value = currentOffset
+                            currentOffsetRef.floatValue = currentOffset
                         },
+                        onDragEnd = { if (enabled) finishDrag() },
                         onDrag = { change, amount ->
                             if (enabled) {
                                 change.consume()
-                                val scale = SLIDER_TRACK_WIDTH / size.width.toFloat().coerceAtLeast(1f)
-                                val next = (currentOffsetRef.value + amount.x * scale).coerceIn(0f, SLIDER_TRACK_WIDTH - 47f)
-                                currentOffsetRef.value = next
+                                val next = sliderOffsetAfterDrag(currentOffsetRef.floatValue, amount.x, (size.width - 44.dp.roundToPx()).toFloat())
+                                currentOffsetRef.floatValue = next
                                 currentOnOffsetChange(next)
                             }
                         }
@@ -1194,12 +1545,12 @@ internal fun SliderCaptcha(
             )
             Box(
                 Modifier
-                    .offset { IntOffset((offsetX / SLIDER_TRACK_WIDTH * (trackWidthPx - 44.dp.roundToPx())).roundToInt(), 0) }
+                    .offset { IntOffset(sliderHandleOffset(offsetX, trackWidthPx - 44.dp.roundToPx()), 0) }
                     .size(width = 44.dp, height = 36.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp)),
+                    .background(MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("→", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("→", color = Color.White, style = MaterialTheme.typography.titleSmall)
             }
         }
     }
@@ -1215,7 +1566,7 @@ internal class IcBookingSession(val repository: OfficialIcSpaceRepository) {
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var loginSubmittedAt by mutableStateOf(0L)
+    var loginSubmittedAt by mutableLongStateOf(0L)
         private set
 
     private var pageUrl by mutableStateOf<String?>(null)
@@ -1244,9 +1595,11 @@ internal class IcBookingSession(val repository: OfficialIcSpaceRepository) {
     val pageReady: Boolean get() = readyUrl != null
     val canOpenVerification: Boolean
         get() = needsLogin && !pageReady && !pageUnavailable && NwpuAuthPolicy.isOfficialPage(pageUrl.orEmpty())
+    val usesNativeLogin: Boolean get() = NwpuAuthPolicy.isCasPasswordPage(pageUrl.orEmpty())
     val verificationVisible: Boolean get() = verificationExpanded && canOpenVerification
 
     fun pageStarted(url: String) {
+        cancelReads()
         pageUrl = url
         readyUrl = null
         pageLoading = true
@@ -1261,9 +1614,20 @@ internal class IcBookingSession(val repository: OfficialIcSpaceRepository) {
             readyUrl = url
         } else if (NwpuAuthPolicy.isOfficialPage(url)) {
             needsLogin = true
+            if (!NwpuAuthPolicy.isCasPasswordPage(url)) openVerification()
         } else {
             reportError("学校页面未能打开，请重试")
         }
+    }
+
+    fun challengeRequired(url: String) {
+        pageUrl = url
+        readyUrl = null
+        pageLoading = false
+        needsLogin = true
+        pageUnavailable = false
+        reportError("请在学校页面完成安全验证，成功后将自动返回预约")
+        openVerification()
     }
 
     fun pageFailed(message: String) {
@@ -1304,17 +1668,18 @@ internal class IcBookingSession(val repository: OfficialIcSpaceRepository) {
 
     suspend fun readAccount(view: WebView): Long? {
         ensureCurrent(view)
-        // 学校登录回跳与 Vue 账号信息初始化是两个阶段。
-        if (needsLogin) delay(2_500)
-        ensureCurrent(view)
-        if (!pageReady || !repository.isReady(view.url)) return null
-        val account = repository.accNo(view) ?: run {
-            delay(1_500)
-            ensureCurrent(view)
-            if (!pageReady || !repository.isReady(view.url)) return null
-            repository.accNo(view)
+        val account = withTimeoutOrNull(3_000) {
+            while (true) {
+                ensureCurrent(view)
+                if (!pageReady || !repository.isReady(view.url)) return@withTimeoutOrNull null
+                val number = repository.accNo(view)
+                if (number != null && repository.pageToken(view) != null) return@withTimeoutOrNull number
+                delay(350)
+            }
+            @Suppress("UNREACHABLE_CODE") null
         }
         ensureCurrent(view)
+        if (!pageReady || !repository.isReady(view.url)) return null
         if (account != null) return account
         needsLogin = true
         if (attemptedLogin) {
@@ -1328,7 +1693,7 @@ internal class IcBookingSession(val repository: OfficialIcSpaceRepository) {
         }
         attemptedLogin = true
         pageStarted(url)
-        view.loadUrl(url)
+        view.loadUrl(CampusNetwork.routes.resolve(url))
         return null
     }
 
@@ -1351,38 +1716,47 @@ internal class IcBookingSession(val repository: OfficialIcSpaceRepository) {
         } else {
             val url = pageUrl?.takeIf { NwpuAuthPolicy.isOfficialPage(it) } ?: OfficialIcSpaceRepository.ENTRY_URL
             pageStarted(url)
-            view.loadUrl(url)
+            view.loadUrl(CampusNetwork.routes.resolve(url))
         }
     }
 }
 
 @Composable
 internal fun IcBookingLoginCard(session: IcBookingSession) {
-    Card(Modifier.fillMaxWidth().padding(16.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "登录学校账号后即可预约",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxWidth().imePadding().verticalScroll(scroll)) {
+        Text("登录学校账号后即可预约", modifier = Modifier.padding(horizontal = Spacing.lg),
+            style = MaterialTheme.typography.titleMedium)
+        if (session.usesNativeLogin) {
             NwpuNativeLoginPanel(
                 browser = session.browser,
-                loading = session.pageLoading || session.pageReady,
+                loading = session.pageLoading,
                 onSubmitted = session::loginSubmitted,
                 onError = session::reportError,
                 onVerificationRequested = if (session.canOpenVerification) session::openVerification else null,
+                scrollState = scroll,
             )
+        } else if (session.canOpenVerification) {
+            Button(onClick = session::openVerification, modifier = Modifier.padding(Spacing.lg)) { Text("打开学校验证") }
         }
     }
 }
 
 @Composable
-internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession, allowSessionRefresh: Boolean) {
+internal fun IcBookingWebViewPane(
+    serviceKey: String,
+    session: IcBookingSession,
+    allowSessionRefresh: Boolean,
+    reading: Boolean,
+    readError: String?,
+    canSwitchRoute: Boolean,
+) {
     val repository = session.repository
     val expanded = session.verificationVisible
     var rendererGeneration by remember(serviceKey) { mutableIntStateOf(0) }
     var rendererExits by remember(serviceKey) { mutableIntStateOf(0) }
     val generation by NwpuSession.events.collectAsState()
+    LaunchedEffect(Unit) { NwpuSession.pauseChannelChecks() }
     LaunchedEffect(generation, session.browser, session.pageLoading, session.loginSubmittedAt, expanded, allowSessionRefresh) {
         val view = session.browser ?: return@LaunchedEffect
         if (!session.pageLoading && session.loginSubmittedAt == 0L && !expanded &&
@@ -1390,7 +1764,7 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
         ) {
             val url = OfficialIcSpaceRepository.ENTRY_URL
             session.pageStarted(url)
-            view.loadUrl(url)
+            view.loadUrl(CampusNetwork.routes.resolve(url))
         }
     }
     LaunchedEffect(session.loginSubmittedAt) {
@@ -1399,6 +1773,8 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
         session.reportError("暂未收到学校登录确认。请核对账号密码，或打开学校验证查看提示")
     }
     Column(Modifier.fillMaxWidth()) {
+        CampusConnectionActions(OfficialIcSpaceRepository.ENTRY_URL, session.pageLoading || reading,
+            session.error != null || readError != null, onReload = { session.browser?.loadUrl(it) }, enabled = canSwitchRoute)
         if (expanded) {
             Text(
                 "请完成下方的学校验证，登录确认后将自动返回预约",
@@ -1407,7 +1783,7 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = Spacing.md, vertical = Spacing.sm),
             )
         }
         key(serviceKey, rendererGeneration) {
@@ -1417,7 +1793,7 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
                 val entry = OfficialIcSpaceRepository.ENTRY_URL
                 val reused = NwpuWebViewPool.peek(serviceKey) != null
                 val autoLoad = rendererExits <= 1
-                val view = NwpuWebViewPool.obtain(context, serviceKey, entry, desktopUserAgent = true, loadHome = autoLoad)
+                val view = NwpuWebViewPool.obtain(context, serviceKey, entry, desktopUserAgent = true, loadHome = false)
                 if (!reused) view.markCampusSessionCurrent()
                 val guard by lazy {
                     runCatching { context.assets.open("nwpu-login-guard.js").bufferedReader().use { it.readText() } }
@@ -1459,7 +1835,7 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
                         waitingForWafReload = false
                         view.observeCampusLogin(url)
                         session.pageStarted(url)
-                        view.postDelayed(timeout, 20_000)
+                        view.postDelayed(timeout, CampusNetworkAdvisor.PAGE_MILLIS)
                     }
 
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -1468,12 +1844,14 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
                     override fun onPageFinished(view: WebView, url: String) {
                         if (NwpuWebViewPool.isDiscarded(view) || view.url != url || waitingForWafReload) return
                         release()
-                        if (!onWebVpn && repository.isReady(url) && view.title?.contains("资源访问提示") == true) {
+                        if (!onWebVpn && !NwpuWebVpnRouter.isWrapped(url) && repository.isReady(url) && view.title?.contains("资源访问提示") == true) {
                             onWebVpn = true
+                            CampusNetwork.routes.prefer(OfficialIcSpaceRepository.ENTRY_URL, CampusRoute.WebVpn)
                             view.loadUrl(OfficialIcSpaceRepository.WEBVPN_ENTRY_URL)
                             return
                         }
                         if (mainFrameFailed) return
+                        view.observeInteractiveCampusLogin(url)
                         if (NwpuAuthPolicy.isCasPasswordPage(url)) {
                             val script = guard
                             if (script == null) {
@@ -1488,9 +1866,11 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
 
                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                         if (!request.isForMainFrame) return
-                        if (response.statusCode == 412 && repository.isReady(request.url.toString())) {
+                        if (response.statusCode == 412 && NwpuAuthPolicy.isOfficialPage(request.url.toString())) {
                             // 图书馆 WAF 的挑战页会自行重载。等待通过挑战后的新页面。
                             waitingForWafReload = true
+                            release()
+                            session.challengeRequired(request.url.toString())
                         } else {
                             fail("学校页面暂时无法访问，请重试")
                         }
@@ -1502,7 +1882,7 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
 
                     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
                         handler.cancel()
-                        if (error.url == mainFrameUrl) fail("学校页面的安全证书验证失败，请稍后重试")
+                        fail("学校页面的安全证书验证失败，请稍后重试")
                     }
                 }
                 view.webViewClient = client
@@ -1517,16 +1897,18 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
                     val task = Runnable {
                         if (NwpuWebViewPool.isDiscarded(view) || view.webViewClient !== client) return@Runnable
                         val current = view.url.orEmpty()
-                        if (repository.isReady(current) && view.progress == 100) {
+                        if (NwpuAuthPolicy.isOfficialPage(current) && view.progress == 100) {
                             client.onPageFinished(view, current)
                         } else {
-                            view.loadUrl(entry)
+                            view.loadUrl(CampusNetwork.routes.resolve(entry))
                         }
                     }
                     resume = task
                     view.post(task)
                 } else if (autoLoad) {
-                    client.onPageStarted(view, entry, null)
+                    val target = CampusNetwork.routes.resolve(entry)
+                    client.onPageStarted(view, target, null)
+                    view.loadUrl(target)
                 } else {
                     session.pageFailed("学校网页连续停止，请点重试后再连接；若已提交预约，请先查询结果")
                 }
@@ -1548,8 +1930,6 @@ internal fun IcBookingWebViewPane(serviceKey: String, session: IcBookingSession,
 internal const val SERVICE_KEY_IC = "ic"
 
 /** 提示语气：成功用主色、失败用错误色（零基础用户把红色等同于出错）。 */
-internal enum class NoticeKind { SUCCESS, PENDING, ERROR }
-internal const val SERVICE_KEY_SEAT = "ic-seat"
 
 /** 把内部状态位翻成人话：违约必须显眼，而不是"状态码 16"。 */
 private fun statusLabel(res: IcSpaceJson.Reservation): String = when {
@@ -1574,7 +1954,7 @@ private fun formatCreditTime(millis: Long): String {
     )
     return time.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
 }
-private fun formatRange(beginMillis: Long, endMillis: Long): String {
+internal fun formatRange(beginMillis: Long, endMillis: Long): String {
     val zone = ZoneId.systemDefault()
     val begin = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(beginMillis), zone)
     val end = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(endMillis), zone)
@@ -1602,10 +1982,10 @@ internal fun BookingDateChips(
     enabled: Boolean,
     onSelect: (LocalDate) -> Unit,
 ) {
-    Text("选择日期", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+    Text("选择日期", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = Spacing.sm))
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         (0L..6L).forEach { offset ->
             val day = today.plusDays(offset)
@@ -1626,6 +2006,19 @@ internal fun BookingDateChips(
 
 @Composable
 internal fun BookingAvailability(times: IcSpaceJson.TimeChoices) {
+    if (times.free.isNotEmpty()) {
+        val tint = MaterialTheme.colorScheme.primary
+        val track = MaterialTheme.colorScheme.surfaceVariant
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(6.dp).padding(top = 2.dp)) {
+            drawRect(track)
+            times.free.forEach { range ->
+                val left = size.width * range.start / 1440f
+                val width = size.width * (range.end - range.start) / 1440f
+                drawRect(tint, topLeft = androidx.compose.ui.geometry.Offset(left, 0f),
+                    size = androidx.compose.ui.geometry.Size(width, size.height))
+            }
+        }
+    }
     if (times.occupied.isNotEmpty()) {
         Text(
             "已占用 " + times.occupied.joinToString("、") { it.label },
@@ -1650,7 +2043,19 @@ internal fun BookingTimePicker(
     onEnd: (String) -> Unit,
 ) {
     BookingAvailability(times)
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val first = times.starts.firstOrNull()
+    if (first != null) {
+        val ends = times.ends(first)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            val earliestEnd = ends.first()
+            FilterChip(begin == first && end == earliestEnd, { onStart(first); onEnd(earliestEnd) },
+                enabled = enabled, label = { Text("最早 $first–$earliestEnd", style = MaterialTheme.typography.labelLarge.tabularNumbers) })
+            val longest = ends.last()
+            if (longest != earliestEnd) FilterChip(begin == first && end == longest, { onStart(first); onEnd(longest) },
+                enabled = enabled, label = { Text("延长至 $longest", style = MaterialTheme.typography.labelLarge.tabularNumbers) })
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         BookingTimeMenu("开始", begin, times.starts, enabled, onStart)
         BookingTimeMenu("结束", end, times.ends(begin), enabled, onEnd)
     }
@@ -1661,7 +2066,7 @@ private fun BookingTimeMenu(label: String, value: String, options: List<String>,
     var expanded by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { expanded = true }, enabled = enabled && options.isNotEmpty()) {
-            Text("$label ${value.ifBlank { "选择时间" }} ▾")
+            Text("$label ${value.ifBlank { "选择时间" }} ▾", style = MaterialTheme.typography.labelLarge.tabularNumbers)
         }
         DropdownMenu(
             expanded = expanded,
@@ -1670,7 +2075,7 @@ private fun BookingTimeMenu(label: String, value: String, options: List<String>,
         ) {
             options.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(option) },
+                    text = { Text(option, style = MaterialTheme.typography.bodyLarge.tabularNumbers) },
                     onClick = { expanded = false; onSelect(option) },
                 )
             }
@@ -1708,10 +2113,10 @@ internal fun WebCapabilityBlocker(capability: NwpuWebViewPool.WebCapability, onB
         }
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxSize().padding(padding).padding(Spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onBack) { Text("返回") }
         }

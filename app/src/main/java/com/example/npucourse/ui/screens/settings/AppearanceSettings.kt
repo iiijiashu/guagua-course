@@ -20,7 +20,6 @@ import com.example.npucourse.data.preferences.ThemeStyle
 import com.example.npucourse.ui.theme.TimetableBackground
 import com.example.npucourse.ui.theme.themeColorScheme
 import com.example.npucourse.ui.theme.brandShapes
-import com.example.npucourse.ui.theme.brandTypography
 import com.example.npucourse.ui.theme.LocalThemeStyle
 import com.example.npucourse.ui.theme.ThemeMotif
 import androidx.compose.foundation.BorderStroke
@@ -72,7 +71,7 @@ internal fun AppearanceSettings(viewModel: SettingsViewModel, settings: AppSetti
 private fun ThemeSample(style: ThemeStyle, dark: Boolean) {
     val scheme = themeColorScheme(style, dark)
     CompositionLocalProvider(LocalThemeStyle provides style) {
-        MaterialTheme(colorScheme = scheme, shapes = brandShapes(style), typography = brandTypography(style, MaterialTheme.typography)) {
+        MaterialTheme(colorScheme = scheme, shapes = brandShapes(style)) {
             Box(Modifier.fillMaxWidth().background(scheme.background, MaterialTheme.shapes.medium)) {
                 ThemeMotif(Modifier.matchParentSize())
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

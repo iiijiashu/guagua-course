@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -11,6 +15,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <queries>
+        <package android:name="net.crigh.xbgysport" />
         <package android:name="com.cainiao.wireless" />
         <package android:name="com.taobao.taobao" />
         <package android:name="com.xunmeng.pinduoduo" />
@@ -65,7 +70,11 @@
             android:exported="false" />
         <receiver
             android:name=".notification.CourseAlarmReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.npucourse.ACTION_EXAM_REMINDER" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".notification.AlarmRescheduleReceiver"
@@ -99,6 +108,18 @@
         </provider>
 
         <!-- Glance AppWidget Providers -->
+        <receiver
+            android:name=".widget.ParcelPickupWidgetProvider"
+            android:label="@string/widget_pickup_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_pickup_info" />
+        </receiver>
+
         <receiver
             android:name=".widget.TodayScheduleWidgetProvider"
             android:exported="true">

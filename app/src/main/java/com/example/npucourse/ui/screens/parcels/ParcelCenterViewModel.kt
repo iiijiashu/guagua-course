@@ -29,6 +29,7 @@ data class ParcelCenterUiState(
     val lastSyncAtMillis: Long = 0,
     /** 最近一次菜鸟同步的诊断（丢弃条目、总数）。 */
     val diagnostics: String? = null,
+    val detailId: Long? = null,
     val scanPrompt: String? = null,
     val lockerUrl: String? = null,
     val pickupDraft: List<PickupNotice>? = null,
@@ -38,9 +39,9 @@ data class ParcelCenterUiState(
     val importMessage: String? = null,
     val parcels: List<ParcelEntity> = emptyList(),
 ) {
-    val actionable: List<ParcelEntity> get() = parcels.filter { it.status in ParcelStatuses.ACTIONABLE }
+    val actionable: List<ParcelEntity> get() = parcels.filter { !it.isArchived && it.status in ParcelStatuses.ACTIONABLE }
         .sortedWith(PickupNoticeParser.pickupOrder)
-    val others: List<ParcelEntity> get() = parcels.filter { it.status !in ParcelStatuses.ACTIONABLE }
+    val others: List<ParcelEntity> get() = parcels.filter { it.isArchived || it.status !in ParcelStatuses.ACTIONABLE }
 }
 
 /**
@@ -48,7 +49,7 @@ data class ParcelCenterUiState(
  * 菜鸟不返回而消失），同步报告直接暴露给 UI 做"漏件排查"提示。
  */
 class ParcelCenterViewModel(
-    private val aggregation: ParcelAggregationRepository,
+    internal val aggregation: ParcelAggregationRepository,
     private val hasCainiaoSession: suspend () -> Boolean,
 ) : ViewModel() {
 
@@ -56,7 +57,7 @@ class ParcelCenterViewModel(
     val state = _state.asStateFlow()
 
     val parcels: StateFlow<List<ParcelEntity>> = aggregation.dao.let { dao ->
-        dao.observeActive()
+        dao.observeAll()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
@@ -118,8 +119,8 @@ class ParcelCenterViewModel(
         when (val result = parseParcelScan(raw)) {
             is ParcelScanResult.Tracking -> viewModelScope.launch {
                 try {
-                    aggregation.recordManual(result.trackingNumber, ParcelSources.SCAN, carrierName = result.carrierName)
-                    _state.value = _state.value.copy(scanPrompt = "已录入运单，可在运输中与历史查看")
+                    val parcel = aggregation.recordManual(result.trackingNumber, ParcelSources.SCAN, carrierName = result.carrierName)
+                    _state.value = _state.value.copy(scanPrompt = "已录入运单，可补充物品备注和取件码", detailId = parcel.id)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: IllegalArgumentException) {
@@ -141,12 +142,28 @@ class ParcelCenterViewModel(
     }
 
     fun startImport(raw: String) {
+        draftToken++
+        pendingClipboardDismiss = null
         val parsed = PickupNoticeParser.parse(raw)
         _state.value = _state.value.copy(
             pickupDraft = parsed.ifEmpty { listOf(PickupNotice()) },
             showImportOptions = false,
             importMessage = if (raw.isNotBlank() && parsed.isEmpty()) "未识别到取件码，请手动填写" else null
         )
+    }
+
+    private var draftToken = 0L
+    private var pendingClipboardDismiss: Pair<Long, () -> Unit>? = null
+
+    fun showDetail(id: Long?) {
+        _state.value = _state.value.copy(detailId = id)
+    }
+
+    fun addClipboardPickups(notices: List<PickupNotice>, onDismissed: () -> Unit = {}, onSaved: () -> Unit) {
+        val token = ++draftToken
+        pendingClipboardDismiss = token to onDismissed
+        _state.value = _state.value.copy(pickupDraft = notices, importMessage = null)
+        if (notices.all { it.place.isNotBlank() || it.tracking.isNotBlank() }) saveDraft(onSaved)
     }
 
     fun showImportOptions(show: Boolean) {
@@ -159,6 +176,8 @@ class ParcelCenterViewModel(
 
     fun importImage(context: Context, uri: Uri) {
         if (_state.value.importBusy) return
+        draftToken++
+        pendingClipboardDismiss = null
         _state.value = _state.value.copy(importBusy = true, importMessage = null)
         viewModelScope.launch {
             try {
@@ -189,32 +208,40 @@ class ParcelCenterViewModel(
     }
 
     fun cancelImport() {
-        if (!_state.value.importBusy) _state.value = _state.value.copy(pickupDraft = null, importMessage = null)
+        if (!_state.value.importBusy) {
+            draftToken++
+            pendingClipboardDismiss = null
+            _state.value = _state.value.copy(pickupDraft = null, importMessage = null)
+        }
     }
 
     fun saveDraft(onSaved: () -> Unit) {
         val draft = _state.value.pickupDraft ?: return
         if (_state.value.importBusy) return
+        val savingToken = draftToken
+        val dismissForDraft = pendingClipboardDismiss?.takeIf { it.first == savingToken }?.second
         _state.value = _state.value.copy(importBusy = true, importMessage = null)
         viewModelScope.launch {
             try {
                 aggregation.recordPickups(draft, ParcelSources.IMPORT)
-                _state.value = _state.value.copy(pickupDraft = null)
+                dismissForDraft?.invoke()
+                if (pendingClipboardDismiss?.first == savingToken) {
+                    pendingClipboardDismiss = null
+                }
+                if (draftToken == savingToken) {
+                    _state.value = _state.value.copy(pickupDraft = null)
+                }
                 onSaved()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: IllegalArgumentException) {
-                _state.value = _state.value.copy(importMessage = failure.message)
+                if (draftToken == savingToken) _state.value = _state.value.copy(importMessage = failure.message)
             } catch (_: Exception) {
-                _state.value = _state.value.copy(importMessage = "无法保存取件信息，请重试")
+                if (draftToken == savingToken) _state.value = _state.value.copy(importMessage = "无法保存取件信息，请重试")
             } finally {
                 _state.value = _state.value.copy(importBusy = false)
             }
         }
-    }
-
-    fun markPicked(id: Long) {
-        viewModelScope.launch { aggregation.markPicked(id) }
     }
 
     private fun describe(report: ParcelAggregationRepository.SyncReport): String? {

@@ -27,7 +27,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,12 +53,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.npucourse.data.cainiao.CainiaoParcel
+import com.example.npucourse.ui.components.EmptyState
+import com.example.npucourse.ui.components.SectionHeader
+import com.example.npucourse.ui.components.StatusBanner
+import com.example.npucourse.ui.components.StatusTone
+import com.example.npucourse.ui.components.UiAction
+import com.example.npucourse.ui.theme.Spacing
+import com.example.npucourse.ui.theme.tabularNumbers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -162,7 +165,7 @@ fun CainiaoParcelScreen(viewModel: CainiaoParcelViewModel, onBack: () -> Unit) {
 @Composable
 private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit, onOpenCainiao: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.xl),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -172,9 +175,9 @@ private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit, onOpenCa
             modifier = Modifier.size(56.dp),
             tint = MaterialTheme.colorScheme.primary
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(Spacing.lg))
         Text("绑定淘宝账号后即可查看取件码", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Spacing.sm))
         Text(
             "用淘宝账号登录（手机号验证码或账号密码，也可切扫码）。登录信息只保存在本机应用内，用于向菜鸟查询你的包裹。",
             style = MaterialTheme.typography.bodySmall,
@@ -182,7 +185,7 @@ private fun BindCard(busy: Boolean, error: String?, onBind: () -> Unit, onOpenCa
             textAlign = TextAlign.Center
         )
         error?.let {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(Spacing.md))
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(20.dp))
@@ -203,9 +206,9 @@ private fun ParcelList(
     var copied by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 16.dp)
+        Modifier.fillMaxSize().padding(horizontal = Spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = Spacing.lg)
     ) {
         item {
             AccountCard(
@@ -220,11 +223,11 @@ private fun ParcelList(
             IdentityCodeCard(onOpen = onOpenIdentityCode, onOpenCainiao = onOpenCainiao)
         }
         state.error?.let { message ->
-            item { ErrorCard(message = message, onRetry = onRefresh) }
+            item { StatusBanner(StatusTone.Error, message, action = UiAction("重试", onRefresh)) }
         }
-        item { SectionTitle("待取包裹", "${state.pending.size} 件") }
+        item { SectionHeader("待取包裹", trailing = "${state.pending.size} 件") }
         if (state.pending.isEmpty()) {
-            item { EmptyCard("近 30 天没有待取包裹") }
+            item { EmptyState("近 30 天没有待取包裹") }
         } else {
             items(state.pending, key = { "p" + it.mailNo }) { parcel ->
                 ParcelCard(parcel, highlighted = true) {
@@ -233,9 +236,9 @@ private fun ParcelList(
                 }
             }
         }
-        item { SectionTitle("已取包裹", "${state.history.size} 件") }
+        item { SectionHeader("已取包裹", trailing = "${state.history.size} 件") }
         if (state.history.isEmpty()) {
-            item { EmptyCard("暂无历史包裹") }
+            item { EmptyState("暂无历史包裹") }
         } else {
             items(state.history, key = { "h" + it.mailNo }) { parcel ->
                 ParcelCard(parcel, highlighted = false) {
@@ -267,9 +270,9 @@ private fun AccountCard(
     onUnbind: () -> Unit
 ) {
     Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.LocalShipping, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
                 Text(nick ?: "淘宝账号已绑定", style = MaterialTheme.typography.titleSmall)
                 Text(
@@ -286,19 +289,19 @@ private fun AccountCard(
 @Composable
 private fun IdentityCodeCard(onOpen: () -> Unit, onOpenCainiao: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(Spacing.lg)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(Spacing.md))
                 Text("取件身份码", style = MaterialTheme.typography.titleSmall)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 "在淘宝「我的驿站」出示身份码，供驿站扫码出库。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(Spacing.md))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = onOpen) { Text("打开淘宝身份码") }
                 TextButton(onClick = onOpenCainiao) { Text("打开菜鸟 App") }
@@ -322,47 +325,9 @@ private fun tryStartOfficialApp(context: Context, intent: Intent): Boolean = try
 }
 
 @Composable
-private fun ErrorCard(message: String, onRetry: () -> Unit) {    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-    ) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                message,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            TextButton(onClick = onRetry) { Text("重试") }
-        }
-    }
-}
-
-@Composable
-private fun EmptyCard(text: String) {
-    Card(Modifier.fillMaxWidth()) {
-        Text(
-            text,
-            Modifier.fillMaxWidth().padding(20.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun SectionTitle(title: String, trailing: String? = null) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-        trailing?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
-}
-
-@Composable
 private fun ParcelCard(parcel: CainiaoParcel, highlighted: Boolean, onCopyCode: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(Spacing.lg)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -372,15 +337,14 @@ private fun ParcelCard(parcel: CainiaoParcel, highlighted: Boolean, onCopyCode: 
                     )
                     Text(
                         parcel.pickupCode ?: "—",
-                        fontSize = if (highlighted) 40.sp else 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        style = if (highlighted) MaterialTheme.typography.displaySmall.tabularNumbers
+                            else MaterialTheme.typography.headlineMedium.tabularNumbers,
                         color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 AssistChip(onClick = {}, label = { Text(parcel.statusText) })
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(parcel.stationName ?: "未知驿站", style = MaterialTheme.typography.bodyMedium)
             Row {
                 Text(
@@ -401,12 +365,12 @@ private fun ParcelCard(parcel: CainiaoParcel, highlighted: Boolean, onCopyCode: 
                 parcel.gotDate?.take(16)?.let { "取件 $it" }
             ).joinToString(" · ")
             if (timeText.isNotEmpty()) {
-                Text(timeText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(timeText, style = MaterialTheme.typography.labelSmall.tabularNumbers, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (highlighted && (!parcel.officeTime.isNullOrEmpty() || !parcel.deliveryAddress.isNullOrEmpty())) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 HorizontalDivider()
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 parcel.officeTime?.let {
                     Text("营业时间 $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

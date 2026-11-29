@@ -8,6 +8,14 @@ import org.junit.Test
 
 /** 翱翔门户「校园卡 / 网费」小部件 JSON 解析测试，样例取自官方接口实测返回。 */
 class ECardJsonTest {
+    @Test fun networkFeeChoosesTheFirstPresentBalanceIncludingNumericZero() {
+        fun balance(fields: String) = ECardJson.parseNetworkFee("""{"code":0,"data":{$fields}}""").balance
+        assertEquals("1", balance(""""accountBalance":1,"userBalance":2,"residueBalance":3"""))
+        assertEquals("0", balance(""""accountBalance":" ","userBalance":0,"residueBalance":3"""))
+        assertEquals("3", balance(""""accountBalance":null,"residueBalance":3"""))
+        assertEquals("", balance(""))
+    }
+
 
     @Test
     fun `parses ecard account with balance and sso url`() {
@@ -39,6 +47,19 @@ class ECardJsonTest {
         val raw = """{"code":-1,"message":"没有访问权限01","data":null}"""
         val ex = assertThrows(ECardJson.ECardException::class.java) { ECardJson.parseECard(raw) }
         assertEquals("没有访问权限01", ex.message)
+    }
+
+    @Test
+    fun `ecard rejects empty or blank balance`() {
+        assertThrows(ECardJson.ECardException::class.java) {
+            ECardJson.parseECard("""{"code":0,"message":null,"data":{}}""")
+        }
+        assertThrows(ECardJson.ECardException::class.java) {
+            ECardJson.parseECard("""{"code":0,"message":null,"data":{"balance":"  "}}""")
+        }
+        assertThrows(ECardJson.ECardException::class.java) {
+            ECardJson.parseECard("""{"code":0,"message":null,"data":{"balance":null}}""")
+        }
     }
 
     @Test

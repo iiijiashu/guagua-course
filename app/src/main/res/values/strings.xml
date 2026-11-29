@@ -15,4 +15,8 @@
     <string name="shortcut_services_long">校车时刻与校内服务</string>
     <string name="shortcut_bus_short">校车时刻</string>
     <string name="shortcut_bus_long">查看校车时刻与下一班</string>
+    <string name="shortcut_classrooms_short">空教室</string>
+    <string name="shortcut_classrooms_long">查询空闲教室</string>
+    <string name="widget_pickup_name">待取快递</string>
+    <string name="widget_pickup_description">待取件、站点与取件码</string>
 </resources>

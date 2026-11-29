@@ -2,6 +2,8 @@ package com.example.npucourse.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -160,7 +162,8 @@ fun CourseDetailBottomSheet(
     onDismiss: () -> Unit,
     onEdit: (Course) -> Unit,
     onDelete: (Course) -> Unit,
-    semester: com.example.npucourse.domain.model.Semester? = null
+    semester: com.example.npucourse.domain.model.Semester? = null,
+    attendance: @Composable () -> Unit = {}
 ) {
     if (course == null) return
 
@@ -185,6 +188,7 @@ fun CourseDetailBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
             // 标题与双语展示
@@ -246,6 +250,7 @@ fun CourseDetailBottomSheet(
                 DetailItem(icon = Icons.Outlined.Notes, label = "备注信息", value = course.note)
             }
 
+            attendance()
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(onClick = { onEdit(course); onDismiss() }, modifier = Modifier.fillMaxWidth()) {

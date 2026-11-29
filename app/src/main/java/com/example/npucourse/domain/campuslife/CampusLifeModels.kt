@@ -9,7 +9,10 @@ import kotlinx.serialization.json.*
     val key: String get() = buildJsonArray { add(campus.value); add(building.value); add(room.value) }.toString()
 }
 @Serializable enum class BalanceUnit(val label: String) { YUAN("元"), KWH("度") }
-@Serializable data class CampusBalance(val amount: String, val unit: BalanceUnit, val fetchedAt: Long, val location: String = "", val dormKey: String? = null) {
+@Serializable data class CampusBalance(
+    val amount: String, val unit: BalanceUnit, val fetchedAt: Long, val location: String = "",
+    val dormKey: String? = null, val source: String = "", val detail: String = "",
+) {
     val value: BigDecimal get() = amount.toBigDecimal()
 }
 
@@ -45,12 +48,17 @@ object CampusBalanceParser {
         return CampusBalance(value.toPlainString(), unit, now, location.joinToString(" "), selection.key)
     }
 
+    fun networkFromPortal(account: NetworkFeeAccount, now: Long): CampusBalance =
+        CampusBalance(decimal(account.balance.trim()).toPlainString(), BalanceUnit.YUAN, now,
+            source = "翱翔门户", detail = account.packageName.trim())
+
     /** Input is a narrowly extracted visible label/value pair from the official self-service page. */
     fun networkVisible(label: String, value: String, now: Long): CampusBalance {
-        require(label in setOf("账户余额", "帐户余额", "钱包余额", "可用余额", "账号余额")) { "未找到网费余额字段" }
-        val match = Regex("^\\s*(?:[¥￥]\\s*)?(-?\\d{1,9}(?:\\.\\d{1,4})?)\\s*(?:元|RMB|CNY)\\s*$").matchEntire(value)
+        require(label in setOf("账户余额", "账户总余额", "帐户余额", "帐户总余额", "钱包余额", "可用余额", "账号余额")) { "未找到网费余额字段" }
+        val match = Regex("""([¥￥])?\s*(-?\d{1,9}(?:\.\d{1,4})?)\s*(元|RMB|CNY)?""").matchEntire(value.trim())
+            ?.takeIf { it.groups[1] != null || it.groups[3] != null }
             ?: throw IllegalArgumentException("网费余额单位无法确认")
-        return CampusBalance(decimal(match.groupValues[1]).toPlainString(), BalanceUnit.YUAN, now)
+        return CampusBalance(match.groupValues[2], BalanceUnit.YUAN, now, source = "深澜自助")
     }
 
     private fun decimal(value: String): BigDecimal {

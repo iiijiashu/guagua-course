@@ -1,6 +1,9 @@
 package com.example.npucourse.data.repository
 
+import com.example.npucourse.domain.auth.CampusNetworkAdvisor
+import com.example.npucourse.domain.auth.NwpuWebVpnRouter
 import android.webkit.WebView
+import com.example.npucourse.data.auth.NwpuWebViewPool
 import com.example.npucourse.domain.campus.BusBookingJson
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
@@ -9,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 import kotlin.coroutines.resume
@@ -125,7 +129,7 @@ class OfficialBusBookingRepository {
         check(orderNo.isNotBlank()) { "校车预约未返回订单号" }
         // 官方页面在拿到订单号后轮询支付状态：“0” 表示无需支付、预约成功。
         val prepay = try {
-            pollPrePayOrderNo(view, studentNo, date, ride.id, orderNo)
+            withTimeoutOrNull(CampusNetworkAdvisor.API_MILLIS) { pollPrePayOrderNo(view, studentNo, date, ride.id, orderNo) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -181,6 +185,7 @@ class OfficialBusBookingRepository {
             view,
             """
             (()=>{
+              if(!${NwpuWebVpnRouter.originGuard("hq-bus.nwpu.edu.cn")})return '';
               const m=location.hash.match(/[?&]NO=([^&]+)/);
               if(m)return m[1];
               return localStorage.getItem('NO')||'';
@@ -193,9 +198,8 @@ class OfficialBusBookingRepository {
     /** WebView 是否已停在可调用接口的校车页面。 */
     fun isReady(url: String?): Boolean = runCatching {
         val uri = java.net.URI(url.orEmpty())
-        uri.scheme == "https" && uri.host == "hq-bus.nwpu.edu.cn" &&
-            uri.port in listOf(-1, 443) && uri.userInfo == null &&
-            (uri.path == "/h5/" || uri.path == "/h5" || uri.path.startsWith("/bs"))
+        NwpuWebVpnRouter.host(url) == "hq-bus.nwpu.edu.cn" &&
+            (uri.path == "/h5/" || uri.path == "/h5" || uri.path == "/bs" || uri.path.startsWith("/bs/"))
     }.getOrDefault(false)
 
     private suspend fun fetchInPage(view: WebView, endpoint: String, body: String): String {
@@ -205,10 +209,11 @@ class OfficialBusBookingRepository {
             view,
             """
             (function(){
-              if(location.origin!=='https://hq-bus.nwpu.edu.cn')return 'blocked';
-              var slot=window['$key']={result:null};
-              var timer=setTimeout(function(){if(!slot.result)slot.result={status:0,timeout:true};},20000);
-              fetch('/api/$endpoint',{method:'POST',credentials:'same-origin',mode:'same-origin',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:${JSONObject.quote(body)}})
+              if(!${NwpuWebVpnRouter.originGuard("hq-bus.nwpu.edu.cn")})return 'blocked';
+              var controller=new AbortController();
+              var slot=window['$key']={result:null,controller:controller};
+              var timer=setTimeout(function(){controller.abort();},${CampusNetworkAdvisor.API_MILLIS - 500});
+              fetch('/api/$endpoint',{method:'POST',signal:controller.signal,credentials:'same-origin',mode:'same-origin',redirect:'error',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:${JSONObject.quote(body)}})
                 .then(function(r){
                   r.text().then(function(t){
                     if(t&&t.length>1000000)t=t.substring(0,1000000);
@@ -223,7 +228,7 @@ class OfficialBusBookingRepository {
         )
         check(start == "started") { "校车预约页尚未就绪" }
         try {
-            return withTimeout(12_000) {
+            return withTimeout(CampusNetworkAdvisor.API_MILLIS) {
                 while (true) {
                     // ES5：老版本 WebView（Chrome<80）不支持可选链
                     val result = evaluate(view, "JSON.stringify((window['$key']?window['$key'].result:null)||null)")
@@ -232,19 +237,20 @@ class OfficialBusBookingRepository {
                         checkReplyStatus(reply.getInt("status"))
                         return@withTimeout reply.getString("raw")
                     }
-                    delay(120)
+                    delay(225)
                 }
                 @Suppress("UNREACHABLE_CODE") ""
             }
         } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
             throw IllegalStateException("校车服务响应超时，请检查网络后重试")
         } finally {
-            view.evaluateJavascript("delete window['$key'];", null)
+            if (!NwpuWebViewPool.isDiscarded(view)) view.evaluateJavascript("if(window['$key'])window['$key'].controller.abort(); delete window['$key'];", null)
         }
     }
 
     private suspend fun evaluate(view: WebView, script: String): String =
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Main.immediate) {
+            if (NwpuWebViewPool.isDiscarded(view)) throw CancellationException("校车页面已关闭")
             suspendCancellableCoroutine { continuation ->
                 view.evaluateJavascript(script) { raw ->
                     if (continuation.isActive) {
@@ -274,7 +280,7 @@ class OfficialBusBookingRepository {
                 when (code) {
                     0 -> "校车服务没有响应，请检查连接或打开学校验证页"
                     429 -> "校车服务请求过于频繁，请稍后刷新"
-                    else -> "校车服务暂时无法响应（状态 $code）"
+                    else -> CampusNetworkAdvisor.http(code)
                 }
             }
         }

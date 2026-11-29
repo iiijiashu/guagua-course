@@ -15,6 +15,21 @@ interface ParcelDao {
     @Query("SELECT * FROM parcels WHERE isArchived = 0 ORDER BY updatedAtMillis DESC")
     fun observeActive(): Flow<List<ParcelEntity>>
 
+    @Query("SELECT DISTINCT pickupCode FROM parcels WHERE isArchived = 0 AND status = '已到站' AND pickupCode IS NOT NULL AND pickupCode != ''")
+    suspend fun knownPickupCodes(): List<String>
+
+    @Query("SELECT * FROM parcels WHERE isArchived = 0 AND (status = '已到站' OR (status = '已取件' AND arrivedAtMillis >= :since))")
+    suspend fun activeAndRecentParcels(since: Long): List<ParcelEntity>
+
+    @Query("SELECT * FROM parcels ORDER BY isArchived, updatedAtMillis DESC")
+    fun observeAll(): Flow<List<ParcelEntity>>
+
+    @Query("SELECT * FROM parcels WHERE id = :id LIMIT 1")
+    fun observeById(id: Long): Flow<ParcelEntity?>
+
+    @Query("SELECT * FROM parcels WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): ParcelEntity?
+
     @Query("SELECT * FROM parcels WHERE isArchived = 0 AND status = '已到站' ORDER BY arrivedAtMillis DESC, id DESC")
     fun observeActionable(): Flow<List<ParcelEntity>>
 
@@ -33,11 +48,37 @@ interface ParcelDao {
     """)
     suspend fun findRecentPickups(code: String, station: String, since: Long): List<ParcelEntity>
 
-    @Query("UPDATE parcels SET status = '已取件', lastSource = 'MANUAL', pickedAtMillis = :now, updatedAtMillis = :now WHERE id = :id")
-    suspend fun markPicked(id: Long, now: Long)
+    @Query("UPDATE parcels SET status = '已取件', lastSource = 'MANUAL', pickedAtMillis = :now, updatedAtMillis = :now WHERE id = :id AND status = '已到站' AND isArchived = 0")
+    suspend fun markPicked(id: Long, now: Long): Int
+
+    @Query("""
+        UPDATE parcels SET status = '已到站', lastSource = 'MANUAL', isArchived = 0, pickedAtMillis = 0,
+            pickupObservedAtMillis = :now, updatedAtMillis = :now
+        WHERE id = :id AND (status != '已到站' OR isArchived = 1)
+            AND (:pickedAt IS NULL OR (status = '已取件' AND lastSource = 'MANUAL' AND pickedAtMillis = :pickedAt))
+    """)
+    suspend fun restorePickup(id: Long, pickedAt: Long?, now: Long): Int
+
+    @Query("""
+        UPDATE parcels SET latestRemark = :remark, pickupCode = :code, stationName = :station,
+            updatedAtMillis = :now, lastSource = 'MANUAL',
+            status = CASE WHEN status = '未知' AND isArchived = 0 AND :code IS NOT NULL THEN '已到站' ELSE status END,
+            pickupObservedAtMillis = CASE WHEN status = '未知' AND isArchived = 0 AND :code IS NOT NULL
+                THEN :now ELSE pickupObservedAtMillis END,
+            arrivedAtMillis = CASE WHEN status = '未知' AND isArchived = 0 AND :code IS NOT NULL AND arrivedAtMillis = 0
+                THEN :now ELSE arrivedAtMillis END
+        WHERE id = :id
+    """)
+    suspend fun updateDetails(id: Long, remark: String?, code: String?, station: String?, now: Long): Int
+
+    @Query("UPDATE parcels SET isArchived = 1, updatedAtMillis = :now WHERE id = :id AND status != '已到站'")
+    suspend fun archiveById(id: Long, now: Long): Int
 
     @Query("DELETE FROM parcels WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM parcel_events WHERE trackingNumber = :trackingNumber")
+    suspend fun deleteEventsByTracking(trackingNumber: String)
 
     // 轨迹
 

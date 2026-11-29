@@ -43,8 +43,10 @@ object ECardJson {
             throw ECardException(root.optString("message", "").ifBlank { "校园卡数据查询失败" })
         }
         val data = root.optJSONObject("data") ?: throw ECardException("校园卡数据为空")
+        val balance = if (data.isNull("balance")) "" else data.optString("balance").trim()
+        if (balance.isBlank()) throw ECardException("校园卡余额为空")
         return ECardAccount(
-            balance = data.optString("balance"),
+            balance = balance,
             cardStatus = data.optString("cardStatus"),
             monthBalance = data.optString("monthBalance"),
             lastExpenditure = parseTransactions(data.optJSONArray("lastExpenditure")),
@@ -60,7 +62,9 @@ object ECardJson {
         }
         val data = root.optJSONObject("data") ?: JSONObject()
         return NetworkFeeAccount(
-            balance = data.optString("accountBalance").ifBlank { data.optString("userBalance") },
+            balance = listOf("accountBalance", "userBalance", "residueBalance")
+                .firstNotNullOfOrNull { key -> if (data.isNull(key)) null else data.optString(key).takeIf { it.isNotBlank() } }
+                .orEmpty(),
             packageName = data.optString("packageName"),
             portalUrl = data.optString("pcUrl").ifBlank { data.optString("appUrl") },
         )

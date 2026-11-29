@@ -8,6 +8,13 @@
     <exclude domain="sharedpref" path="timetable_initialization.xml" />
     <exclude domain="sharedpref" path="nwpu_credentials.xml" />
     <exclude domain="sharedpref" path="campus_life.xml" />
+    <exclude domain="sharedpref" path="campus_display_snapshots.xml" />
+    <exclude domain="sharedpref" path="grade_cache.xml" />
+    <exclude domain="sharedpref" path="zongce_calculator_prefs.xml" />
+    <exclude domain="sharedpref" path="exam_reminders.xml" />
+    <exclude domain="sharedpref" path="portal_cache.xml" />
+    <exclude domain="sharedpref" path="pickup_clipboard_prefs.xml" />
+    <exclude domain="sharedpref" path="ic-companions.xml" />
     <exclude domain="sharedpref" path="cainiao_integration.xml" />
     <exclude domain="root" path="app_webview" />
     <exclude domain="root" path="app_webdata" />
