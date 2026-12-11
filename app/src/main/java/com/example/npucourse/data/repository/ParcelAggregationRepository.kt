@@ -295,8 +295,12 @@ internal fun parcelDetails(remark: String, code: String, station: String): Parce
 internal fun mergeSyncedParcel(existing: ParcelEntity, incoming: ParcelEntity): ParcelEntity {
     val locallyPicked = existing.status == ParcelStatuses.PICKED && existing.lastSource == ParcelSources.MANUAL
     val observedAt = existing.pickupObservedAtMillis
-    val confirmedPickup = incoming.pickedAtMillis > 0 &&
-        incoming.pickedAtMillis >= maxOf(existing.arrivedAtMillis, observedAt ?: 0L)
+    // A signed-for upstream sync confirms pickup even when gotDate is missing or
+    // unparseable (pickedAtMillis stays 0): toEntity already maps SIGN/pickedUp to
+    // ParcelStatuses.PICKED, so an incoming PICKED with no timestamp is still a signal.
+    val incomingSigned = incoming.status == ParcelStatuses.PICKED
+    val confirmedPickup = incomingSigned &&
+        (incoming.pickedAtMillis <= 0 || incoming.pickedAtMillis >= maxOf(existing.arrivedAtMillis, observedAt ?: 0L))
     val keepStatus = locallyPicked || (observedAt != null && !confirmedPickup)
     val keepDetails = existing.lastSource == ParcelSources.MANUAL &&
         (existing.status != ParcelStatuses.UNKNOWN || existing.latestRemark != null)
@@ -314,7 +318,9 @@ internal fun mergeSyncedParcel(existing: ParcelEntity, incoming: ParcelEntity): 
         compartmentNumber = existing.compartmentNumber,
         pickupObservedAtMillis = observedAt,
         arrivedAtMillis = incoming.arrivedAtMillis.takeIf { it > 0 } ?: existing.arrivedAtMillis,
-        pickedAtMillis = if (keepStatus) existing.pickedAtMillis else incoming.pickedAtMillis,
+        // Keep a known local pickup time when the signed-for sync carries no gotDate
+        // (pickedAtMillis stays 0): a confirmed PICKED must not erase a real timestamp.
+        pickedAtMillis = if (keepStatus || incoming.pickedAtMillis <= 0) existing.pickedAtMillis else incoming.pickedAtMillis,
         latestRemark = if (keepDetails) existing.latestRemark else existing.latestRemark ?: incoming.latestRemark,
         isArchived = existing.isArchived,
     )

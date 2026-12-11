@@ -84,6 +84,13 @@ export function createService({dbPath,storage,now=Date.now,rateLimit=120,inviteL
    const old=state.creations.find(c=>c.deviceId===device.id&&c.requestId===data.requestId);
    if(old){if(old.groupId===null)fail(410,'GROUP_GONE');const m=member(state,old.groupId,device.id),g=state.groups.find(g=>g.id===old.groupId);return [200,{...membership(m),inviteCode:hashEqual(g.inviteHash,hash(inviteCode))&&g.inviteExpires>now()?inviteCode:null,inviteExpiresAt:g.inviteExpires}];}
    if(state.members.filter(m=>m.deviceId===device.id).length>=20)fail(409,'GROUP_LIMIT');
+   // Recycle the device's oldest dissolved tombstones when the lifetime creation
+   // budget is full, so a create/dissolve loop cannot permanently lock the device
+   // at 503. Active creations (groupId!==null) and their requestId replay stay intact.
+   if(state.creations.filter(c=>c.deviceId===device.id).length>=limits.maxCreationsPerDevice){
+    const mine=state.creations.filter(c=>c.deviceId===device.id&&c.groupId===null).sort((a,b)=>a.createdAt-b.createdAt);
+    for(let i=0;i<mine.length&&state.creations.filter(c=>c.deviceId===device.id).length>=limits.maxCreationsPerDevice;i++)state.creations.splice(state.creations.indexOf(mine[i]),1);
+   }
    if(state.creations.filter(c=>c.deviceId===device.id).length>=limits.maxCreationsPerDevice)fail(503,'CAPACITY_REACHED');
    const groupId=randomUUID(),inviteExpiresAt=now()+inviteLifetimeMs;state.groups.push({id:groupId,inviteHash:hash(inviteCode),inviteExpires:inviteExpiresAt});
    const m=addMember(state,groupId,device.id,displayName,'owner');state.creations.push({deviceId:device.id,requestId:data.requestId,groupId,createdAt:now()});return [201,{...membership(m),inviteCode,inviteExpiresAt}];

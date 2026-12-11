@@ -156,6 +156,45 @@ class CampusExperienceRegressionTest {
         assertEquals(ParcelStatuses.PICKED, mergeSyncedParcel(local, stale.copy(pickedAtMillis = 600)).status)
     }
 
+    @Test
+    fun `a signed-for upstream sync confirms pickup even without gotDate`() {
+        // Upstream returned SIGN but no gotDate: toEntity maps it to PICKED with
+        // pickedAtMillis = 0. The local row already observed a pickup, so the merge
+        // must still confirm PICKED instead of stranding the parcel at IN_STATION.
+        val local = parcel(1, "海天苑", "2-3-008").copy(pickupObservedAtMillis = 500)
+        val signedNoDate = parcel(0, "海天苑", "2-3-008").copy(
+            status = ParcelStatuses.PICKED, pickedAtMillis = 0
+        )
+        val merged = mergeSyncedParcel(local, signedNoDate)
+        assertEquals(ParcelStatuses.PICKED, merged.status)
+    }
+
+    @Test
+    fun `a signed-for sync without gotDate keeps the known local pickup time`() {
+        // Local already holds a real pickup timestamp; an upstream SIGN with no gotDate
+        // (pickedAtMillis = 0) must confirm PICKED but NOT erase that timestamp.
+        val local = parcel(1, "海天苑", "2-3-008").copy(
+            status = ParcelStatuses.PICKED, pickedAtMillis = 900, pickupObservedAtMillis = 500
+        )
+        val signedNoDate = parcel(0, "海天苑", "2-3-008").copy(
+            status = ParcelStatuses.PICKED, pickedAtMillis = 0
+        )
+        val merged = mergeSyncedParcel(local, signedNoDate)
+        assertEquals(ParcelStatuses.PICKED, merged.status)
+        assertEquals(900L, merged.pickedAtMillis)
+        assertEquals(500L, merged.pickupObservedAtMillis)
+    }
+
+    @Test
+    fun `a manual pickup is never overwritten by a cainiao sync`() {
+        // Locally hand-marked PICKED stays PICKED regardless of the incoming status.
+        val local = parcel(1, "海天苑", "2-3-008").copy(
+            lastSource = ParcelSources.MANUAL, status = ParcelStatuses.PICKED, pickupObservedAtMillis = 500
+        )
+        val upstreamInStation = parcel(0, "旧站点", "2-9").copy(status = ParcelStatuses.IN_STATION)
+        assertEquals(ParcelStatuses.PICKED, mergeSyncedParcel(local, upstreamInStation).status)
+    }
+
     private fun parcel(id: Long, station: String?, code: String?) = ParcelEntity(
         id = id, trackingNumber = null, source = ParcelSources.CAINIAO, lastSource = ParcelSources.CAINIAO,
         status = ParcelStatuses.IN_STATION, pickupCode = code, stationName = station, updatedAtMillis = 0,

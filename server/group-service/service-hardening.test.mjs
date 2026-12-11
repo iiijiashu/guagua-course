@@ -43,6 +43,22 @@ test('TRUST_XFF trusts only a valid rightmost forwarded hop',async()=>{
  }finally{delete process.env.TRUST_XFF;await on.close();}
 });
 
+test('TRUST_XFF keys the bucket by the rightmost hop, so a forged prefix cannot split it',async()=>{
+ let now=Date.now();
+ // A distinct instance with a one-request bucket so the very first rightmost hop fills it.
+ process.env.TRUST_XFF='1';
+ const svc=createService({now:()=>now,rateLimit:1});await listen(svc);
+ const post=xff=>fetch(`http://127.0.0.1:${svc.server.address().port}/v1/devices`,{method:'POST',headers:{'Content-Type':'application/json',...(xff?{'X-Forwarded-For':xff}:{})},body:JSON.stringify({credential:credential()})});
+ try{
+  // The rightmost hop is 10.10.10.10; a different leftmost prefix must land in the SAME bucket.
+  assert.equal((await post('9.9.9.9, 10.10.10.10')).status,201);
+  assert.equal((await post('1.1.1.1, 10.10.10.10')).status,429);
+  assert.equal((await post('2.2.2.2, 10.10.10.10')).status,429);
+  // A different rightmost hop is a different bucket and is admitted.
+  assert.equal((await post('9.9.9.9, 8.8.8.8')).status,201);
+ }finally{delete process.env.TRUST_XFF;await svc.close();}
+});
+
 test('unknown bearer tokens cannot exhaust the credential rate-limit bucket',async t=>{
  t.mock.method(console,'error',()=>{});
  const now=Date.now(),svc=createService({now:()=>now,rateLimit:2000});

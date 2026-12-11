@@ -35,6 +35,7 @@ internal data class CampusChannelOutcome(val state: CampusChannelState, val note
 internal class CampusStatusChecks(
     private val context: Context,
     private val classrooms: () -> OfficialClassroomRepository,
+    private val parcelSync: suspend () -> Unit = {},
 ) : CampusGroupProbe {
     private val bus = OfficialBusBookingRepository()
     private val card = OfficialCardAccountRepository()
@@ -139,7 +140,10 @@ internal class CampusStatusChecks(
                 CampusHostGroup.PARCELS -> withTimeout(18_000L) {
                     withContext(Dispatchers.IO) {
                         if (!cainiao.hasSession()) throw CampusProbeFailure(CampusChannelState.SeparateLogin, "未绑定淘宝/菜鸟账号")
-                        cainiao.parcels()
+                        // Persist the query into the unified parcel table so the parcel
+                        // center, the Mine tab and the pickup widget all observe the same
+                        // rows, instead of the probe discarding a read-only result.
+                        parcelSync()
                     }
                 }
             }

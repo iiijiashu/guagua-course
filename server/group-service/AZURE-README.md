@@ -6,7 +6,7 @@ The ARM deployment `npucourse-groups-20260910` succeeded in `rg-sylphiette-learn
 
 Public endpoint: https://ca-npucourse-groups.icyfield-b7bbeb88.polandcentral.azurecontainerapps.io
 
-Live HTTPS checks with synthetic data verified registration/create replay, member joins, revision conflicts, owner authorization, invitation rotation/removal, and persistence through a real app revision restart. A separate-network check also passed: Windows created a group, an Azure VM independently joined/uploaded, and Windows observed revision 1. Disposable acceptance groups were dissolved. This establishes backend behavior; Android group-screen acceptance is still pending. Local backend and Azure adapter checks pass 23 tests. `/livez` checks the process and `/healthz` checks durable storage.
+Live HTTPS checks with synthetic data verified registration/create replay, member joins, revision conflicts, owner authorization, invitation rotation/removal, and persistence through a real app revision restart. A separate-network check also passed: Windows created a group, an Azure VM independently joined/uploaded, and Windows observed revision 1. Disposable acceptance groups were dissolved. This establishes backend behavior; Android group-screen acceptance is still pending. Local backend and Azure adapter checks pass the local suite (`node --test`). `/livez` checks the process and `/healthz` checks durable storage.
 
 The adapter is integrated beside `service.mjs`, `state.mjs` and `package.json`. `server-azure.mjs` uses the same HTTP/authentication/cap/replay core; local `server.mjs` remains a SQLite entrypoint. Dockerfile.azure copies only runtime files and uses Node24.13.0 built-ins. No added npm dependencies.
 

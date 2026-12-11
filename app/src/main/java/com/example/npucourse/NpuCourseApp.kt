@@ -53,7 +53,16 @@ class NpuCourseApp : Application(), Configuration.Provider {
     internal val officialClassrooms by lazy {
         com.example.npucourse.data.repository.OfficialClassroomRepository(this, pooled = true)
     }
-    private val campusRefresh by lazy { CampusChannelRefresh(CampusStatusChecks(this) { officialClassrooms }) }
+    private val campusRefresh by lazy {
+        CampusChannelRefresh(
+            CampusStatusChecks(this, { officialClassrooms }) {
+                // Unified write path: the parcel probe persists into the same table the
+                // parcel center, Mine tab and pickup widget observe (Room observeActionable).
+                com.example.npucourse.data.repository.ParcelAggregationRepository(this)
+                    .syncFromCainiao()
+            },
+        )
+    }
     val campusStatuses get() = campusRefresh.statuses
     val campusChannelDetails get() = campusRefresh.details
     val campusChannelsPaused get() = campusRefresh.hasPausedWork

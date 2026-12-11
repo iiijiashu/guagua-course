@@ -119,3 +119,28 @@ test('durable retry identity, creation replay, global caps and harmless duplicat
   assert.equal((await call('POST','/v1/groups',request)).data.error.code,'GROUP_GONE');
  } finally {await svc.close();}
 });
+
+test('dissolving a group recycles a tombstone so a create/dissolve loop cannot lock the device',async()=>{
+ const svc=createService({rateLimit:10000,quotas:{maxDevices:1,maxGroups:50,maxMembers:50,maxCreationsPerDevice:2}});
+ await new Promise(r=>svc.server.listen(0,'127.0.0.1',r));
+ const owner=randomBytes(32).toString('base64url');
+ async function call(method,path,body){const r=await fetch(`http://127.0.0.1:${svc.server.address().port}${path}`,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),Authorization:`Bearer ${owner}`},body:body?JSON.stringify(body):undefined});return {status:r.status,data:r.status===204?null:await r.json()};}
+ try{
+  await call('POST','/v1/devices',{credential:owner});
+  const reqA={displayName:'A',requestId:randomUUID()},reqB={displayName:'B',requestId:randomUUID()};
+  // Fill the lifetime budget of 2 with two live groups.
+  const gA=(await call('POST','/v1/groups',reqA)).data;assert.equal(gA.groupId!==undefined,true);
+  const gB=(await call('POST','/v1/groups',reqB)).data;assert.equal(gB.groupId!==undefined,true);
+  // Budget is now full: a third live create is refused.
+  assert.equal((await call('POST','/v1/groups',{displayName:'C',requestId:randomUUID()})).data.error.code,'CAPACITY_REACHED');
+  // Dissolve the older group: its creation becomes a tombstone, freeing one slot.
+  await call('DELETE',`/v1/groups/${gA.groupId}`);
+  // Replay of the dissolved requestId still reports GROUP_GONE (tombstone retained).
+  assert.equal((await call('POST','/v1/groups',reqA)).data.error.code,'GROUP_GONE');
+  // A fresh create now succeeds because the freed slot admitted it (oldest tombstone recycled).
+  const reqC={displayName:'C',requestId:randomUUID()};
+  const gC=(await call('POST','/v1/groups',reqC)).data;assert.equal(gC.groupId!==undefined,true);
+  // Replay of the still-live group B still returns the same group.
+  assert.equal((await call('POST','/v1/groups',reqB)).data.groupId,gB.groupId);
+ } finally {await svc.close();}
+});

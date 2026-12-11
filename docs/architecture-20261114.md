@@ -25,7 +25,7 @@ flowchart LR
     end
 
     subgraph Data["数据层"]
-        Room[("AppDatabase v10\nparcels / parcel_events（新）\n+ 原有 9 张表")]
+        Room[("AppDatabase v11\nparcels / parcel_events\n+ 原有 9 张表")]
         Cainiao["CainiaoMtop（H5 网关\nmd5 签名）"]
         Prefs["SharedPreferences\nCampusLifeStore / 凭据（Keystore）"]
         MLKit["ML Kit Barcode（bundled 离线）"]
@@ -91,7 +91,8 @@ flowchart LR
 ## 数据库迁移与回滚
 
 - v9 → v10 只**新增** `parcels`（`trackingNumber` 唯一索引）与 `parcel_events` 两张表，不触碰旧表。
-- 回滚 = 卸载更新前 `DROP TABLE parcels; DROP TABLE parcel_events;` 并把 schema 版本还原为 9；用户课表/学期/预约数据不受影响。
+- v10 → v11 **重建** `parcels` 表：`trackingNumber` 改为可空（手动/扫码录入的柜机件无运单号），并新增 `lockerNumber`、`compartmentNumber`、`pickupObservedAtMillis` 三列（`DatabaseMigrations.kt` 的 `MIGRATION_10_11`）。`parcel_events` 不变。
+- 回滚承诺只对 v9 → v10 成立：卸载更新前 `DROP TABLE parcels; DROP TABLE parcel_events;` 并把 schema 版本还原为 9，用户课表/学期/预约数据不受影响。回到 v11 后若再降回 v9，需自行处理 v11 新增的三列与可空 `trackingNumber`（v9 应用按旧列读取，不能直接套用）。
 - 菜鸟同步只 upsert/updateStatus，**永不删除**本地录入的包裹行。
 
 ## 漏件根因结论（问题 2「有包裹但不显示」）
